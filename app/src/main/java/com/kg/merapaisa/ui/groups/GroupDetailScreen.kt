@@ -357,7 +357,8 @@ fun GroupDetailScreen(
         // up is the second one because it is what you reach for once, at the end of a trip.
         FootActions {
             PrimaryAction("Add an expense", enabled = true, onClick = onAddExpense)
-            SecondaryAction("Settle up", enabled = !everyoneEven, onClick = onSettleUp)
+            // In an even group too: cash handed over for anything else is recorded from there.
+            SecondaryAction("Settle up", enabled = members.size > 1, onClick = onSettleUp)
         }
     }
 }

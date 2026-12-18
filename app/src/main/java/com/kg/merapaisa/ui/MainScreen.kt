@@ -748,6 +748,7 @@ fun MainScreen(viewModel: MainViewModel) {
                 SettleUpSheet(
                     transfers = loaded.transfers,
                     members = loaded.members,
+                    balances = loaded.balances,
                     currency = summary.group.currency,
                     onRecord = { t -> viewModel.recordTransfer(t.fromPersonId, t.toPersonId, t.amountMinor) },
                     onDismiss = { viewModel.showSettleUp(false) }

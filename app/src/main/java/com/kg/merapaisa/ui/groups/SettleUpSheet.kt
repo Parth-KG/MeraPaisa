@@ -2,6 +2,7 @@ package com.kg.merapaisa.ui.groups
 
 import com.kg.merapaisa.ui.format.amountSpokenFigure
 import com.kg.merapaisa.ui.ButtonLabel
+import com.kg.merapaisa.ui.PrimaryAction
 import com.kg.merapaisa.ui.SecondaryAction
 import com.kg.merapaisa.ui.SheetFoot
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +34,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.kg.merapaisa.LocalAppTheme
+import com.kg.merapaisa.data.MemberBalance
 import com.kg.merapaisa.data.Person
 import com.kg.merapaisa.data.Transfer
 import com.kg.merapaisa.ui.RowDivider
@@ -57,12 +59,18 @@ import androidx.compose.foundation.layout.PaddingValues
  * It was called a sheet and built as an AlertDialog, which put a scrolling list of payments inside
  * a box sized for a question. A dialog is for a decision; a list you work down one line at a time
  * belongs on a sheet that can take the height, so this is one now.
+ *
+ * "Record payment" opens [RecordPaymentSheet] with the line's amount filled in, so part of it, or
+ * more, can be recorded. "Record another payment" opens it empty, for one the plan never listed,
+ * which is why this sheet opens in an even group too (v3.9.0).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettleUpSheet(
     transfers: List<Transfer>,
     members: List<Person>,
+    /** Where everyone stands, for saying where a payment would leave the two people in it. */
+    balances: List<MemberBalance>,
     currency: String,
     onRecord: (Transfer) -> Unit,
     onDismiss: () -> Unit
@@ -73,6 +81,7 @@ fun SettleUpSheet(
     val scope = rememberCoroutineScope()
 
     val list = rememberLazyListState()
+    var recording by remember { mutableStateOf<PaymentDraft?>(null) }
 
     SheetFrame(onDismissRequest = onDismiss, sheetState = sheetState) {
         Text(
@@ -96,10 +105,6 @@ fun SettleUpSheet(
 
         // fill = false so a group with two payments makes a short sheet rather than a tall one
         // with an empty half.
-        // A recorded payment stays on screen until the plan comes back without it, and a second
-        // tap in that gap wrote the payment twice, flipping the debt the other way. Reset whenever
-        // the plan changes.
-        var recorded by remember(transfers) { mutableStateOf(emptySet<String>()) }
         LazyColumn(state = list, modifier = Modifier.weight(1f, fill = false)) {
             itemsIndexed(
                 transfers,
@@ -116,11 +121,7 @@ fun SettleUpSheet(
                     // No padding on the trailing side, so the label ends where the figure above
                     // it ends rather than a button's inset short of it.
                     TextButton(
-                        onClick = {
-                            val key = "${t.fromPersonId}-${t.toPersonId}"
-                            if (key !in recorded) { recorded = recorded + key; onRecord(t) }
-                        },
-                        enabled = "${t.fromPersonId}-${t.toPersonId}" !in recorded,
+                        onClick = { recording = PaymentDraft(t) },
                         modifier = Modifier.heightIn(min = 48.dp),
                         contentPadding = PaddingValues(start = Spacing.md, end = 0.dp)
                     ) {
@@ -130,13 +131,23 @@ fun SettleUpSheet(
             }
         }
 
-        // The way out, outlined and full width like the foot of every other sheet. Recording
-        // happens on each line above, so there is no second button here to pair it with.
         SheetFoot(above = list) {
             SecondaryAction("Back to the group", enabled = true) {
                 scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() }
             }
+            PrimaryAction("Record another payment", enabled = members.size > 1) { recording = PaymentDraft() }
         }
+    }
+
+    recording?.let { draft ->
+        RecordPaymentSheet(
+            draft = draft,
+            members = members,
+            balances = balances,
+            currency = currency,
+            onRecord = { recording = null; onRecord(it) },
+            onDismiss = { recording = null }
+        )
     }
 }
 

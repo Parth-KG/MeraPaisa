@@ -49,6 +49,8 @@ import com.kg.merapaisa.ui.groups.GroupDetailScreen
 import com.kg.merapaisa.ui.groups.GroupRow
 import com.kg.merapaisa.ui.groups.GroupsEmptyState
 import com.kg.merapaisa.ui.groups.EditGroupSheet
+import com.kg.merapaisa.ui.groups.PaymentDraft
+import com.kg.merapaisa.ui.groups.RecordPaymentSheet
 import com.kg.merapaisa.ui.groups.SettleUpSheet
 import com.kg.merapaisa.ui.share.ImportLedgerDialog
 import com.kg.merapaisa.ui.share.ShareLedgerSheet
@@ -326,6 +328,16 @@ fun GroupDetailEvenPairsCase() {
         onMoveToLedger = {}
     )
 }
+
+@Composable
+private fun RecordPaymentCase(draft: PaymentDraft) = RecordPaymentSheet(
+    draft = draft,
+    members = Fixtures.groupMembers,
+    balances = Fixtures.groupBalances,
+    currency = "INR",
+    onRecord = {},
+    onDismiss = {}
+)
 
 /** The same group with nothing outstanding, which is a different sentence on screen. */
 @Composable
@@ -872,11 +884,27 @@ val GalleryWindowCases: List<Pair<String, @Composable () -> Unit>> = listOf(
         SettleUpSheet(
             transfers = Fixtures.groupTransfers,
             members = Fixtures.groupMembers,
+            balances = Fixtures.groupBalances,
             currency = "INR",
             onRecord = {},
             onDismiss = {}
         )
     },
+    // An even group still records a payment (v3.9.0).
+    "sheet-settle-up-even" to {
+        SettleUpSheet(
+            transfers = emptyList(),
+            members = Fixtures.groupMembers,
+            balances = Fixtures.groupMembers.map { com.kg.merapaisa.data.MemberBalance(it.id, 0) },
+            currency = "INR",
+            onRecord = {},
+            onDismiss = {}
+        )
+    },
+    // Recording a payment (v3.9.0): part of one the plan lists, more than it, and one it never had.
+    "sheet-record-payment" to { RecordPaymentCase(PaymentDraft(2, 1, 1_500_00, fromPlan = true)) },
+    "sheet-record-payment-over" to { RecordPaymentCase(PaymentDraft(2, 1, 4_000_00, fromPlan = true)) },
+    "sheet-record-payment-other" to { RecordPaymentCase(PaymentDraft(3, 4, 12_34_567_50)) },
     "dialog-delete-person" to {
         val person = Fixtures.chaitanya
         DecisionDialog(

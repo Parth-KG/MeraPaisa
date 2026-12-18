@@ -21,6 +21,7 @@ import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -30,6 +31,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Velocity
 import com.kg.merapaisa.LocalAppTheme
+import com.kg.merapaisa.ui.theme.MeraPaisaType
 import com.kg.merapaisa.ui.theme.Shapes
 
 /**
@@ -80,10 +82,21 @@ internal fun SheetFrame(
  *
  * [above] is the sheet's scrolling content. While it runs on beneath the foot, [FootEdge] draws the
  * line that says so.
+ *
+ * [line] is what the way forward would do, said where it can't be scrolled away from the button
+ * that does it.
  */
 @Composable
-internal fun SheetFoot(above: ScrollableState?, content: @Composable RowScope.() -> Unit) {
+internal fun SheetFoot(above: ScrollableState?, line: String? = null, content: @Composable RowScope.() -> Unit) {
     if (above != null) FootEdge(visible = above.canScrollForward)
+    if (line != null) {
+        Text(
+            line,
+            style = MeraPaisaType.body,
+            color = LocalAppTheme.current.textPrimary,
+            modifier = Modifier.fillMaxWidth().padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.md)
+        )
+    }
     Row(
         modifier = Modifier.height(IntrinsicSize.Min)
             .fillMaxWidth()
