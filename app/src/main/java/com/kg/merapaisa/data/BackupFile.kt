@@ -117,7 +117,11 @@ fun encodeBackup(snapshot: BackupSnapshot, exportedAt: Long, appVersion: String)
                     "fromShare" to t.fromShare.json(),
                     // Optional, from v3.6.0, and only when set: older versions read named keys only
                     // and skip it, and a backup with no UPI payments reads exactly as before.
-                    *listOfNotNull(if (t.paidByUpi) "paidByUpi" to true.json() else null).toTypedArray()
+                    // `moveId` (v3.9.1) the same way, on the entries of a move.
+                    *listOfNotNull(
+                        if (t.paidByUpi) "paidByUpi" to true.json() else null,
+                        if (t.moveId.isNotEmpty()) "moveId" to t.moveId.json() else null
+                    ).toTypedArray()
                 )
             }),
             "groups" to jsonArray(snapshot.groups.map { g ->
@@ -237,7 +241,9 @@ fun decodeBackup(text: String): BackupResult {
             // its contents would risk colliding with the other phone's idea of a different debt.
             uid = o.string("uid") ?: newEntryUid().also { mintedUids += it },
             fromShare = o.bool("fromShare") ?: false,
-            paidByUpi = o.bool("paidByUpi") ?: false
+            paidByUpi = o.bool("paidByUpi") ?: false,
+            // Absent before v3.9.1, and on every entry that is not part of a move.
+            moveId = o.string("moveId") ?: ""
         )
     } ?: return BackupResult.Damaged
 

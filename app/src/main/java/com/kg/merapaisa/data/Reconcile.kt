@@ -102,7 +102,9 @@ sealed interface ReconcileItem {
         /** Their timestamp, which may differ from the local one and is shown when it does. */
         val theirTimestamp: Long,
         /** The local row's "by UPI" mark, which links do not carry, so accepting keeps it. */
-        val localPaidByUpi: Boolean = false
+        val localPaidByUpi: Boolean = false,
+        /** The move the local row is half of, if any, which links do not carry either. */
+        val localMoveId: String = ""
     ) : ReconcileItem {
         val amountDiffers: Boolean get() = localAmountMinor != theirAmountMinor
         val noteDiffers: Boolean get() = localNote != theirNote
@@ -301,7 +303,8 @@ fun reconcile(
                 theirAmountMinor = entry.amountMinor,
                 theirNote = entry.note,
                 theirTimestamp = stamp,
-                localPaidByUpi = existing.paidByUpi
+                localPaidByUpi = existing.paidByUpi,
+                localMoveId = existing.moveId
             )
         }
     }
@@ -369,7 +372,10 @@ fun ReconcilePlan.writesFor(personId: Long, selected: Set<String>): ReconcileWri
                 fromShare = true,
                 // The update writes the whole row, and a link has no mark to send, so without this
                 // an entry recorded from Show QR lost "by UPI" when their note was accepted.
-                paidByUpi = item.localPaidByUpi
+                paidByUpi = item.localPaidByUpi,
+                // Half of a move stays linked through a new note. With another amount or moment it
+                // no longer matches its other half, so it becomes an entry of its own.
+                moveId = if (!item.amountDiffers && item.theirTimestamp == item.timestamp) item.localMoveId else ""
             )
 
             is ReconcileItem.DeletedBySender -> deleteIds += item.localId

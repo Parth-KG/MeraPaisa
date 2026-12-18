@@ -341,6 +341,12 @@ private fun planMerge(
         newTransactions.add(t.copy(id = nextTransactionId++, personId = personId))
     }
 
+    // A move keeps its link only if it has both halves here. One that would not (a half left out, or
+    // added again on a second person) arrives as ordinary entries, so the two halves already on this
+    // phone never lose each other to a third.
+    val wholeHere = wholeMoves(existing.transactions + newTransactions).keys
+    newTransactions.replaceAll { if (it.moveId.isEmpty() || it.moveId in wholeHere) it else it.copy(moveId = "") }
+
     // Groups match on currency and creation time, the moment the group was made, so a match means
     // "this is that same group", not "these share a label": two trips called "Goa" stay apart. The
     // name only tells apart groups made at the same moment. Matching on the name as well copied a

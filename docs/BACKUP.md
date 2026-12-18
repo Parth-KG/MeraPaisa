@@ -60,6 +60,18 @@ and the format version is still 1: older versions skip keys they do not know and
   your UPI ID and whether the app lock is on included, so a new phone has them. That is a system
   feature, on your own account.
 
+### The link between the halves of a move
+
+From v3.9.1 both entries of a move, and any entry that takes it back or puts it back, carry the same
+optional `"moveId"`, so undoing one half still undoes the other after a restore. Every other entry
+leaves it out, the format version is still 1, and older versions skip it.
+
+- **A backup from before v3.9.1** has no links, so its moves restore as two separate entries, as they
+  always were.
+- **Add what is missing** keeps a link only when both halves end up on this phone, on two people. If
+  one half is missing, or comes back on a second person, those entries arrive unlinked.
+- The link is in no update link, CSV or summary. Tests hold that.
+
 ### `isSettled`
 
 From v3.7.1 the database no longer stores whether someone is settled; the balance decides. Every

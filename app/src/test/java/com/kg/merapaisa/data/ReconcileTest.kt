@@ -329,6 +329,21 @@ class ReconcileTest {
         assertFalse(p.writesFor(personId, setOf("a")).updates.single().paidByUpi)
     }
 
+    /** The other half of a move is on someone else, so only a new note leaves the two matching. */
+    @Test
+    fun `half of a move stays linked through a new note and not through a new amount`() {
+        val half = local(1, "a", -50_000, note = "Moved to Sasti").copy(moveId = "a")
+
+        val renoted = plan(listOf(incoming("a", -50_000, note = "Cab", timestamp = half.timestamp)), listOf(half))
+        assertEquals("a", renoted.writesFor(personId, setOf("a")).updates.single().moveId)
+
+        val changed = plan(listOf(incoming("a", -40_000, note = "Moved to Sasti", timestamp = half.timestamp)), listOf(half))
+        assertEquals("", changed.writesFor(personId, setOf("a")).updates.single().moveId)
+
+        val moved = plan(listOf(incoming("a", -50_000, note = "Cab", timestamp = half.timestamp - 1)), listOf(half))
+        assertEquals("", moved.writesFor(personId, setOf("a")).updates.single().moveId)
+    }
+
     @Test
     fun `a forward dated entry is clamped to now`() {
         val p = plan(listOf(incoming("a", -1_000, timestamp = now + 999_999_999L)), emptyList())
