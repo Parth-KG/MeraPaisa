@@ -179,4 +179,56 @@ class MoveToLedgerTest {
         repo.moveToLedger(solo, "Flat", pair.map { (id, a) -> MoveLine(id, a, a) })!!
         assertEquals(600_00L, ledger(asha).single().amountMinor)
     }
+
+    // -- after a payment Settle up never listed, or one for more than it listed (v3.9.0) --------
+
+    /** A flat where Asha owes you 300 and nothing else has happened. */
+    private suspend fun flat(fewest: Boolean): Long {
+        val flat = repo.createGroup("Flat", "INR", listOf(asha, chai), simplifyDebts = fewest)
+        repo.addExpense(flat, "Deposit", 600_00, me, listOf(me, asha))
+        return flat
+    }
+
+    private suspend fun moveAll(groupId: Long): Map<Long, Long> {
+        val taken = moveLinesFor(repo.groupDetail(groupId).first().transfers, me)
+        repo.moveToLedger(groupId, "Flat", taken.map { (id, a) -> MoveLine(id, a, a) })!!
+        val after = repo.groupDetail(groupId).first()
+        assertEquals("your part comes to even", 0L, after.balances.single { it.personId == me }.amountMinor)
+        assertTrue(moveLinesFor(after.transfers, me).isEmpty())
+        return taken
+    }
+
+    @Test
+    fun anOverpaymentMovesAsWhatYouThenOwe() = runBlocking {
+        listOf(true, false).forEach { fewest ->
+            val flat = flat(fewest)
+            repo.recordTransfer(flat, asha, me, 350_00)
+            assertEquals("fewest payments: $fewest", mapOf(asha to -50_00L), moveAll(flat))
+        }
+        assertEquals(listOf(-50_00L, -50_00L), ledger(asha).map { it.amountMinor })
+    }
+
+    @Test
+    fun aPartPaymentMovesTheRest() = runBlocking {
+        listOf(true, false).forEach { fewest ->
+            val flat = flat(fewest)
+            repo.recordTransfer(flat, asha, me, 120_00)
+            assertEquals("fewest payments: $fewest", mapOf(asha to 180_00L), moveAll(flat))
+        }
+    }
+
+    @Test
+    fun aPaymentThePlanNeverHadMovesAsSettleUpThenShowsIt() = runBlocking {
+        // Chaitanya hands Asha 100, which neither owed. Asha still owes you 300, and only that goes.
+        listOf(true, false).forEach { fewest ->
+            val flat = flat(fewest)
+            repo.recordTransfer(flat, chai, asha, 100_00)
+            assertEquals("fewest payments: $fewest", mapOf(asha to 300_00L), moveAll(flat))
+            assertEquals(
+                "what is between the two of them stays in the group",
+                listOf(Transfer(asha, chai, 100_00)), repo.groupDetail(flat).first().transfers
+            )
+        }
+        assertTrue(ledger(chai).isEmpty())
+    }
 }
