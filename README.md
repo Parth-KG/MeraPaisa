@@ -56,8 +56,8 @@ Mera Paisa keeps all of that on your phone.
 | **Groups** | A trip or a flatshare: log who paid for what, equally or in shares you set, then settle everyone in at most *n* − 1 payments for *n* members. Kept apart from your personal balances, in its own currency, until you move your part into your ledger |
 | **Settle up** | Square a balance after one confirmation; the closing entry stays in their history |
 | **Paid by QR** | Show a QR to someone who owes you, and they scan it in their UPI app with the amount filled in. Reminders can attach the same QR as a picture. Nothing is recorded until you say they paid. Rupees only |
-| **Move a debt** | Hand what one person owes onto someone else, for any amount, converted if they keep a different currency. It says where both of them will stand before you save |
-| **History** | Notes, timestamps, edit or delete any entry, reverse an entry and everything newer, or clear the history |
+| **Move a debt** | Hand what one person owes onto someone else, for any amount, converted if they keep a different currency. It says where both of them will stand before you save, and taking it back later undoes both sides |
+| **History** | Notes, timestamps, edit or delete any entry, reverse an entry and everything newer, take back a single move, or clear the history |
 | **Export and summaries** | The whole ledger as CSV, or a plain-text summary of one person's balance |
 | **Update links *(beta)*** | Send a link that records the mirror of your entries in their app, and compares before writing |
 | **Reminders** | An editable message, optionally with the history attached |
@@ -78,7 +78,7 @@ Mera Paisa keeps all of that on your phone.
 > There is no balance column to drift out of step with the history. A balance is the sum of that person's entries, derived on read, so the figure on screen and the entries behind it cannot disagree.
 
 > **An update never changes what you are owed**
-> The database has been through twelve schema versions with nine hand-written migrations, each tested against a seeded database before release. There is no destructive fallback anywhere, so no update can wipe a ledger. The version that removed the stored balance column had to prove first that the entries summed to it, and wrote a reconciling entry where they did not.
+> The database has been through thirteen schema versions with ten hand-written migrations, each tested against a seeded database before release. There is no destructive fallback anywhere, so no update can wipe a ledger. The version that removed the stored balance column had to prove first that the entries summed to it, and wrote a reconciling entry where they did not.
 
 > **Lock-on-edit redistribution**
 > Change one person's share and that row locks, and the remaining unlocked rows split what is left. Leftover paise go to the first person rather than quietly disappearing. If the locked shares leave nothing that adds up, the screen says by how much and why, and the split cannot be saved until it does, because a split that does not add up records money nobody spent.
@@ -131,7 +131,11 @@ Log an expense with a description, an amount and who paid. Shares are equal by d
 
 ### History, corrections and rollback
 
-Every person has a log, grouped by day. Tap an entry to correct its amount or note, or delete it after a confirmation, because a mistyped figure does not have to live in the history forever. **Reverse entries** is the bulk version: the undo arrow beside an entry names the amount and adds one entry that cancels it and everything newer, rather than deleting rows, so the correction stays visible as a correction. **Clear history** asks first and carries the balance across as an opening balance, so what you are owed never changes, and an update link sent afterwards does not send the other phone what it already has.
+Every person has a log, grouped by day. Tap an entry to correct its amount or note, or delete it after a confirmation, because a mistyped figure does not have to live in the history forever. **Reverse entries** is the bulk version: the undo arrow beside an entry names the amount and adds one entry that cancels it and everything newer, rather than deleting rows, so the correction stays visible as a correction.
+
+A moved debt is one event on two people, so undoing one side undoes the other. The arrow beside a move offers **Take back the move**: with newer entries after it, you choose between just the move and the move with everything after it. Either way the other person gets only that move back, by the amount recorded on their side, and nothing else of theirs changes. The confirm names them and the amount first. A debt they have passed on since stays where it went. **Delete** removes a move from both histories, as if it never happened, and editing one changes only its note. If the other side is gone, because that history was cleared or the person deleted, the move acts like any other entry and the confirm says so.
+
+**Clear history** asks first and carries the balance across as an opening balance, so what you are owed never changes, and an update link sent afterwards does not send the other phone what it already has.
 
 ### Schema changes and updates
 
@@ -181,7 +185,7 @@ Kotlin and Jetpack Compose with Material 3. Room for storage, with exported sche
 
 Type is Anek Latin by Ek Type for amounts and titles and Figtree for everything else, shipped as static subset instances because API 24 and 25 ignore variable font axes.
 
-652 tests on the JVM covering money arithmetic, settle-up, where a payment or a moved debt leaves both people, moving a group to your ledger, group pairs and shares, whole yen, Merge by entry id, per-currency totals, amount formatting, CSV, summaries, the share codec, exchange-rate replies, backups with photos and the UPI mark, UPI links, QR codes, reminders with a QR, theme contrast, the walkthrough's arrows and what's new after an update, and 304 instrumentation tests covering every migration, the full migration chain, the settle, rollback, edit, delete, reconcile, move-debt, backup-photo, group-edit, group-payment, archive and move-to-ledger paths against a real database, the QR picture a reminder sends, and every walkthrough arrow at normal and double type.
+720 tests on the JVM covering money arithmetic, settle-up, where a payment or a moved debt leaves both people, what undoing half of a move does to the other, moving a group to your ledger, group pairs and shares, whole yen, Merge by entry id, per-currency totals, amount formatting, CSV, summaries, the share codec, exchange-rate replies, backups with photos and the UPI mark, UPI links, QR codes, reminders with a QR, theme contrast, the walkthrough's arrows and what's new after an update, and 330 instrumentation tests covering every migration, the full migration chain, the settle, rollback, edit, delete, reconcile, move-debt, take-back, backup-photo, group-edit, group-payment, archive and move-to-ledger paths against a real database, the QR picture a reminder sends, and every walkthrough arrow at normal and double type.
 
 ## Repository structure
 

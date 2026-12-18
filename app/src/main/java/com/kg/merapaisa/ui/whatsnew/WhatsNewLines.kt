@@ -37,6 +37,15 @@ val RELEASE_LINES: List<ReleaseLines> = listOf(
             "Before you save either one, a line says where both people will stand.",
             "Payments in a group now name who got the money."
         )
+    ),
+    ReleaseLines(
+        versionCode = 27,
+        versionName = "3.9.1",
+        lines = listOf(
+            "Take back a moved debt and the other person's side is taken back too.",
+            "The arrow beside a move asks how much to undo: just the move, or everything after it as well.",
+            "Deleting a move removes it from both histories."
+        )
     )
 )
 
