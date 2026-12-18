@@ -186,6 +186,16 @@ class PersonRepository(
         notifier.onLedgerChanged()
     }
 
+    /** Every entry that is part of a move, for the history to say what undoing one does. */
+    fun linkedEntries(): Flow<List<Transaction>> = dao.getLinkedEntries()
+
+    /** Takes back one move on both people. False when it is taken back already; nothing is written. */
+    suspend fun takeBackMove(entry: Transaction): Boolean {
+        val takenBack = dao.takeBackMove(entry)
+        if (takenBack) notifier.onLedgerChanged()
+        return takenBack
+    }
+
     suspend fun clearTransactions(personId: Long) {
         dao.clearTransactionsForPerson(personId)
         notifier.onLedgerChanged()

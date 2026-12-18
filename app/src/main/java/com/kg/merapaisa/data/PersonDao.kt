@@ -84,9 +84,6 @@ interface PersonDao {
     @Query("SELECT COUNT(*) FROM transactions WHERE personId = :personId")
     fun getTransactionCount(personId: Long): Flow<Int>
 
-    @Query("SELECT COALESCE(SUM(amountMinor), 0) FROM transactions WHERE personId = :personId AND timestamp >= :since")
-    suspend fun sumTransactionsSince(personId: Long, since: Long): Long
-
     @Query("DELETE FROM transactions WHERE personId = :personId")
     suspend fun deleteTransactionsForPerson(personId: Long)
 
@@ -298,28 +295,85 @@ interface PersonDao {
         if (retired.isNotEmpty()) insertRetiredUids(retired)
     }
 
+    @Query("SELECT * FROM transactions WHERE id = :transactionId")
+    suspend fun getTransactionNow(transactionId: Int): Transaction?
+
+    /** Every entry that is part of a move, on anyone: what `wholeMoves` reads. */
+    @Query("SELECT * FROM transactions WHERE moveId != ''")
+    suspend fun getLinkedEntriesNow(): List<Transaction>
+
+    @Query("SELECT * FROM transactions WHERE moveId != ''")
+    fun getLinkedEntries(): Flow<List<Transaction>>
+
+    @Query("UPDATE transactions SET moveId = '' WHERE id IN (:ids)")
+    suspend fun unlink(ids: List<Int>)
+
     /**
-     * Corrects a single entry in place, keeping its original timestamp. A correction can move
-     * the balance off zero, so the settled flag is re-derived rather than left stale.
+     * Corrects a single entry in place, keeping its original timestamp.
+     *
+     * Half of a move keeps its amount, because the other half is on someone else and would no longer
+     * match: only its note changes. A half whose other half is gone is an ordinary entry, and giving
+     * it another amount ends its link, so a Merge bringing the other half back doesn't join them.
      */
     @androidx.room.Transaction
     suspend fun editTransaction(transaction: Transaction) {
-        updateTransaction(transaction)
+        val stored = getTransactionNow(transaction.id) ?: return
+        when {
+            stored.moveId.isEmpty() || stored.amountMinor == transaction.amountMinor ->
+                updateTransaction(transaction.copy(moveId = stored.moveId))
+
+            stored.moveId in wholeMoves(getLinkedEntriesNow()) ->
+                updateTransaction(stored.copy(note = transaction.note))
+
+            else -> updateTransaction(transaction.copy(moveId = ""))
+        }
     }
 
-    /** Removes one entry outright. A mistyped amount should not have to live in the history. */
+    /**
+     * Removes one entry outright. A mistyped amount should not have to live in the history. Half of a
+     * move goes with its other half, on the other person, and with whatever took it back since
+     * ([planDelete]): "this was a mistake" is true of both or of neither.
+     */
     @androidx.room.Transaction
     suspend fun removeTransaction(transaction: Transaction) {
-        retire(listOf(transaction), RETIRED_DELETED)
-        deleteTransaction(transaction.id)
+        val stored = getTransactionNow(transaction.id) ?: return
+        val plan = planDelete(stored, getTransactionsForPersonNow(stored.personId), getLinkedEntriesNow())
+        retire(plan.rows, RETIRED_DELETED)
+        plan.rows.forEach { deleteTransaction(it.id) }
+        if (plan.unlinkIds.isNotEmpty()) unlink(plan.unlinkIds)
     }
 
-    /** Reverses everything at or after [since] in one entry, computed under the transaction. */
+    /**
+     * Reverses everything at or after [since], worked out under the transaction ([planReverse]): one
+     * entry for the ordinary ones, and for each move among them one entry here and one on the other
+     * person, who is otherwise left alone.
+     */
     @androidx.room.Transaction
-    suspend fun rollbackTo(personId: Long, since: Long, note: String = "Reversed") {
-        val toReverse = sumTransactionsSince(personId, since)
-        if (toReverse == 0L) return
-        insertTransaction(Transaction(personId = personId, amountMinor = -toReverse, note = note))
+    suspend fun rollbackTo(personId: Long, since: Long) {
+        val plan = planReverse(personId, since, getTransactionsForPersonNow(personId), getLinkedEntriesNow())
+        if (plan.unlinkIds.isNotEmpty()) unlink(plan.unlinkIds)
+        if (plan.writesNothing) return
+        insertTransactions(plan.entriesAt(personId, System.currentTimeMillis(), namesOf(plan.moves)))
+    }
+
+    /**
+     * Takes back only the move [entry] is part of, on both people, and leaves everything newer. False
+     * when there is nothing to take back any more: it was taken back already, perhaps by a second tap,
+     * or its other half has gone since the history was read. Nothing is written then.
+     */
+    @androidx.room.Transaction
+    suspend fun takeBackMove(entry: Transaction): Boolean {
+        val stored = getTransactionNow(entry.id) ?: return false
+        val undoing = planTakeBack(stored, getLinkedEntriesNow()) ?: return false
+        insertTransactions(undoing.entriesAt(System.currentTimeMillis(), namesOf(listOf(undoing))))
+        return true
+    }
+
+    /** What the people in [moves] are called now, for the notes undoing them writes. */
+    suspend fun namesOf(moves: List<MoveUndoing>): (Long) -> String {
+        val names = moves.flatMap { listOf(it.personId, it.otherId) }.distinct()
+            .associateWith { getPersonNow(it)?.name.orEmpty() }
+        return { names[it].orEmpty() }
     }
 
     /**
