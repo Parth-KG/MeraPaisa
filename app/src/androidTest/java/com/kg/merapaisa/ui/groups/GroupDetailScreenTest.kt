@@ -14,6 +14,7 @@ import com.kg.merapaisa.data.Group
 import com.kg.merapaisa.data.MemberBalance
 import com.kg.merapaisa.data.Transfer
 import com.kg.merapaisa.data.Person
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -173,6 +174,32 @@ class GroupDetailScreenTest {
             list.performScrollToNode(androidx.compose.ui.test.hasText(it))
             compose.onNodeWithText(it).assertExists()
         }
+    }
+
+    /** Cut short, a payment would lose who got the money, which is what its row is for. */
+    @Test
+    fun longNamesInAPaymentWrapAndAreNeverCut() {
+        val long = listOf(
+            Person(id = 1, name = "You", currency = "INR", isSelf = true),
+            Person(id = 2, name = "Chaitanya Venkataraman", currency = "INR"),
+            Person(id = 3, name = "Anantharaman Subramaniam", currency = "INR")
+        )
+        showPayments(
+            long,
+            expenses = listOf(Expense(
+                id = 1, groupId = 1, description = "Settlement", amountMinor = 12_34_567_50, paidByPersonId = 2, isSettlement = true
+            )),
+            shares = listOf(ExpenseShare(1, 3, 12_34_567_50))
+        )
+        val row = "Chaitanya Venkataraman paid Anantharaman Subramaniam"
+        compose.onNode(androidx.compose.ui.test.hasScrollToNodeAction())
+            .performScrollToNode(androidx.compose.ui.test.hasText(row))
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        compose.onNodeWithText(row, useUnmergedTree = true).fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(layouts)
+        val layout = layouts.single()
+        assertFalse("no line may end in an ellipsis", (0 until layout.lineCount).any { layout.isLineEllipsized(it) })
+        assertFalse(layout.didOverflowHeight)
     }
 
     @Test

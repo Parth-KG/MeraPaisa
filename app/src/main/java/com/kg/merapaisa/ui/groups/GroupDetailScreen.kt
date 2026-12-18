@@ -506,7 +506,9 @@ private fun EntryRow(
                         title,
                         style = MeraPaisaType.bodyStrong,
                         color = ink,
-                        maxLines = listTitleMaxLines(),
+                        // A payment names two people and wraps however long they are: cut to one
+                        // line, "Chaitanya Venkataraman paid A…" lost who got the money.
+                        maxLines = if (quiet) Int.MAX_VALUE else listTitleMaxLines(),
                         overflow = TextOverflow.Ellipsis
                     )
                     if (subtitle != null) {
