@@ -795,6 +795,35 @@ val GalleryWindowCases: List<Pair<String, @Composable () -> Unit>> = listOf(
             onKey = {}, onTargetChange = {}, onNoteChange = {}, onConfirm = {}, onDismiss = {}
         )
     },
+    // More than the debt, both ways, then onto somebody in dollars, with and without a rate (v3.9.0).
+    "sheet-move-debt-flip" to {
+        MoveDebtDialog(
+            state = Fixtures.moveDebtFlip,
+            people = Fixtures.mixedPeople,
+            onKey = {}, onTargetChange = {}, onNoteChange = {}, onConfirm = {}, onDismiss = {}
+        )
+    },
+    "sheet-move-what-you-owe-flip" to {
+        MoveDebtDialog(
+            state = Fixtures.moveWhatYouOweFlip,
+            people = Fixtures.mixedPeople,
+            onKey = {}, onTargetChange = {}, onNoteChange = {}, onConfirm = {}, onDismiss = {}
+        )
+    },
+    "sheet-move-debt-other-currency" to {
+        MoveDebtDialog(
+            state = Fixtures.moveDebtDollars,
+            people = Fixtures.mixedPeople,
+            onKey = {}, onTargetChange = {}, onNoteChange = {}, onConfirm = {}, onDismiss = {}
+        )
+    },
+    "sheet-move-debt-no-rate" to {
+        MoveDebtDialog(
+            state = Fixtures.moveDebtNoRate,
+            people = Fixtures.mixedPeople,
+            onKey = {}, onTargetChange = {}, onNoteChange = {}, onConfirm = {}, onDismiss = {}
+        )
+    },
     "sheet-edit-entry" to {
         EditEntrySheet(
             entry = Fixtures.ashaHistory.first(),

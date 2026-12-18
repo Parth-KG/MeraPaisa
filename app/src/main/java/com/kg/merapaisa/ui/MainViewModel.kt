@@ -610,19 +610,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     suspend fun convertCurrency(amountMinor: Long, from: String, to: String): Long? {
         if (from == to || amountMinor == 0L) return amountMinor
+        return rateFor(from, to)?.let { com.kg.merapaisa.network.convertedAt(amountMinor, it, to) }
+    }
+
+    /** Today's rate, from the last ten minutes if it was asked for then. Null when there is none. */
+    private suspend fun rateFor(from: String, to: String): Double? {
         val key = from to to
         val now = System.currentTimeMillis()
-        val rate = rateCache[key]?.takeIf { now - it.first < RATE_REUSE_MS }?.second
+        return rateCache[key]?.takeIf { now - it.first < RATE_REUSE_MS }?.second
             ?: exchangeRates.rate(from, to)?.also { rateCache[key] = now to it }
-            ?: return null
-        // Lands on the smallest amount the other currency has: whole yen into yen (v3.7.1), where
-        // hundredths had been kept that the screen rounded away.
-        return com.kg.merapaisa.data.roundToStep(
-            com.kg.merapaisa.network.convertedMinor(
-                amountMinor, com.kg.merapaisa.network.requestAmountMajor(amountMinor) * rate
-            ),
-            com.kg.merapaisa.data.minorStep(to)
-        )
     }
 
     private val rateCache = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, Pair<Long, Double>>()
@@ -1384,8 +1380,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         it.copy(moveDebt = m.copy(amount = appendAmountKey(m.amount, key), problem = null))
     }
 
-    fun setMoveDebtTarget(personId: Long) = _uiState.update {
-        it.copy(moveDebt = it.moveDebt?.copy(toPersonId = personId, problem = null))
+    /**
+     * Picks who takes it. Someone in another currency needs today's rate, which is asked for here
+     * rather than when the move is pressed, because the sheet says where both people end up first.
+     */
+    fun setMoveDebtTarget(personId: Long) {
+        val currency = persons.value.firstOrNull { it.id == personId }?.currency?.let { normaliseCurrency(it) } ?: return
+        val before = _uiState.value.moveDebt ?: return
+        val picked = before.picking(personId, currency)
+        _uiState.update { it.copy(moveDebt = picked) }
+        if (picked.askingRateFor == currency && before.askingRateFor != currency) askMoveRate(picked.currency, currency)
+    }
+
+    /** "Try again" after a rate didn't come. */
+    fun retryMoveDebtRate() {
+        val again = _uiState.value.moveDebt?.askingAgain() ?: return
+        _uiState.update { it.copy(moveDebt = again) }
+        again.askingRateFor?.let { askMoveRate(again.currency, it) }
+    }
+
+    private fun askMoveRate(from: String, to: String) {
+        viewModelScope.launch {
+            val rate = rateFor(from, to)
+            _uiState.update { state ->
+                val m = state.moveDebt
+                // The sheet may have closed, or opened again for somebody in another currency.
+                if (m == null || m.currency != from) state else state.copy(moveDebt = m.withRate(to, rate))
+            }
+        }
     }
 
     fun setMoveDebtNote(note: String) = _uiState.update {
@@ -1395,9 +1417,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * Performs the move, or leaves the sheet open saying why not.
      *
-     * The balance is read again inside the database transaction that writes the move, so the guard
-     * here is about not offering a live button rather than about correctness: two fast taps cannot
-     * both move the same money.
+     * [MoveDebtFlowState.busy] is what stops a second tap moving the same money again, now that a
+     * move may be for more than the debt. Which way the debt runs is read again inside the database
+     * transaction that writes the move.
      */
     fun confirmMoveDebt() {
         val m = _uiState.value.moveDebt ?: return
@@ -1405,25 +1427,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(moveDebt = m.copy(busy = true, problem = null)) }
 
         viewModelScope.launch {
-            // Someone in another currency takes the debt in theirs, at today's rate. Without a rate
-            // nothing is written, and the sheet says why.
-            val toCurrency = persons.value.firstOrNull { it.id == m.toPersonId }?.currency
-                ?.let { normaliseCurrency(it) }
-            val result = if (toCurrency != null && toCurrency != m.currency) {
-                val converted = convertCurrency(m.amountMinor!!, m.currency, toCurrency)
-                if (converted == null) {
-                    _uiState.update { state ->
-                        state.copy(moveDebt = m.copy(busy = false, problem =
-                            "Couldn't get today's ${m.currency} to $toCurrency rate, so nothing " +
-                                "was moved. Try again once you're connected."))
-                    }
-                    return@launch
-                }
+            // Someone in another currency takes the debt in theirs: the figure the sheet worked its
+            // line out from, at the rate it was shown at, never a rate fetched again here.
+            val result = if (m.converting) {
                 repository.moveDebtConverted(
                     fromPersonId = m.fromPersonId,
                     toPersonId = m.toPersonId!!,
                     amountMinor = m.amountMinor!!,
-                    convertedMinor = converted,
+                    convertedMinor = m.convertedMinor!!,
                     youOwe = m.youOwe,
                     note = m.note.trim()
                 )

@@ -415,8 +415,28 @@ object Fixtures {
         currency = "INR",
         availableMinor = chaitanya.balanceMinor,
         amount = "2500",
-        toPersonId = asha.id
+        toPersonId = asha.id,
+        toCurrency = "INR"
     )
+
+    /** More than the debt, so it turns: Asha owes you ₹1,200 and paid Chaitanya ₹1,50,000. */
+    val moveDebtFlip = MoveDebtFlowState(
+        fromPersonId = asha.id,
+        fromName = asha.name,
+        currency = "INR",
+        availableMinor = asha.balanceMinor,
+        amount = "150000",
+        toPersonId = chaitanya.id,
+        toCurrency = "INR"
+    )
+
+    /** Onto somebody kept in dollars, at a made-up rate. */
+    val moveDebtDollars = moveDebt.copy(
+        toPersonId = dollarPerson.id, toCurrency = "USD", rates = mapOf("USD" to 0.0117)
+    )
+
+    /** The same with no rate. */
+    val moveDebtNoRate = moveDebtDollars.copy(rates = emptyMap(), noRateFor = "USD")
 
     /** The mirror: you owe Bilal ₹40 and move part of it onto Asha. */
     val moveWhatYouOwe = MoveDebtFlowState(
@@ -426,8 +446,12 @@ object Fixtures {
         availableMinor = -bilal.balanceMinor,
         youOwe = true,
         amount = "25",
-        toPersonId = asha.id
+        toPersonId = asha.id,
+        toCurrency = "INR"
     )
+
+    /** More than you owe, onto someone who owes you less than that: both turn. */
+    val moveWhatYouOweFlip = moveWhatYouOwe.copy(amount = "1500")
 
     private fun personWith(
         id: Long,

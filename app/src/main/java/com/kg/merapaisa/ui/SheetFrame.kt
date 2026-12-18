@@ -83,20 +83,17 @@ internal fun SheetFrame(
  * [above] is the sheet's scrolling content. While it runs on beneath the foot, [FootEdge] draws the
  * line that says so.
  *
- * [line] is what the way forward would do, said where it can't be scrolled away from the button
- * that does it.
+ * [lead] is a [FootLine] saying what the way forward would do, where it can't be scrolled away from
+ * the button that does it.
  */
 @Composable
-internal fun SheetFoot(above: ScrollableState?, line: String? = null, content: @Composable RowScope.() -> Unit) {
+internal fun SheetFoot(
+    above: ScrollableState?,
+    lead: (@Composable () -> Unit)? = null,
+    content: @Composable RowScope.() -> Unit
+) {
     if (above != null) FootEdge(visible = above.canScrollForward)
-    if (line != null) {
-        Text(
-            line,
-            style = MeraPaisaType.body,
-            color = LocalAppTheme.current.textPrimary,
-            modifier = Modifier.fillMaxWidth().padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.md)
-        )
-    }
+    lead?.invoke()
     Row(
         modifier = Modifier.height(IntrinsicSize.Min)
             .fillMaxWidth()
@@ -104,6 +101,18 @@ internal fun SheetFoot(above: ScrollableState?, line: String? = null, content: @
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
         verticalAlignment = Alignment.CenterVertically,
         content = content
+    )
+}
+
+/** A sentence just above a sheet's buttons. [failure] puts it in the error ink. */
+@Composable
+internal fun FootLine(text: String, failure: Boolean = false) {
+    val theme = LocalAppTheme.current
+    Text(
+        text,
+        style = MeraPaisaType.body,
+        color = if (failure) theme.negative else theme.textPrimary,
+        modifier = Modifier.fillMaxWidth().padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.md)
     )
 }
 

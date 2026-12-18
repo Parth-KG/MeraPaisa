@@ -27,6 +27,15 @@ internal fun convertedMinor(amountMinor: Long, convertedMagnitudeMajor: Double):
 }
 
 /**
+ * [amountMinor] at [rate], landing on the smallest amount the currency [to] has: whole yen into yen
+ * (v3.7.1), where hundredths had been kept that the screen rounded away.
+ */
+internal fun convertedAt(amountMinor: Long, rate: Double, to: String): Long = com.kg.merapaisa.data.roundToStep(
+    convertedMinor(amountMinor, requestAmountMajor(amountMinor) * rate),
+    com.kg.merapaisa.data.minorStep(to)
+)
+
+/**
  * Live rates from Frankfurter, kept away from the ViewModel and the database so each has one job.
  *
  * Asked at `api.frankfurter.dev/v1/latest` with `base` and `symbols`, the address and parameters

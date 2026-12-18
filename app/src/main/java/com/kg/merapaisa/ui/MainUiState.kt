@@ -330,7 +330,8 @@ sealed interface UpdateFlowState {
 }
 
 /**
- * Moving part of the debt between you and one person onto somebody else, whichever way it runs.
+ * Moving a debt between you and one person onto somebody else, whichever way it runs, for any
+ * amount.
  *
  * The amount is held as typed text rather than a parsed number so the field behaves like every
  * other amount field in the app. A half-typed "12." is a legal thing to be looking at, and
@@ -338,6 +339,10 @@ sealed interface UpdateFlowState {
  *
  * [availableMinor] is the size of the debt, positive either way. [youOwe] says which way it runs:
  * false when they owe you ("Move this debt"), true when you owe them ("Move what you owe").
+ *
+ * [rates] are today's rates from [currency], by the currency they go to, asked for once each and
+ * kept while the sheet is open (v3.9.0). What the sheet says both people end up at, and what is
+ * written, both come from the one kept here, so they can't differ.
  */
 data class MoveDebtFlowState(
     val fromPersonId: Long,
@@ -347,6 +352,12 @@ data class MoveDebtFlowState(
     val youOwe: Boolean = false,
     val amount: String = "",
     val toPersonId: Long? = null,
+    /** The currency whoever was picked is kept in. */
+    val toCurrency: String? = null,
+    val rates: Map<String, Double> = emptyMap(),
+    /** The currency a rate is being fetched for, and the one it last didn't come for. */
+    val askingRateFor: String? = null,
+    val noRateFor: String? = null,
     val note: String = "",
     val busy: Boolean = false,
     /** Set when the attempt was refused, so the sheet can say why without closing. */
@@ -354,7 +365,39 @@ data class MoveDebtFlowState(
 ) {
     val amountMinor: Long? get() = com.kg.merapaisa.data.parseAmountToMinor(amount)
 
+    /** Whoever was picked is kept in another currency. */
+    val converting: Boolean get() = toCurrency != null && toCurrency != currency
+
+    /** The amount in the picked person's currency; null without an amount, a person or the rate. */
+    val convertedMinor: Long?
+        get() {
+            val typed = amountMinor ?: return null
+            val to = toCurrency ?: return null
+            if (!converting) return typed
+            return rates[to]?.let { com.kg.merapaisa.network.convertedAt(typed, it, to) }
+        }
+
+    val gettingRate: Boolean get() = converting && askingRateFor == toCurrency
+    val rateMissing: Boolean get() = converting && noRateFor == toCurrency
+
     val canMove: Boolean
-        get() = !busy && toPersonId != null && (amountMinor ?: 0L) > 0L &&
-            (amountMinor ?: 0L) <= availableMinor
+        get() = !busy && toPersonId != null && (amountMinor ?: 0L) > 0L && (convertedMinor ?: 0L) > 0L
+
+    /** With somebody picked, asking for their currency's rate if it is needed and not yet known. */
+    fun picking(personId: Long, personCurrency: String): MoveDebtFlowState {
+        val picked = copy(toPersonId = personId, toCurrency = personCurrency, problem = null)
+        val needed = picked.converting && personCurrency !in rates && noRateFor != personCurrency
+        return if (needed) picked.copy(askingRateFor = personCurrency) else picked
+    }
+
+    /** "Try again": the one way a rate is asked for twice. */
+    fun askingAgain(): MoveDebtFlowState =
+        if (rateMissing) copy(askingRateFor = toCurrency, noRateFor = null) else this
+
+    /** A rate came back for [to], or null when it didn't. */
+    fun withRate(to: String, rate: Double?): MoveDebtFlowState = copy(
+        rates = if (rate == null || to in rates) rates else rates + (to to rate),
+        askingRateFor = askingRateFor.takeIf { it != to },
+        noRateFor = if (rate == null) to else noRateFor.takeIf { it != to }
+    )
 }

@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -37,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kg.merapaisa.LocalAppTheme
 import com.kg.merapaisa.data.PersonWithBalance
+import com.kg.merapaisa.data.moveOutcome
 import com.kg.merapaisa.data.normaliseCurrency
 import com.kg.merapaisa.ui.MoveDebtFlowState
 import com.kg.merapaisa.ui.format.AmountText
@@ -46,23 +48,30 @@ import com.kg.merapaisa.ui.theme.MeraPaisaType
 import com.kg.merapaisa.ui.theme.Shapes
 import com.kg.merapaisa.ui.theme.Spacing
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import com.kg.merapaisa.ui.format.TypedAmountText
 import com.kg.merapaisa.ui.SheetFrame
+import com.kg.merapaisa.ui.FootLine
 import com.kg.merapaisa.ui.SheetFoot
 import com.kg.merapaisa.ui.PrimaryAction
 import com.kg.merapaisa.ui.SecondaryAction
 import com.kg.merapaisa.ui.KeyLabel
 
 /**
- * Moving part of the debt between you and one person onto somebody else, whichever way it runs.
+ * Moving a debt between you and one person onto somebody else, whichever way it runs.
  *
- * "Rondu owes you ₹624, move ₹100 of that to Sasti." Or the mirror: "You owe Rondu ₹500, and he
- * says pay ₹200 of it to Sasti." Two entries, equal and opposite, so the total between you and
- * everyone does not change; only who it is with.
+ * "Rondu owes you ₹624, move ₹100 of that to Sasti." Or the mirror: "You owe Rondu ₹500, who says
+ * pay ₹200 of it to Sasti." Two entries, equal and opposite, so the total between you and everyone
+ * does not change; only who it is with.
  *
- * Anyone can take it. Someone kept in another currency takes it in theirs, converted at today's
- * rate when the move is saved, and the sheet says so once they are picked: moving ₹100 onto a
- * dollar balance must never silently claim $100.
+ * Any amount, and anyone can take it (v3.9.0). Rondu owes you ₹624 and pays Sasti ₹1,000 for you:
+ * refusing that at ₹624 left no way to write down what happened. Past the debt the rest runs the
+ * other way, and the line above the buttons says where both people end up, so a balance that turns
+ * is seen before it is saved.
+ *
+ * Someone kept in another currency takes it in theirs, at today's rate, asked for once they are
+ * picked: moving ₹100 onto a dollar balance must never silently claim $100. The move waits for the
+ * rate, and saves the figure the line was worked out from.
  *
  * It was an AlertDialog holding a keypad, a list of people and two fields, in a box sized for a
  * question. It is a sheet now, which is what a form this size belongs on.
@@ -76,15 +85,14 @@ fun MoveDebtDialog(
     onTargetChange: (Long) -> Unit,
     onNoteChange: (String) -> Unit,
     onConfirm: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** Ask again for a rate that didn't come. */
+    onRetryRate: () -> Unit = {}
 ) {
     val theme = LocalAppTheme.current
     val scope = rememberCoroutineScope()
     val eligible = people.filter { it.id != state.fromPersonId }
     val target = eligible.firstOrNull { it.id == state.toPersonId }
-    val converting = target != null && normaliseCurrency(target.currency) != state.currency
-    val typed = state.amountMinor
-    val overAvailable = typed != null && typed > state.availableMinor
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -106,8 +114,10 @@ fun MoveDebtDialog(
             Spacer(Modifier.height(Spacing.xs))
             val owed = amountString(state.availableMinor, state.currency)
             Text(
-                if (state.youOwe) "You owe ${state.fromName} $owed. Move part of that onto somebody else."
-                else "${state.fromName} owes you $owed. Move part of that onto somebody else.",
+                if (state.youOwe) "You owe ${state.fromName} $owed. Move any amount onto somebody else. " +
+                    "More than $owed leaves ${state.fromName} owing you the rest."
+                else "${state.fromName} owes you $owed. Move any amount onto somebody else. " +
+                    "More than $owed leaves you owing ${state.fromName} the rest.",
                 style = MeraPaisaType.body,
                 color = theme.textSecondary,
                 modifier = Modifier.padding(horizontal = Spacing.lg)
@@ -135,18 +145,6 @@ fun MoveDebtDialog(
                 TypedAmount(state.amount, state.currency)
             }
 
-            if (overAvailable) {
-                Spacer(Modifier.height(Spacing.sm))
-                Text(
-                    (if (state.youOwe) "That's more than you owe ${state.fromName} ($owed). "
-                    else "That is more than ${state.fromName} owes you ($owed). ") +
-                        "Take a digit off, or move the whole balance.",
-                    style = MeraPaisaType.label,
-                    color = theme.negative,
-                    modifier = Modifier.padding(horizontal = Spacing.lg)
-                )
-            }
-
             Spacer(Modifier.height(Spacing.md))
 
             // The same keypad the rest of the app enters money with, so the rules about decimal
@@ -172,11 +170,10 @@ fun MoveDebtDialog(
                 )
             }
 
-            if (converting) {
+            if (target != null && state.converting) {
                 Text(
-                    "${target!!.name} is kept in ${normaliseCurrency(target.currency)}, so this " +
-                        "moves as ${normaliseCurrency(target.currency)} at today's rate. Both " +
-                        "entries say what it was converted to.",
+                    "${target.name} is kept in ${state.toCurrency}, so this moves as " +
+                        "${state.toCurrency} at today's rate. Both entries say what it was converted to.",
                     style = MeraPaisaType.label,
                     color = theme.textSecondary,
                     modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm)
@@ -213,7 +210,7 @@ fun MoveDebtDialog(
             }
         }
 
-        SheetFoot(above = scroll) {
+        SheetFoot(above = scroll, lead = { MoveLead(state, people, onRetryRate) }) {
             SecondaryAction("Don't move", enabled = true) {
                 scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() }
             }
@@ -222,6 +219,59 @@ fun MoveDebtDialog(
             // this sheet. Playing it out first would hide the answer.
             PrimaryAction("Move the debt", enabled = state.canMove, onClick = onConfirm)
         }
+    }
+}
+
+/**
+ * Above the buttons: where the move would leave both people, or why that can't be said yet. Nothing
+ * until there is an amount and somebody to take it, except for a rate that didn't come.
+ */
+@Composable
+private fun MoveLead(state: MoveDebtFlowState, people: List<PersonWithBalance>, onRetryRate: () -> Unit) {
+    val target = people.firstOrNull { it.id == state.toPersonId } ?: return
+    val amountMinor = state.amountMinor ?: 0L
+    val convertedMinor = state.convertedMinor
+    when {
+        state.gettingRate -> FootLine("Getting today's rate")
+        state.rateMissing -> {
+            FootLine(
+                "Couldn't get today's ${state.currency} to ${state.toCurrency} rate, so this can't move " +
+                    "yet. Try again once you're connected.",
+                failure = true
+            )
+            TextButton(
+                onClick = onRetryRate,
+                modifier = Modifier.padding(horizontal = Spacing.xs).heightIn(min = 48.dp)
+            ) {
+                Text("Try again", style = MeraPaisaType.bodyStrong, color = LocalAppTheme.current.primary)
+            }
+        }
+        amountMinor <= 0L || convertedMinor == null -> Unit
+        convertedMinor == 0L -> FootLine(
+            "${amountString(amountMinor, state.currency)} comes to less than " +
+                "${amountString(com.kg.merapaisa.data.minorStep(target.currency), target.currency)}, " +
+                "so there is nothing to move.",
+            failure = true
+        )
+        else -> {
+            val from = people.firstOrNull { it.id == state.fromPersonId }?.balanceMinor
+                ?: if (state.youOwe) -state.availableMinor else state.availableMinor
+            val outcome = moveOutcome(from, target.balanceMinor, state.youOwe, amountMinor, convertedMinor)
+            FootLine(
+                owesLine(state.fromName, outcome.fromMinor, state.currency) + " " +
+                    owesLine(target.name, outcome.toMinor, normaliseCurrency(target.currency))
+            )
+        }
+    }
+}
+
+/** Where one person will stand with you: "Sasti will then owe you ₹1,000." */
+internal fun owesLine(name: String, balanceMinor: Long, currency: String): String {
+    val figure = amountString(abs(balanceMinor), currency)
+    return when {
+        balanceMinor > 0L -> "$name will then owe you $figure."
+        balanceMinor < 0L -> "You'll then owe $name $figure."
+        else -> "You and $name will then be even."
     }
 }
 

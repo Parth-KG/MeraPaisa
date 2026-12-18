@@ -38,6 +38,7 @@ import com.kg.merapaisa.data.formatMinorPlain
 import com.kg.merapaisa.data.isTypableAmount
 import com.kg.merapaisa.data.parseAmountToMinor
 import com.kg.merapaisa.data.standingAfter
+import com.kg.merapaisa.ui.FootLine
 import com.kg.merapaisa.ui.PrimaryAction
 import com.kg.merapaisa.ui.RowDivider
 import com.kg.merapaisa.ui.SecondaryAction
@@ -154,12 +155,16 @@ internal fun RecordPaymentSheet(
 
         SheetFoot(
             above = scroll,
-            line = payment?.let {
-                paymentStandingLine(
-                    names, it.fromPersonId, it.toPersonId,
-                    standingAfter(balances, it.fromPersonId, it.toPersonId, it.amountMinor),
-                    currency
-                )
+            lead = payment?.let {
+                {
+                    FootLine(
+                        paymentStandingLine(
+                            names, it.fromPersonId, it.toPersonId,
+                            standingAfter(balances, it.fromPersonId, it.toPersonId, it.amountMinor),
+                            currency
+                        )
+                    )
+                }
             }
         ) {
             SecondaryAction("Don't record", enabled = true) {

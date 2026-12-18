@@ -968,7 +968,8 @@ fun MainScreen(viewModel: MainViewModel) {
             onTargetChange = viewModel::setMoveDebtTarget,
             onNoteChange = viewModel::setMoveDebtNote,
             onConfirm = viewModel::confirmMoveDebt,
-            onDismiss = viewModel::closeMoveDebt
+            onDismiss = viewModel::closeMoveDebt,
+            onRetryRate = viewModel::retryMoveDebtRate
         )
     }
 
