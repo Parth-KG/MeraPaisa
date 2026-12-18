@@ -348,3 +348,45 @@ val MIGRATION_11_12 = object : Migration(11, 12) {
         db.execSQL("DROP TABLE `persons_seq`")
     }
 }
+
+/**
+ * v13 (v3.9.1): `transactions.moveId`, which ties the two halves of a move together.
+ *
+ * One column and its index, then the moves already in the ledger, linked only where the match is
+ * exact (see [matchOldMoves]). Nothing but the new column is written, so every balance comes through
+ * as it was, and a move that is not matched behaves as it always has.
+ */
+val MIGRATION_12_13 = object : Migration(12, 13) {
+
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `transactions` ADD COLUMN `moveId` TEXT NOT NULL DEFAULT ''")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_moveId` ON `transactions` (`moveId`)")
+
+        val rows = mutableListOf<OldMoveRow>()
+        db.query(
+            "SELECT t.`id`, t.`personId`, p.`name`, p.`currency`, p.`isSelf`, t.`amountMinor`, " +
+                "t.`timestamp`, t.`note`, t.`uid`, t.`fromShare` " +
+                "FROM `transactions` t JOIN `persons` p ON p.`id` = t.`personId` " +
+                "WHERE t.`note` LIKE 'Moved to %' OR t.`note` LIKE 'Moved from %' " +
+                "OR t.`note` LIKE 'Reversed%' OR t.`note` LIKE 'Rollback%'"
+        ).use { c ->
+            while (c.moveToNext()) {
+                rows += OldMoveRow(
+                    id = c.getLong(0),
+                    personId = c.getLong(1),
+                    personName = c.getString(2),
+                    currency = c.getString(3),
+                    isSelf = c.getInt(4) != 0,
+                    amountMinor = c.getLong(5),
+                    timestamp = c.getLong(6),
+                    note = c.getString(7),
+                    uid = c.getString(8),
+                    fromShare = c.getInt(9) != 0
+                )
+            }
+        }
+        matchOldMoves(rows).forEach { (id, moveId) ->
+            db.execSQL("UPDATE `transactions` SET `moveId` = ? WHERE `id` = ?", arrayOf<Any>(moveId, id))
+        }
+    }
+}

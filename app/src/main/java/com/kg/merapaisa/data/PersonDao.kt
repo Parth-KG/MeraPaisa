@@ -184,7 +184,8 @@ interface PersonDao {
      * [toAmountMinor], converted by the caller, and [conversion] says what became what.
      *
      * Each entry names the other person, so a year later the pair explains itself without needing
-     * the other half in view.
+     * the other half in view, and both carry one [Transaction.moveId], so undoing one half undoes the
+     * other (v3.9.1).
      */
     @androidx.room.Transaction
     suspend fun moveDebt(
@@ -205,19 +206,24 @@ interface PersonDao {
 
         val at = System.currentTimeMillis()
         val detail = (conversion?.let { ", $it" } ?: "") + (if (note.isBlank()) "" else ": $note")
+        // The half the debt leaves names the move, and both halves carry it.
+        val moveId = newEntryUid()
         insertTransactions(
             listOf(
                 Transaction(
                     personId = fromPersonId,
                     amountMinor = -fromAmountMinor * direction,
                     timestamp = at,
-                    note = "Moved to $toName$detail"
+                    note = "Moved to $toName$detail",
+                    uid = moveId,
+                    moveId = moveId
                 ),
                 Transaction(
                     personId = toPersonId,
                     amountMinor = toAmountMinor * direction,
                     timestamp = at,
-                    note = "Moved from $fromName$detail"
+                    note = "Moved from $fromName$detail",
+                    moveId = moveId
                 )
             )
         )

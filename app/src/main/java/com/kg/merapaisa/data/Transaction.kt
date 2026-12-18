@@ -13,7 +13,7 @@ import androidx.room.PrimaryKey
  */
 @Entity(
     tableName = "transactions",
-    indices = [Index("personId"), Index("uid")],
+    indices = [Index("personId"), Index("uid"), Index("moveId")],
     foreignKeys = [
         ForeignKey(
             entity = Person::class,
@@ -65,7 +65,19 @@ data class Transaction(
      * older entry is false.
      */
     @androidx.room.ColumnInfo(defaultValue = "0")
-    val paidByUpi: Boolean = false
+    val paidByUpi: Boolean = false,
+    /**
+     * The move this entry belongs to, or empty for every ordinary entry. Both halves of a move carry
+     * the same value, and so does every entry that later takes the move back or puts it back, so
+     * undoing one half can undo the other. It is the [uid] of the half noted "Moved to", which also
+     * says which side the debt left.
+     *
+     * Only this phone's own note of what belongs together: it goes in a backup and nowhere else. A
+     * value whose other half is gone means nothing, and the entry acts like any other (see
+     * `wholeMoves`). Schema 13; older moves were linked by that migration where the match was exact.
+     */
+    @androidx.room.ColumnInfo(defaultValue = "")
+    val moveId: String = ""
 )
 
 /**

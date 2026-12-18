@@ -598,6 +598,58 @@ class MigrationTest {
         }
     }
 
+    /**
+     * v13 (v3.9.1) links the two halves of a move. The conditions themselves are in `OldMovesTest`;
+     * this is the real SQL around them: an exact pair is linked, one in two currencies too, an
+     * ambiguous one and an ordinary entry are left, and no balance moves.
+     */
+    @Test
+    fun migrate12To13_linksTheMovesThatCanBeToldForCertain() {
+        helper.createDatabase(TEST_DB, 12).use { db ->
+            db.insertV12Person(id = 1, name = "You", currency = "INR", isSelf = 1)
+            db.insertV12Person(id = 2, name = "Rondu", currency = "INR")
+            db.insertV12Person(id = 3, name = "Sasti", currency = "INR")
+            db.insertV12Person(id = 4, name = "Diego", currency = "USD")
+            db.insertV12Person(id = 5, name = "Kamal", currency = "INR")
+            db.insertV12Transaction(2, 62_400, 1_000, "Dinner", "din")
+            // Exact.
+            db.insertV12Transaction(2, -10_000, 2_000, "Moved to Sasti: cab", "m1")
+            db.insertV12Transaction(3, 10_000, 2_000, "Moved from Rondu: cab", "m2")
+            // Exact, across currencies.
+            db.insertV12Transaction(3, -85_000, 3_000, "Moved to Diego, ₹850 as $9.21 at the day''s rate", "c1")
+            db.insertV12Transaction(4, 921, 3_000, "Moved from Sasti, ₹850 as $9.21 at the day''s rate", "c2")
+            // Kamal has been renamed since, so the names no longer match.
+            db.insertV12Transaction(2, -500, 4_000, "Moved to Kamlesh", "r1")
+            db.insertV12Transaction(5, 500, 4_000, "Moved from Rondu", "r2")
+            // Reversed on Kamal since, so nothing says whether this move still counts.
+            db.insertV12Transaction(4, -100, 5_000, "Moved to Kamal, $1 as ₹84 at the day''s rate", "u1")
+            db.insertV12Transaction(5, 8_400, 5_000, "Moved from Diego, $1 as ₹84 at the day''s rate", "u2")
+            db.insertV12Transaction(5, -8_400, 6_000, "Reversed", "rev")
+        }
+
+        helper.runMigrationsAndValidate(TEST_DB, 13, true, MIGRATION_12_13).use { db ->
+            assertEquals(2L, db.longOf("SELECT COUNT(*) FROM transactions WHERE moveId = 'm1' AND uid IN ('m1', 'm2')"))
+            assertEquals(2L, db.longOf("SELECT COUNT(*) FROM transactions WHERE moveId = 'c1' AND uid IN ('c1', 'c2')"))
+            assertEquals("everything else is left", 4L, db.longOf("SELECT COUNT(*) FROM transactions WHERE moveId != ''"))
+
+            assertEquals(10L, db.longOf("SELECT COUNT(*) FROM transactions"))
+            assertEquals(62_400L - 10_000L - 500L, db.derivedBalance(2))
+            assertEquals(10_000L - 85_000L, db.derivedBalance(3))
+            assertEquals(821L, db.derivedBalance(4))
+            assertEquals(500L, db.derivedBalance(5))
+        }
+    }
+
+    @Test
+    fun migrate12To13_anEmptyLedger() {
+        helper.createDatabase(TEST_DB, 12).use { db ->
+            db.insertV12Person(id = 1, name = "You", currency = "INR", isSelf = 1)
+        }
+        helper.runMigrationsAndValidate(TEST_DB, 13, true, MIGRATION_12_13).use { db ->
+            assertEquals(1L, db.longOf("SELECT COUNT(*) FROM persons WHERE isSelf = 1"))
+        }
+    }
+
     // -----------------------------------------------------------------------------------------
     // The whole chain, which is what a real upgrade actually runs
     // -----------------------------------------------------------------------------------------
@@ -625,9 +677,9 @@ class MigrationTest {
         }
 
         helper.runMigrationsAndValidate(
-            TEST_DB, 12, true,
+            TEST_DB, 13, true,
             MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
-            MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12
+            MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13
         ).use { db ->
             // The money survives, in minor units, with the paise intact.
             assertEquals("Asha's balance must survive six migrations", 25_050L, db.derivedBalance(1))
@@ -656,6 +708,7 @@ class MigrationTest {
                 0L,
                 db.longOf("SELECT COUNT(*) FROM transactions WHERE paidByUpi != 0")
             )
+            assertEquals("none of them was a move", 0L, db.longOf("SELECT COUNT(*) FROM transactions WHERE moveId != ''"))
         }
     }
 
@@ -668,9 +721,9 @@ class MigrationTest {
         helper.createDatabase(TEST_DB, 3).use { }
 
         helper.runMigrationsAndValidate(
-            TEST_DB, 12, true,
+            TEST_DB, 13, true,
             MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
-            MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12
+            MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13
         ).use { db ->
             assertEquals(0L, db.longOf("SELECT COUNT(*) FROM transactions"))
             // Exactly one person, and it is the row that is you: migration 5 -> 6 creates it, and
@@ -741,6 +794,25 @@ class MigrationTest {
     ) = execSQL(
         "INSERT INTO persons (id, name, pfpType, pfpValue, pfpColor, sortOrder, isSettled, currency, isSelf) " +
             "VALUES ($id, '$name', 'initials', '${name.take(2)}', '#4CAF50', 0, 0, '$currency', $isSelf)"
+    )
+
+    /** A person in the v12 shape, which has no `isSettled`. */
+    private fun SupportSQLiteDatabase.insertV12Person(id: Long, name: String, currency: String, isSelf: Int = 0) =
+        execSQL(
+            "INSERT INTO persons (id, name, pfpType, pfpValue, pfpColor, sortOrder, currency, isSelf, lastSharedAt) " +
+                "VALUES ($id, '$name', 'initials', '${name.take(2)}', '#4CAF50', 0, '$currency', $isSelf, 0)"
+        )
+
+    /** An entry in the v12 shape, with the note and the moment a move is told by. */
+    private fun SupportSQLiteDatabase.insertV12Transaction(
+        personId: Long,
+        amountMinor: Long,
+        timestamp: Long,
+        note: String,
+        uid: String
+    ) = execSQL(
+        "INSERT INTO transactions (personId, amountMinor, timestamp, note, uid, fromShare, paidByUpi) " +
+            "VALUES ($personId, $amountMinor, $timestamp, '$note', '$uid', 0, 0)"
     )
 
     /** An entry in the v9 and v10 shape: uid and fromShare, no UPI mark. */

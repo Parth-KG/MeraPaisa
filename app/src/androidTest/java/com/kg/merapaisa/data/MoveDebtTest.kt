@@ -74,6 +74,22 @@ class MoveDebtTest {
     }
 
     @Test
+    fun theTwoEntriesCarryOneLink() = runBlocking {
+        val rondu = person("Rondu", 62_400)
+        val sasti = person("Sasti", 500)
+        move(rondu, sasti, 10_000)
+        move(rondu, sasti, 2_000)
+
+        val linked = dao.getAllTransactionsNow().filter { it.moveId.isNotEmpty() }.groupBy { it.moveId }
+        assertEquals("two moves, two links", 2, linked.size)
+        linked.forEach { (id, halves) ->
+            assertEquals(setOf(rondu, sasti), halves.map { it.personId }.toSet())
+            assertEquals("the link is the giving half's uid", rondu, halves.single { it.uid == id }.personId)
+        }
+        assertTrue("an ordinary entry carries none", dao.getAllTransactionsNow().filter { it.note == "seed" }.all { it.moveId.isEmpty() })
+    }
+
+    @Test
     fun theTwoEntriesShareATimestampAndNameEachOther() = runBlocking {
         val rondu = person("Rondu", 62_400)
         val sasti = person("Sasti", 0)

@@ -72,6 +72,18 @@ class ExportedSchemaTest {
     }
 
     @Test
+    fun version13SchemaLinksTheHalvesOfAMove() {
+        val json = readSchema(13)
+        assertTrue("schema 13.json does not declare version 13", json.contains("\"version\": 13"))
+        assertTrue(
+            "schema 13 identity hash changed: regenerate and commit a new version instead",
+            json.contains("\"identityHash\": \"66e3efe28923b49477e780f6bda3fbe5\"")
+        )
+        assertTrue("entries carry the move they belong to", json.contains("\"columnName\": \"moveId\""))
+        assertTrue("and are found by it", json.contains("index_transactions_moveId"))
+    }
+
+    @Test
     fun version12SchemaDropsOnlyTheSettledFlag() {
         val json = readSchema(12)
         assertTrue("schema 12.json does not declare version 12", json.contains("\"version\": 12"))
