@@ -147,6 +147,19 @@ class MoveWordsTest {
     }
 
     @Test
+    fun `another move in the range is not denied by what is said of this one`() {
+        val half = entry(sasti, -850_00, 20, "m20", "m20")
+        val gone = words(sasti, listOf(half) + move(rondu, sasti, 30, 100_00)).reverse(half).body
+        assertTrue(gone, gone.contains("Rondu's ₹100 from a move among them is taken back too."))
+        assertTrue(gone, gone.contains("The other half of this move is gone, so only Sasti's side of it changes."))
+
+        val first = move(rondu, sasti, 10, 100_00)
+        val undone = words(rondu, first + turn(first, 20) + move(rondu, sasti, 30, 50_00)).reverse(first.of(rondu)).body
+        assertTrue(undone, undone.contains("Sasti's ₹50 from a move among them is taken back too."))
+        assertTrue(undone, undone.contains("This move is already taken back, so it changes nothing for Sasti."))
+    }
+
+    @Test
     fun `deleting a move names both histories and both figures`() {
         val move = move(rondu, kamal, 10, 850_00, 9_21)
         assertEquals(

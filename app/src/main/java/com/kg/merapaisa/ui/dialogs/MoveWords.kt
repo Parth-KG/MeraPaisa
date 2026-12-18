@@ -140,15 +140,24 @@ internal class MoveWords(
         return parts.joinToString(" ")
     }
 
-    /** Why the other person of a move in the range is not touched, when that could surprise someone. */
+    /**
+     * Why the other person of a move in the range is not touched, when that could surprise someone.
+     * Another move in the range can still change a balance, so then it speaks of this move alone.
+     */
     private fun leftAlone(target: Transaction, plan: ReversePlan): String {
         val move = moveOf(target)
         return when {
-            move != null && plan.moves.none { it.move.id == move.id } ->
+            move != null && plan.moves.none { it.move.id == move.id } -> {
+                val other = move.otherThan(person.id)
                 "This move is already ${if (move.counts) "put back" else "taken back"}, so " +
-                    "${name(move.otherThan(person.id))}'s balance stays as it is."
+                    if (plan.moves.any { it.otherId == other }) "it changes nothing for ${name(other)}."
+                    else "${name(other)}'s balance stays as it is."
+            }
 
-            target.id in plan.unlinkIds -> "The other half of this move is gone, so only ${person.name}'s balance changes."
+            target.id in plan.unlinkIds ->
+                "The other half of this move is gone, so only ${person.name}'s " +
+                    if (plan.moves.isEmpty()) "balance changes." else "side of it changes."
+
             plan.unlinkIds.isNotEmpty() ->
                 "The other half of a move among them is gone, so only ${person.name}'s side of it changes."
 
