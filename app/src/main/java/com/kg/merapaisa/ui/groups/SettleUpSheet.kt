@@ -238,4 +238,8 @@ internal class MemberNames(private val members: List<Person>) {
 
     fun pays(from: Long, to: Long): String =
         if (isYou(from)) "You pay ${objectOf(to)}" else "${subject(from)} pays ${objectOf(to)}"
+
+    /** A payment already made: "Bilal paid Asha", "You paid Asha", "Asha paid you". */
+    fun paid(from: Long, to: Long?): String =
+        "${subject(from)} paid ${to?.let { objectOf(it) } ?: "someone"}"
 }

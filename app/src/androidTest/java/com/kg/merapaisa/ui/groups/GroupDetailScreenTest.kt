@@ -1,5 +1,10 @@
 package com.kg.merapaisa.ui.groups
 
+import com.kg.merapaisa.data.MOVED_TO_LEDGER
+import com.kg.merapaisa.data.ExpenseShare
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -123,5 +128,70 @@ class GroupDetailScreenTest {
             transfers = listOf(Transfer(2, 3, 100_00))
         )
         compose.onNodeWithText("Move to your ledger").assertDoesNotExist()
+    }
+
+    private fun showPayments(members: List<Person>, expenses: List<Expense> = emptyList(), shares: List<ExpenseShare> = emptyList()) {
+        compose.setContent {
+            GroupDetailScreen(
+                group = Group(id = 1, name = "Goa", currency = "INR"),
+                members = members,
+                expenses = expenses,
+                shares = shares,
+                balances = members.map { MemberBalance(it.id, 0) },
+                transfers = emptyList(),
+                simplifyDebts = true,
+                onBack = {},
+                onAddExpense = {},
+                onSettleUp = {},
+                onDeleteExpense = {},
+                onSimplifyChange = {}
+            )
+        }
+    }
+
+    private val threeOfUs = listOf(
+        Person(id = 1, name = "You", currency = "INR", isSelf = true),
+        Person(id = 2, name = "Asha", currency = "INR"),
+        Person(id = 3, name = "Ravi", currency = "INR")
+    )
+
+    @Test
+    fun aPaymentNamesWhoPaidAndWhoGotIt() {
+        fun payment(id: Long, from: Long, description: String = "Settlement") = Expense(
+            id = id, groupId = 1, description = description, amountMinor = 100_00, paidByPersonId = from, isSettlement = true
+        )
+        showPayments(
+            threeOfUs,
+            // Written as every version has written them, so old payments read the same way.
+            expenses = listOf(payment(1, 3), payment(2, 1), payment(3, 2), payment(4, 2, MOVED_TO_LEDGER), payment(5, 3)),
+            shares = listOf(
+                ExpenseShare(1, 2, 100_00), ExpenseShare(2, 2, 100_00), ExpenseShare(3, 1, 100_00), ExpenseShare(4, 1, 100_00)
+            )
+        )
+        val list = compose.onNode(androidx.compose.ui.test.hasScrollToNodeAction())
+        listOf("Ravi paid Asha", "You paid Asha", "Asha paid you", "Moved to your ledger", "Ravi paid someone").forEach {
+            list.performScrollToNode(androidx.compose.ui.test.hasText(it))
+            compose.onNodeWithText(it).assertExists()
+        }
+    }
+
+    @Test
+    fun settleUpOpensInAnEvenGroupButNotInOneWithOnlyYou() {
+        val members = androidx.compose.runtime.mutableStateOf(threeOfUs)
+        compose.setContent {
+            GroupDetailScreen(
+                group = Group(id = 1, name = "Goa", currency = "INR"),
+                members = members.value,
+                expenses = emptyList(),
+                balances = members.value.map { MemberBalance(it.id, 0) },
+                transfers = emptyList(),
+                simplifyDebts = true,
+                onBack = {}, onAddExpense = {}, onSettleUp = {}, onDeleteExpense = {}, onSimplifyChange = {}
+            )
+        }
+        compose.onNodeWithText("Settle up").assertIsEnabled()
+        members.value = threeOfUs.take(1)
+        compose.waitForIdle()
+        compose.onNodeWithText("Settle up").assertIsNotEnabled()
     }
 }

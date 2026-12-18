@@ -107,7 +107,7 @@ fun GroupDetailScreen(
     onEdit: (() -> Unit)? = null,
     /** Open an expense (not a payment) in the expense sheet to change it. */
     onEditExpense: (Expense) -> Unit = {},
-    /** Every share in the group, to name who a moved payment was with. */
+    /** Every share in the group, to name who a payment went to. */
     shares: List<ExpenseShare> = emptyList(),
     /** Move your part of the group to your ledger (v3.7.0). Null hides the button. */
     onMoveToLedger: (() -> Unit)? = null,
@@ -329,7 +329,9 @@ fun GroupDetailScreen(
                         )
                     } else {
                         EntryRow(
-                            title = "${names.subject(e.paidByPersonId)} paid back",
+                            // Who got it is the payment's one share. It used to say "Bilal paid
+                            // back", naming nobody, and not every payment pays something back.
+                            title = names.paid(e.paidByPersonId, shares.firstOrNull { it.expenseId == e.id }?.personId),
                             subtitle = null,
                             amountMinor = e.amountMinor,
                             currency = group.currency,
