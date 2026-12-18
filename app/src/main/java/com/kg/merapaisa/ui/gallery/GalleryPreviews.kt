@@ -1,5 +1,8 @@
 package com.kg.merapaisa.ui.gallery
 
+import androidx.compose.runtime.remember
+import com.kg.merapaisa.ui.dialogs.TakeBackChoice
+import com.kg.merapaisa.ui.dialogs.ReverseQuestion
 import androidx.compose.foundation.background
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.size
@@ -466,6 +469,32 @@ fun HistoryCase() = EntryHistoryContent(
     onBack = {}, onEdit = {}, onDelete = {}, onReverse = {}, onClear = {}
 )
 
+/** Moves made, taken back and in another currency, between ordinary entries. */
+@Composable
+fun HistoryMovesCase() = EntryHistoryContent(
+    person = Fixtures.asha,
+    entries = Fixtures.movesOf(Fixtures.asha),
+    onBack = {}, onEdit = {}, onDelete = {}, onReverse = {}, onClear = {},
+    linked = Fixtures.moves.filter { it.moveId.isNotEmpty() },
+    people = Fixtures.mixedPeople
+)
+
+/** What the arrow beside entry [id] asks, in [Fixtures.moves]. */
+@Composable
+private fun ReverseCase(person: PersonWithBalance, id: Int, choice: TakeBackChoice? = null, onlyUpTo: Int = Int.MAX_VALUE) {
+    val entries = remember { Fixtures.movesOf(person).filter { it.id <= onlyUpTo } }
+    val linked = remember { Fixtures.moves.filter { it.moveId.isNotEmpty() } }
+    ReverseQuestion(
+        target = entries.first { it.id == id },
+        person = person,
+        entries = entries,
+        linked = linked,
+        people = Fixtures.mixedPeople,
+        onReverse = {}, onTakeBack = {}, onDismiss = {},
+        firstChoice = choice
+    )
+}
+
 @Composable
 fun HistoryEmptyCase() = EntryHistoryContent(
     person = Fixtures.evenPerson,
@@ -638,6 +667,7 @@ val GalleryCases: List<Pair<String, @Composable () -> Unit>> = listOf(
     "split-adjustments-locked" to { SplitAdjustmentsLockedCase() },
     "history" to { HistoryCase() },
     "history-empty" to { HistoryEmptyCase() },
+    "history-moves" to { HistoryMovesCase() },
     "settings" to { SettingsCase() },
     "settings-upi" to { SettingsUpiCase() },
     "backup-menu" to { BackupMenuCase() },
@@ -1056,6 +1086,14 @@ val GalleryWindowCases: List<Pair<String, @Composable () -> Unit>> = listOf(
             onDismiss = {}
         )
     },
+    // Taking a move back (v3.9.1): how much to undo, before and after choosing, with the partner's line.
+    "sheet-take-back-unchosen" to { ReverseCase(Fixtures.asha, 43) },
+    "sheet-take-back-move" to { ReverseCase(Fixtures.asha, 41, TakeBackChoice.JustTheMove) },
+    "sheet-take-back-everything" to { ReverseCase(Fixtures.asha, 41, TakeBackChoice.EverythingAfter) },
+    // Nothing newer, so one question; then a range with several moves in it; then a lone half.
+    "dialog-take-back-move" to { ReverseCase(Fixtures.asha, 43, onlyUpTo = 43) },
+    "dialog-reverse-with-moves" to { ReverseCase(Fixtures.asha, 40) },
+    "dialog-reverse-move-half-gone" to { ReverseCase(Fixtures.shortName, 52) },
     // Not destructive: it adds a line and removes none, so its confirm keeps the accent.
     "dialog-reverse" to {
         DecisionDialog(

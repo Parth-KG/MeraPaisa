@@ -1,0 +1,148 @@
+package com.kg.merapaisa.ui.dialogs
+
+import com.kg.merapaisa.data.Person
+import com.kg.merapaisa.data.PersonWithBalance
+import com.kg.merapaisa.data.Transaction
+import com.kg.merapaisa.data.planTakeBack
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The sentences asked before a move is undone. They name a person and an amount, so they are held to both. */
+class MoveWordsTest {
+
+    private fun person(id: Long, name: String, currency: String = "INR") =
+        PersonWithBalance(Person(id = id, name = name, currency = currency), 0)
+
+    private val rondu = person(2, "Rondu")
+    private val sasti = person(3, "Sasti")
+    private val kamal = person(4, "Kamal", "USD")
+    private val jo = person(5, "Jo")
+    private val people = listOf(rondu, sasti, kamal, jo)
+
+    private var id = 0
+    private fun entry(on: PersonWithBalance, amount: Long, at: Long, move: String = "", uid: String = "u${id + 1}") =
+        Transaction(id = ++id, personId = on.id, amountMinor = amount, timestamp = at, uid = uid, moveId = move)
+
+    private fun move(from: PersonWithBalance, to: PersonWithBalance, at: Long, amount: Long, toAmount: Long = amount, name: String = "m$at") =
+        listOf(entry(from, -amount, at, name, name), entry(to, toAmount, at, name))
+
+    private fun turn(of: List<Transaction>, at: Long) =
+        of.map { it.copy(id = ++id, uid = "u$id", amountMinor = -it.amountMinor, timestamp = at) }
+
+    private fun words(on: PersonWithBalance, rows: List<Transaction>) =
+        MoveWords(on, rows.filter { it.personId == on.id }, rows.filter { it.moveId.isNotEmpty() }, people)
+
+    private fun List<Transaction>.of(person: PersonWithBalance) = first { it.personId == person.id }
+    private val kept = "Nothing is deleted: the old entries stay in the history."
+
+    @Test
+    fun `a move alone names the other person and their amount, from either side`() {
+        val rows = move(rondu, sasti, 10, 100_00)
+        val here = words(rondu, rows).takeBack(planTakeBack(rows.of(rondu), rows)!!)
+        assertEquals("Take back this move?", here.title)
+        assertEquals("Adds an entry of ₹100 that cancels it. Sasti's ₹100 from this move is taken back too. $kept", here.body)
+        val there = words(sasti, rows).takeBack(planTakeBack(rows.of(sasti), rows)!!)
+        assertEquals("Adds an entry of ₹100 that cancels it. Rondu's ₹100 from this move is taken back too. $kept", there.body)
+    }
+
+    @Test
+    fun `a converted move gives each side its own figure`() {
+        val rows = move(rondu, kamal, 10, 850_00, 9_21)
+        val words = words(rondu, rows)
+        assertEquals("₹850 moved from Rondu to Kamal, as $9.21.", words.moved(words.moveOf(rows.of(rondu))!!))
+        assertTrue(words.takeBack(planTakeBack(rows.of(rondu), rows)!!).body.contains("Kamal's $9.21 from this move"))
+    }
+
+    @Test
+    fun `a debt moved on since is said to stay`() {
+        val first = move(rondu, sasti, 10, 100_00)
+        val rows = first + move(sasti, jo, 20, 100_00)
+        assertEquals(
+            "Sasti's ₹100 from this move is taken back too. Sasti has moved debts on since, and those stay.",
+            words(rondu, rows).others(listOf(planTakeBack(first.of(rondu), rows)!!), "m10")
+        )
+    }
+
+    @Test
+    fun `today's Reverse reads as it always has when there is no move in it`() {
+        val rows = listOf(entry(rondu, 500_00, 5), entry(rondu, -160_00, 6))
+        val question = words(rondu, rows).reverse(rows[0])
+        assertEquals("Reverse this entry and the newer ones?", question.title)
+        assertEquals(
+            "Adds one entry of ₹340 in their favour that cancels this entry and the 1 newer one, so " +
+                "Rondu's balance goes back to what it was before. $kept",
+            question.body
+        )
+    }
+
+    @Test
+    fun `a range with one move, and with many`() {
+        val dinner = entry(rondu, 500_00, 5)
+        val one = listOf(dinner) + move(rondu, sasti, 10, 100_00)
+        assertEquals(
+            "Cancels this entry and the 1 newer one, ₹400 in their favour, so Rondu's balance goes back to " +
+                "what it was before. Sasti's ₹100 from a move among them is taken back too. $kept",
+            words(rondu, one).reverse(dinner).body
+        )
+        val three = one + move(rondu, kamal, 20, 850_00, 9_21) + move(jo, rondu, 30, 5_00)
+        assertTrue(
+            words(rondu, three).reverse(dinner).body.contains(
+                "Moves among them are taken back for the others too: Sasti's ₹100, Kamal's $9.21 and Jo's ₹5."
+            )
+        )
+        val five = three + move(rondu, jo, 40, 1_00) + move(rondu, jo, 50, 2_00)
+        assertTrue(words(rondu, five).reverse(dinner).body.contains("Sasti's ₹100, Kamal's $9.21 and 3 more."))
+    }
+
+    /** Sasti moved it back, and both are in the range, so nothing of hers stays. */
+    @Test
+    fun `a move undone in the same go is not said to stay`() {
+        val dinner = entry(rondu, 500_00, 5)
+        val rows = listOf(dinner) + move(rondu, sasti, 10, 100_00) + move(sasti, rondu, 20, 100_00)
+        assertFalse(words(rondu, rows).reverse(dinner).body.contains("stay."))
+    }
+
+    @Test
+    fun `a move already taken back leaves the other person, and says so`() {
+        val move = move(rondu, sasti, 10, 100_00)
+        val rows = move + turn(move, 20)
+        val words = words(rondu, rows)
+        assertFalse(words.canTakeBack(move.of(rondu)))
+        assertEquals(
+            "No entry is added: this entry and the 1 newer one already come to zero, so Rondu's balance stays " +
+                "as it is. This move is already taken back, so Sasti's balance stays as it is. $kept",
+            words.reverse(move.of(rondu)).body
+        )
+    }
+
+    @Test
+    fun `reversing a take-back puts the move back, and says so`() {
+        val move = move(rondu, sasti, 10, 100_00)
+        val back = turn(move, 20)
+        val words = words(rondu, move + back)
+        assertFalse(words.canTakeBack(back.of(rondu)))
+        assertTrue(words.reverse(back.of(rondu)).body.contains("The move counts again: Sasti's ₹100 is put back too."))
+        // Put back, it can be taken back again, from the move or from the put-back and not from between.
+        val again = turn(back, 30)
+        val after = words(rondu, move + back + again)
+        assertTrue(after.canTakeBack(move.of(rondu)))
+        assertTrue(after.canTakeBack(again.of(rondu)))
+        assertFalse(after.canTakeBack(back.of(rondu)))
+    }
+
+    @Test
+    fun `a move whose other half is gone says only this balance changes`() {
+        val half = move(rondu, sasti, 10, 100_00).take(1)
+        assertTrue(
+            words(rondu, half).reverse(half[0]).body
+                .contains("The other half of this move is gone, so only Rondu's balance changes.")
+        )
+        val dinner = entry(rondu, 500_00, 5)
+        assertTrue(
+            words(rondu, half + dinner).reverse(dinner).body
+                .contains("The other half of a move among them is gone, so only Rondu's side of it changes.")
+        )
+    }
+}

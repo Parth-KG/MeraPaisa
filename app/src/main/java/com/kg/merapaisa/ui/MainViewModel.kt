@@ -634,6 +634,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.rollbackTo(person.id, target.timestamp) }
     }
 
+    /** Every entry that is part of a move, so the history can name who else undoing one touches. */
+    val linkedEntries = repository.linkedEntries()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun takeBackMove(entry: Transaction) {
+        viewModelScope.launch { repository.takeBackMove(entry) }
+    }
+
     // =========================================================================================
     // Two-sided ledger over share links: outgoing
     // =========================================================================================

@@ -65,7 +65,9 @@ class WindowGalleryTest {
             "sheet-reminder-add-upi", "sheet-whats-new", "sheet-whats-new-skipped",
             "sheet-settle-up-even", "sheet-record-payment", "sheet-record-payment-over", "sheet-record-payment-other",
             "sheet-move-what-you-owe", "sheet-move-debt-flip", "sheet-move-what-you-owe-flip",
-            "sheet-move-debt-other-currency", "sheet-move-debt-no-rate"
+            "sheet-move-debt-other-currency", "sheet-move-debt-no-rate",
+            "sheet-take-back-unchosen", "sheet-take-back-move", "sheet-take-back-everything",
+            "dialog-take-back-move", "dialog-reverse-with-moves", "dialog-reverse-move-half-gone"
         )
     )
 
@@ -109,7 +111,7 @@ class WindowGalleryTest {
         }
 
         val written = mutableListOf<String>()
-        for (theme in themes) {
+        for (theme in galleryThemes()) {
             for ((name, case) in cases) {
                 // Close the previous window first, so each capture opens its sheet from nothing
                 // rather than swapping content inside one that is already up.
@@ -133,8 +135,8 @@ class WindowGalleryTest {
         caseState.value = null
         compose.waitForIdle()
 
-        check(written.size == themes.size * cases.size) {
-            "expected ${themes.size * cases.size} captures, wrote ${written.size}"
+        check(written.size == galleryThemes().size * cases.size) {
+            "expected ${galleryThemes().size * cases.size} captures, wrote ${written.size}"
         }
     }
 

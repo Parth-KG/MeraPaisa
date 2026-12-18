@@ -159,11 +159,17 @@ fun planDelete(entry: Transaction, own: List<Transaction>, linked: List<Transact
 
 /**
  * Whether [personId] has passed a debt on since [move]. Taking [move] back does not follow it there:
- * nothing says it was the same money, so the confirm says those stay.
+ * nothing says it was the same money, so the confirm says those stay. [undone] are the moves being
+ * undone together, which do not stay.
  */
-fun movedOnSince(personId: Long, move: LinkedMove, linked: List<Transaction>): Boolean =
+fun movedOnSince(
+    personId: Long,
+    move: LinkedMove,
+    linked: List<Transaction>,
+    undone: Set<String> = setOf(move.id)
+): Boolean =
     wholeMoves(linked).values.any {
-        it.id != move.id && it.counts && it.giverId == personId &&
+        it.id !in undone && it.counts && it.giverId == personId &&
             it.pairs.first().timestamp > move.pairs.first().timestamp
     }
 

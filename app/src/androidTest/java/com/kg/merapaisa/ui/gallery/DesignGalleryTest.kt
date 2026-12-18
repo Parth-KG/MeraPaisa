@@ -70,7 +70,7 @@ class DesignGalleryTest {
         only = setOf(
             "people-rows", "net-total-multi", "net-total-single", "net-total-multi-both-sides",
             "net-total-single-both-sides", "numpad", "group-detail",
-            "split-adjustments", "split-adjustments-locked", "history", "settings",
+            "split-adjustments", "split-adjustments-locked", "history", "history-moves", "settings",
             "import-confirm", "import-held-back", "split-amount", "settings-upi", "groups-archived", "groups-all-archived", "group-detail-moved", "group-detail-payments",
             "group-detail-even-pairs", "backup-review-merge"
         ) + GalleryCases.map { it.first }.filter { it.startsWith("walkthrough-") }
@@ -92,7 +92,7 @@ class DesignGalleryTest {
         }
 
         val empties = mutableListOf<String>()
-        for (theme in themes) {
+        for (theme in galleryThemes()) {
             for (case in cases) {
                 themeState.value = theme
                 caseState.value = case
@@ -149,3 +149,15 @@ class DesignGalleryTest {
 internal fun requestedGalleryCases(): Set<String>? =
     androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("cases")
         ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet()
+
+/**
+ * The themes named in the `themes` instrumentation argument (`-e themes diya,neel`), or all of them,
+ * for a change that moves things about and leaves the colours alone.
+ */
+internal fun galleryThemes(): List<AppTheme> {
+    val wanted = androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("themes")
+        ?.split(',')?.map { it.trim().lowercase() }?.filter { it.isNotEmpty() } ?: return themes
+    val found = themes.filter { it.name.lowercase() in wanted }
+    check(found.size == wanted.size) { "no theme called ${wanted - found.map { it.name.lowercase() }.toSet()}" }
+    return found
+}

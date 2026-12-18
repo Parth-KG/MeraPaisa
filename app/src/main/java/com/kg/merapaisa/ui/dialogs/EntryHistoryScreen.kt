@@ -86,6 +86,8 @@ fun EntryHistoryScreen(person: PersonWithBalance, viewModel: MainViewModel, onBa
     // collecting a new one each recomposition would restart the query for nothing.
     val stream = remember(person.id) { viewModel.getTransactions(person.id) }
     val entries by stream.collectAsState(initial = emptyList())
+    val linked by viewModel.linkedEntries.collectAsState()
+    val people by viewModel.persons.collectAsState()
 
     EntryHistoryContent(
         person = person,
@@ -94,11 +96,18 @@ fun EntryHistoryScreen(person: PersonWithBalance, viewModel: MainViewModel, onBa
         onEdit = viewModel::editTransaction,
         onDelete = viewModel::deleteTransaction,
         onReverse = { target -> viewModel.rollbackToTransaction(person, target) },
-        onClear = { viewModel.clearTransactionsForPerson(person.id) }
+        onClear = { viewModel.clearTransactionsForPerson(person.id) },
+        linked = linked,
+        people = people,
+        onTakeBack = viewModel::takeBackMove
     )
 }
 
-/** The screen itself, given the entries, so the gallery can draw it without a database. */
+/**
+ * The screen itself, given the entries, so the gallery can draw it without a database. [linked] is
+ * every entry in the ledger that is part of a move, and [people] everyone, to name who else undoing
+ * one touches.
+ */
 @Composable
 fun EntryHistoryContent(
     person: PersonWithBalance,
@@ -107,9 +116,13 @@ fun EntryHistoryContent(
     onEdit: (Transaction) -> Unit,
     onDelete: (Transaction) -> Unit,
     onReverse: (Transaction) -> Unit,
-    onClear: () -> Unit
+    onClear: () -> Unit,
+    linked: List<Transaction> = emptyList(),
+    people: List<PersonWithBalance> = emptyList(),
+    onTakeBack: (Transaction) -> Unit = {}
 ) {
     val theme = LocalAppTheme.current
+    val words = remember(person, entries, linked, people) { MoveWords(person, entries, linked, people) }
 
     var showClearConfirm by remember { mutableStateOf(false) }
     var pendingReversal by remember { mutableStateOf<Transaction?>(null) }
@@ -211,7 +224,8 @@ fun EntryHistoryContent(
                         time = day.timeOf(t),
                         onEdit = { editingField = null; editingEntry = t },
                         onEditField = { field -> editingField = field; editingEntry = t },
-                        onReverse = { pendingReversal = t }
+                        onReverse = { pendingReversal = t },
+                        reverseLabel = if (words.canTakeBack(t)) "Take back this move" else "Reverse this entry and the newer ones"
                     )
                 }
             }
@@ -236,28 +250,18 @@ fun EntryHistoryContent(
     }
 
     pendingReversal?.let { target ->
-        // The same entries PersonDao.rollbackTo sums: this one and everything at or after it.
-        // Naming the figure is what makes "reverse" something you can check before tapping.
-        val undone = entries.filter { it.timestamp >= target.timestamp }
-        val reversal = -undone.sumOf { it.amountMinor }
-        val newer = undone.size - 1
-        val which = when (newer) {
-            0 -> "this entry"
-            1 -> "this entry and the 1 newer one"
-            else -> "this entry and the $newer newer ones"
-        }
-        val side = if (reversal >= 0) "your" else "their"
-        DecisionDialog(
-            title = if (newer == 0) "Reverse this entry?" else "Reverse this entry and the newer ones?",
-            body = "Adds one entry of ${amountString(reversal, person.currency, SignStyle.None)} in " +
-                "$side favour that cancels $which, so ${person.name}'s balance goes back to what " +
-                "it was before. Nothing is deleted: the old entries stay in the history.",
-            confirmLabel = "Reverse entries",
-            dismissLabel = "Don't reverse",
-            // Not destructive: it writes a line rather than removing any, so it takes the accent
-            // that every other action on the screen takes.
-            onConfirm = {
-                onReverse(target)
+        ReverseQuestion(
+            target = target,
+            person = person,
+            entries = entries,
+            linked = linked,
+            people = people,
+            onReverse = {
+                onReverse(it)
+                pendingReversal = null
+            },
+            onTakeBack = {
+                onTakeBack(it)
                 pendingReversal = null
             },
             onDismiss = { pendingReversal = null }
@@ -409,7 +413,8 @@ private fun EntryRow(
     time: String,
     onEdit: () -> Unit,
     onEditField: (EntryField) -> Unit,
-    onReverse: () -> Unit
+    onReverse: () -> Unit,
+    reverseLabel: String
 ) {
     val theme = LocalAppTheme.current
     var menuOpen by remember { mutableStateOf(false) }
@@ -503,7 +508,7 @@ private fun EntryRow(
         ) {
             Icon(
                 Icons.AutoMirrored.Filled.Undo,
-                contentDescription = "Reverse this entry and the newer ones",
+                contentDescription = reverseLabel,
                 tint = theme.textSecondary
             )
         }
