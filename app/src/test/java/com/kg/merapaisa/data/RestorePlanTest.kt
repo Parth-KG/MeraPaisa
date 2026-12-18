@@ -497,6 +497,28 @@ class RestorePlanTest {
         assertEquals(4, second.alreadyPresent.expenses)
     }
 
+    @Test
+    fun `two equal part payments stay two, however often they are merged`() {
+        val incoming = snapshot(
+            persons = listOf(
+                Person(id = 10, name = "You", isSelf = true, sortOrder = -1),
+                Person(id = 11, name = "Asha", currency = "INR"),
+                Person(id = 12, name = "Ravi", currency = "INR")
+            ),
+            groups = listOf(Group(id = 20, name = "Goa", currency = "INR", createdAt = 500)),
+            groupMembers = listOf(GroupMember(20, 10), GroupMember(20, 11), GroupMember(20, 12)),
+            expenses = listOf(
+                Expense(id = 31, groupId = 20, description = "Settlement", amountMinor = 10_000, paidByPersonId = 12, timestamp = 9_000, isSettlement = true),
+                Expense(id = 32, groupId = 20, description = "Settlement", amountMinor = 10_000, paidByPersonId = 12, timestamp = 9_500, isSettlement = true)
+            ),
+            expenseShares = listOf(ExpenseShare(31, 11, 10_000), ExpenseShare(32, 11, 10_000))
+        )
+        val after = emptyLedger().plus(merge(emptyLedger(), incoming))
+        assertEquals(2, after.expenses.size)
+        val second = merge(after, incoming)
+        assertTrue("got ${second.inserts}", second.changesNothing)
+    }
+
 
     // -----------------------------------------------------------------------------------------
     // Two people with the same name and currency

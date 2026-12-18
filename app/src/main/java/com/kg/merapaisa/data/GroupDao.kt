@@ -219,6 +219,20 @@ interface GroupDao {
         })
     }
 
+    /**
+     * Records a payment between two members, or nothing: false when the amount is not above zero,
+     * when it is one person twice, or when either is not in the group. The group's balances only
+     * list members, so a payment naming anyone else would leave them adding up to something
+     * other than zero.
+     */
+    @androidx.room.Transaction
+    suspend fun recordPayment(payment: Expense, toPersonId: Long): Boolean {
+        if (payment.amountMinor <= 0L || payment.paidByPersonId == toPersonId) return false
+        if (!memberIdsNow(payment.groupId).containsAll(listOf(payment.paidByPersonId, toPersonId))) return false
+        recordExpense(payment, mapOf(toPersonId to payment.amountMinor))
+        return true
+    }
+
     @androidx.room.Update
     suspend fun updateExpenseRow(expense: Expense)
 

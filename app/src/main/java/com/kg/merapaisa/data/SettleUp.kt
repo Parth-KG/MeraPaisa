@@ -146,6 +146,27 @@ fun settlePlan(
 /** A group's positions and the payments that square them, from one read of its rows. */
 data class SettlePlan(val balances: List<MemberBalance>, val transfers: List<Transfer>)
 
+/** Where the two people in a payment stand in the group: positive is owed, negative owes. */
+data class PaymentStanding(val payerMinor: Long, val receiverMinor: Long)
+
+/**
+ * Where a payment of [amountMinor] would leave the two people in it, before it is recorded.
+ *
+ * Positions rather than who then owes whom. With fewest payments on, a payment between two people
+ * can send what is left to a third: Asha is owed 500, Bilal owes 300 and Chaitanya 200, and once
+ * Bilal pays Asha 350 it is Chaitanya who pays Bilal, not Asha. Positions are the same whichever
+ * way the group's switch is set, and nobody else's moves.
+ */
+fun standingAfter(
+    balances: List<MemberBalance>,
+    fromPersonId: Long,
+    toPersonId: Long,
+    amountMinor: Long
+): PaymentStanding {
+    fun now(id: Long) = balances.firstOrNull { it.personId == id }?.amountMinor ?: 0L
+    return PaymentStanding(now(fromPersonId) + amountMinor, now(toPersonId) - amountMinor)
+}
+
 /**
  * Splits an amount evenly, giving the remaining minor units to the earliest members so the
  * parts always add back up to the whole. Paise cannot be divided three ways.

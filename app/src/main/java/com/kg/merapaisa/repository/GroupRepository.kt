@@ -189,13 +189,16 @@ class GroupRepository(
     }
 
     /**
-     * Records one settle-up payment. A payment is just an expense the payer covered on the
-     * payee's behalf, so it runs through the same machinery and shows up in the history
-     * instead of silently adjusting a number.
+     * Records one payment between two members, for any amount, whether or not Settle up lists it.
+     * A payment is just an expense the payer covered on the payee's behalf, so it runs through the
+     * same machinery and shows up in the history instead of silently adjusting a number. Paying
+     * more than is owed turns the difference the other way.
+     *
+     * Writes nothing for what could not be a payment (see [GroupDao.recordPayment]).
      */
     suspend fun recordTransfer(groupId: Long, fromPersonId: Long, toPersonId: Long, amountMinor: Long) {
-        groupDao.recordExpense(
-            expense = Expense(
+        val recorded = groupDao.recordPayment(
+            payment = Expense(
                 groupId = groupId,
                 description = "Settlement",
                 amountMinor = amountMinor,
@@ -204,9 +207,9 @@ class GroupRepository(
                 // the two were told apart only by this description.
                 isSettlement = true
             ),
-            sharesByPerson = mapOf(toPersonId to amountMinor)
+            toPersonId = toPersonId
         )
-        notifier.onLedgerChanged()
+        if (recorded) notifier.onLedgerChanged()
     }
 
     /**
