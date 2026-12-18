@@ -91,8 +91,19 @@ class WhatsNewLinesTest {
 
     @Test
     fun v380OffersTheWalkthrough() {
-        val shown = whatsNewSince(24)!!
+        val shown = whatsNewSince(24, RELEASE_LINES.filter { it.versionCode <= 25 })!!
         assertEquals("3.8.0", shown.versionName)
         assertTrue(shown.offersWalkthrough)
+    }
+
+    /** From 3.8.0 the walkthrough has been offered already; from before it, it still is. */
+    @Test
+    fun v390OffersTheWalkthroughOnlyToWhoeverSkippedV380() {
+        val upTo390 = RELEASE_LINES.filter { it.versionCode <= 26 }
+        val from380 = whatsNewSince(25, upTo390)!!
+        assertEquals("3.9.0", from380.versionName)
+        assertEquals(upTo390.last().lines, from380.lines)
+        assertFalse(from380.offersWalkthrough)
+        assertTrue(whatsNewSince(24, upTo390)!!.offersWalkthrough)
     }
 }

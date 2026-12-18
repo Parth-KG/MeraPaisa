@@ -27,6 +27,16 @@ val RELEASE_LINES: List<ReleaseLines> = listOf(
             "After an update, this sheet says what's changed, once."
         ),
         offersWalkthrough = true
+    ),
+    ReleaseLines(
+        versionCode = 26,
+        versionName = "3.9.0",
+        lines = listOf(
+            "In a group, Settle up records any payment: part of what's owed, more than that, or one it never listed.",
+            "Move a debt takes any amount. Past the debt, the rest turns the other way.",
+            "Before you save either one, a line says where both people will stand.",
+            "Payments in a group now name who got the money."
+        )
     )
 )
 

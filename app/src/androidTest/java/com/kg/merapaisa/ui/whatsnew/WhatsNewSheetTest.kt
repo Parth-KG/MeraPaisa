@@ -28,19 +28,21 @@ class WhatsNewSheetTest {
     fun v380SaysWhatChangedAndOffersTheWalkthroughOnce() {
         var closed = 0
         var walkthrough = 0
+        // From before 3.8.0, the version that offers the walkthrough, whichever is newest now.
+        val whatsNew = whatsNewSince(24)!!
         compose.setContent {
             MeraPaisaTheme(theme) {
                 CompositionLocalProvider(LocalAppTheme provides theme) {
                     WhatsNewSheet(
-                        whatsNew = whatsNewSince(24)!!,
+                        whatsNew = whatsNew,
                         onClose = { closed++ },
                         onShowWalkthrough = { walkthrough++ }
                     )
                 }
             }
         }
-        compose.onNodeWithText("What's new in 3.8.0").assertIsDisplayed()
-        RELEASE_LINES.last().lines.forEach { compose.onNodeWithText(it).assertExists() }
+        compose.onNodeWithText("What's new in ${whatsNew.versionName}").assertIsDisplayed()
+        whatsNew.lines.forEach { compose.onNodeWithText(it).assertExists() }
         compose.onNodeWithText("Show me how it works").performClick()
         compose.onNodeWithText("Show me how it works").performClick()
         compose.waitForIdle()
