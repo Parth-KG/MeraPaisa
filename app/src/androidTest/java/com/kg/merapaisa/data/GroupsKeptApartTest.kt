@@ -66,7 +66,7 @@ class GroupsKeptApartTest {
     }
 
     @Test
-    fun aDebtMovesOnlyAsFarAsTheDirectBalance() = runBlocking {
+    fun aMovedDebtNeverCountsWhatIsOwedInAGroup() = runBlocking {
         val self = dao.ensureSelf().id
         val asha = person("Asha")
         val bilal = person("Bilal")
@@ -74,9 +74,12 @@ class GroupsKeptApartTest {
         val group = groups.createGroup("Goa", "INR", listOf(asha))
         groups.addExpense(group, "Hotel", 2_000_00, self, listOf(self, asha))
 
-        val tooMuch = people.moveDebt(asha, bilal, 500_00)
-        assertTrue("the group's ₹1,000 is not hers to move: $tooMuch", tooMuch is MoveDebtResult.MoreThanOwed)
-        assertEquals(300_00L, (tooMuch as MoveDebtResult.MoreThanOwed).availableMinor)
+        val groupBefore = groupBalances(group)
+        assertTrue(people.moveDebt(asha, bilal, 500_00, youOwe = false) is MoveDebtResult.Moved)
+
+        assertEquals("₹300 was hers to move, the group's ₹1,000 wasn't", -200_00L, balanceOf(asha))
+        assertEquals(500_00L, balanceOf(bilal))
+        assertEquals("and the group is as it was", groupBefore, groupBalances(group))
     }
 
     @Test

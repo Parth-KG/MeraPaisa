@@ -48,12 +48,16 @@ class MoveDebtAcrossCurrenciesTest {
         return id
     }
 
+    /** A move asked for in the direction the debt runs, as the sheet asks. */
+    private suspend fun move(from: Long, to: Long, amountMinor: Long, convertedMinor: Long, note: String = "") =
+        repo.moveDebtConverted(from, to, amountMinor, convertedMinor, youOwe = dao.getBalanceNow(from) < 0L, note = note)
+
     @Test
     fun eachSideMovesInItsOwnCurrency() = runBlocking {
         val asha = person("Asha", 5_000_00, "INR")
         val diego = person("Diego", 0, "USD")
 
-        val result = repo.moveDebtConverted(asha, diego, amountMinor = 1_000_00, convertedMinor = 12_05)
+        val result = move(asha, diego, amountMinor = 1_000_00, convertedMinor = 12_05)
 
         assertTrue("expected Moved, got $result", result is MoveDebtResult.Moved)
         assertEquals("Asha owes ₹1,000 less", 4_000_00L, dao.getBalanceNow(asha))
@@ -64,7 +68,7 @@ class MoveDebtAcrossCurrenciesTest {
     fun bothEntriesShareAMomentAndSayWhatWasConverted() = runBlocking {
         val asha = person("Asha", 5_000_00, "INR")
         val diego = person("Diego", 0, "USD")
-        repo.moveDebtConverted(asha, diego, 1_000_00, 12_05, note = "Diego covered it")
+        move(asha, diego, 1_000_00, 12_05, note = "Diego covered it")
 
         val out = dao.getTransactionsForPersonNow(asha).last()
         val into = dao.getTransactionsForPersonNow(diego).single()
@@ -82,9 +86,9 @@ class MoveDebtAcrossCurrenciesTest {
         val asha = person("Asha", 500_00, "INR")
         val diego = person("Diego", 0, "USD")
 
-        assertTrue(repo.moveDebtConverted(asha, diego, 600_00, 7_20) is MoveDebtResult.MoreThanOwed)
-        assertTrue(repo.moveDebtConverted(asha, diego, 0, 0) is MoveDebtResult.NotAnAmount)
-        assertTrue(repo.moveDebtConverted(asha, asha, 100_00, 100_00) is MoveDebtResult.SamePerson)
+        assertTrue(repo.moveDebtConverted(asha, diego, 100_00, 1_20, youOwe = true) is MoveDebtResult.DebtTurned)
+        assertTrue(move(asha, diego, 0, 0) is MoveDebtResult.NotAnAmount)
+        assertTrue(move(asha, asha, 100_00, 100_00) is MoveDebtResult.SamePerson)
         assertEquals("a refused move writes nothing", 500_00L, dao.getBalanceNow(asha))
         assertEquals(0L, dao.getBalanceNow(diego))
     }
@@ -95,7 +99,7 @@ class MoveDebtAcrossCurrenciesTest {
         val asha = person("Asha", -1_500_00, "INR")
         val diego = person("Diego", 0, "USD")
 
-        val result = repo.moveDebtConverted(asha, diego, amountMinor = 1_000_00, convertedMinor = 12_05)
+        val result = move(asha, diego, amountMinor = 1_000_00, convertedMinor = 12_05)
 
         assertTrue("expected Moved, got $result", result is MoveDebtResult.Moved)
         assertEquals("you owe Asha ₹500", -500_00L, dao.getBalanceNow(asha))
@@ -103,15 +107,16 @@ class MoveDebtAcrossCurrenciesTest {
     }
 
     @Test
-    fun movingMoreThanYouOweIsRefusedAcrossCurrencies() = runBlocking {
-        val asha = person("Asha", -500_00, "INR")
+    fun movingMoreThanTheDebtTurnsTheRestAcrossCurrencies() = runBlocking {
+        val asha = person("Asha", 500_00, "INR")
         val diego = person("Diego", 0, "USD")
+        assertTrue(move(asha, diego, 600_00, 7_20) is MoveDebtResult.Moved)
+        assertEquals("you owe Asha ₹100", -100_00L, dao.getBalanceNow(asha))
+        assertEquals(7_20L, dao.getBalanceNow(diego))
 
-        val result = repo.moveDebtConverted(asha, diego, 600_00, 7_20)
-
-        assertTrue("expected MoreThanOwed, got $result", result is MoveDebtResult.MoreThanOwed)
-        assertEquals(500_00L, (result as MoveDebtResult.MoreThanOwed).availableMinor)
-        assertEquals("a refused move writes nothing", -500_00L, dao.getBalanceNow(asha))
+        val bilal = person("Bilal", -500_00, "INR")
+        assertTrue(move(bilal, diego, 600_00, 7_20) is MoveDebtResult.Moved)
+        assertEquals("Bilal owes you ₹100", 100_00L, dao.getBalanceNow(bilal))
         assertEquals(0L, dao.getBalanceNow(diego))
     }
 
@@ -119,7 +124,7 @@ class MoveDebtAcrossCurrenciesTest {
     fun thePlainMoveStillRefusesWithoutARate() = runBlocking {
         val asha = person("Asha", 500_00, "INR")
         val diego = person("Diego", 0, "USD")
-        assertTrue(repo.moveDebt(asha, diego, 100_00) is MoveDebtResult.CurrencyMismatch)
+        assertTrue(repo.moveDebt(asha, diego, 100_00, youOwe = false) is MoveDebtResult.CurrencyMismatch)
         assertFalse(dao.getTransactionsForPersonNow(diego).isNotEmpty())
     }
 }

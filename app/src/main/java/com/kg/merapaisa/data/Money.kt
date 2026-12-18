@@ -39,7 +39,7 @@ fun currencyDecimals(code: String): Int = if (code in ZERO_DECIMAL_CURRENCIES) 0
  * The smallest amount that exists in [currency], in the hundredths every amount is stored in: 100
  * for yen, which has no decimals, and 1 for everything else (v3.7.1). Amounts are typed whole in
  * yen already; this keeps conversions and splits whole too, where they used to store a fraction of
- * a yen that the screen rounded away and Move a debt then refused.
+ * a yen that the screen rounded away.
  */
 fun minorStep(currency: String): Long = if (currencyDecimals(normaliseCurrency(currency.trim())) == 0) 100L else 1L
 

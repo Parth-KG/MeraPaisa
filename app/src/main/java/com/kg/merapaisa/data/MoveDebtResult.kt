@@ -1,12 +1,14 @@
 package com.kg.merapaisa.data
 
 /**
- * What happened when part of one person's balance was moved onto another.
+ * What happened when a debt was moved from one person onto another.
  *
  * Every refusal is its own arm rather than a boolean, because each needs a different sentence on
- * screen. "You can't move more than Rondu owes you" and "Rondu is in rupees and Sasti is in
- * dollars" are not the same problem, and collapsing them into "couldn't do that" would leave
- * somebody re-tapping a button that is never going to work.
+ * screen. "One of them has been deleted" and "Rondu is in rupees and Sasti is in dollars" are not
+ * the same problem, and collapsing them into "couldn't do that" would leave somebody re-tapping a
+ * button that is never going to work.
+ *
+ * Moving more than the debt is not one of them: from v3.9.0 it turns the rest the other way.
  */
 sealed interface MoveDebtResult {
 
@@ -33,9 +35,6 @@ sealed interface MoveDebtResult {
     /** One of the two people was deleted while the sheet was open. */
     data object PersonGone : MoveDebtResult
 
-    /**
-     * More than the debt between you. [availableMinor] is the most that could move, its size
-     * whichever way it runs.
-     */
-    data class MoreThanOwed(val availableMinor: Long) : MoveDebtResult
+    /** The debt between you runs the other way from how it did when the sheet opened. */
+    data object DebtTurned : MoveDebtResult
 }

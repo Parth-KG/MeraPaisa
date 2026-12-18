@@ -165,18 +165,23 @@ interface PersonDao {
     }
 
     /**
-     * Moves [amountMinor] of the debt between you and [fromPersonId] onto [toPersonId], whichever
-     * way it runs.
+     * Moves an amount from the debt between you and [fromPersonId] onto [toPersonId], whichever way
+     * it runs.
      *
      * If they owe you, [toPersonId] now owes you that much more. If you owe them, you now owe
-     * [toPersonId] that much more, or they owe you that much less. The direction is the sign of
-     * [fromPersonId]'s balance, and that balance is read here, inside the transaction that writes
-     * the move, so nothing can change it between the check and the write.
+     * [toPersonId] that much more, or they owe you that much less. Any amount: past the debt, the
+     * rest of it runs the other way between you and [fromPersonId] (v3.9.0). Rondu owes you 624
+     * and pays Sasti 1,000 for you, so Sasti owes you 1,000 and you owe Rondu 376.
+     *
+     * [youOwe] is the direction the sheet showed. The balance is read here, inside the transaction
+     * that writes the move, and has to run that way still: past the debt it can change sign, and a
+     * move written after that would go the opposite way to what was read before it was pressed.
      *
      * Two entries, equal and opposite, sharing one timestamp so they sort together and read as the
      * single event they are. One transaction, because half of this landing would invent or destroy
      * money: the whole point is that the total between you and everyone does not change, only who
-     * it is with.
+     * it is with. Between two currencies each side moves in its own, [fromAmountMinor] and
+     * [toAmountMinor], converted by the caller, and [conversion] says what became what.
      *
      * Each entry names the other person, so a year later the pair explains itself without needing
      * the other half in view.
@@ -185,79 +190,34 @@ interface PersonDao {
     suspend fun moveDebt(
         fromPersonId: Long,
         toPersonId: Long,
-        amountMinor: Long,
-        fromName: String,
-        toName: String,
-        note: String = ""
-    ): MoveDebtResult {
-        val balance = getBalanceNow(fromPersonId)
-        if (balance == 0L) return MoveDebtResult.NothingToMove(0L)
-        val available = kotlin.math.abs(balance)
-        if (amountMinor > available) return MoveDebtResult.MoreThanOwed(available)
-        val signed = if (balance > 0L) amountMinor else -amountMinor
-
-        val at = System.currentTimeMillis()
-        val suffix = if (note.isBlank()) "" else ": $note"
-        insertTransactions(
-            listOf(
-                Transaction(
-                    personId = fromPersonId,
-                    amountMinor = -signed,
-                    timestamp = at,
-                    note = "Moved to $toName$suffix"
-                ),
-                Transaction(
-                    personId = toPersonId,
-                    amountMinor = signed,
-                    timestamp = at,
-                    note = "Moved from $fromName$suffix"
-                )
-            )
-        )
-        return MoveDebtResult.Moved(amountMinor)
-    }
-
-    /**
-     * [moveDebt] between two people kept in different currencies.
-     *
-     * The sender's side moves by [fromAmountMinor] in their currency and the receiver's by
-     * [toAmountMinor] in theirs, converted by the caller at the day's rate, both in the direction
-     * the sender's balance runs, which is read and checked here as in [moveDebt]. [conversion] says
-     * what was converted to what, and goes on both entries, so either half explains the other a
-     * year later. Same timestamp, one transaction: a failure writes neither.
-     */
-    @androidx.room.Transaction
-    suspend fun moveDebtConverted(
-        fromPersonId: Long,
-        toPersonId: Long,
         fromAmountMinor: Long,
         toAmountMinor: Long,
         fromName: String,
         toName: String,
-        conversion: String,
+        youOwe: Boolean,
+        conversion: String? = null,
         note: String = ""
     ): MoveDebtResult {
         val balance = getBalanceNow(fromPersonId)
         if (balance == 0L) return MoveDebtResult.NothingToMove(0L)
-        val available = kotlin.math.abs(balance)
-        if (fromAmountMinor > available) return MoveDebtResult.MoreThanOwed(available)
-        val direction = if (balance > 0L) 1L else -1L
+        if (youOwe != (balance < 0L)) return MoveDebtResult.DebtTurned
+        val direction = if (youOwe) -1L else 1L
 
         val at = System.currentTimeMillis()
-        val suffix = if (note.isBlank()) "" else ": $note"
+        val detail = (conversion?.let { ", $it" } ?: "") + (if (note.isBlank()) "" else ": $note")
         insertTransactions(
             listOf(
                 Transaction(
                     personId = fromPersonId,
                     amountMinor = -fromAmountMinor * direction,
                     timestamp = at,
-                    note = "Moved to $toName, $conversion$suffix"
+                    note = "Moved to $toName$detail"
                 ),
                 Transaction(
                     personId = toPersonId,
                     amountMinor = toAmountMinor * direction,
                     timestamp = at,
-                    note = "Moved from $fromName, $conversion$suffix"
+                    note = "Moved from $fromName$detail"
                 )
             )
         )

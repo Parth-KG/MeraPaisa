@@ -91,13 +91,14 @@ class PersonRepository(
     }
 
     /**
-     * Moves part of one person's balance onto another, whichever way it runs. "Rondu owes you
-     * ₹624; move ₹100 to Sasti." Or "You owe Rondu ₹500; he says pay ₹200 of it to Sasti."
+     * Moves an amount from one person's balance onto another, whichever way it runs. "Rondu owes
+     * you ₹624; move ₹100 to Sasti." Or "You owe Rondu ₹500, who says pay ₹200 of it to Sasti."
+     * More than the debt is fine: the rest then runs the other way ([PersonDao.moveDebt]).
      *
      * Two equal and opposite entries sharing a timestamp, written together, so the total between
      * you and everyone never changes, only who it is with. Useful when somebody pays on another's
-     * behalf, or when a debt genuinely changes hands. The balance is checked inside the database
-     * transaction that writes the move.
+     * behalf, or when a debt genuinely changes hands. [youOwe] is which way the debt ran when the
+     * user was asked, checked inside the database transaction that writes the move.
      *
      * Returns a [MoveDebtResult] rather than throwing, because every refusal here is something the
      * user needs told rather than an error: refusing is the normal outcome of a mistaken tap.
@@ -106,6 +107,7 @@ class PersonRepository(
         fromPersonId: Long,
         toPersonId: Long,
         amountMinor: Long,
+        youOwe: Boolean,
         note: String = ""
     ): MoveDebtResult {
         if (fromPersonId == toPersonId) return MoveDebtResult.SamePerson
@@ -123,7 +125,9 @@ class PersonRepository(
             return MoveDebtResult.CurrencyMismatch(fromCurrency, toCurrency)
         }
 
-        val result = dao.moveDebt(fromPersonId, toPersonId, amountMinor, from.name, to.name, note)
+        val result = dao.moveDebt(
+            fromPersonId, toPersonId, amountMinor, amountMinor, from.name, to.name, youOwe, note = note
+        )
         if (result is MoveDebtResult.Moved) notifier.onLedgerChanged()
         return result
     }
@@ -140,6 +144,7 @@ class PersonRepository(
         toPersonId: Long,
         amountMinor: Long,
         convertedMinor: Long,
+        youOwe: Boolean,
         note: String = ""
     ): MoveDebtResult {
         if (fromPersonId == toPersonId) return MoveDebtResult.SamePerson
@@ -152,8 +157,8 @@ class PersonRepository(
         // the typed sizes, positive whichever way the debt runs.
         val conversion = "${amountString(amountMinor, from.currency)} as " +
             "${amountString(convertedMinor, to.currency)} at the day's rate"
-        val result = dao.moveDebtConverted(
-            fromPersonId, toPersonId, amountMinor, convertedMinor, from.name, to.name, conversion, note
+        val result = dao.moveDebt(
+            fromPersonId, toPersonId, amountMinor, convertedMinor, from.name, to.name, youOwe, conversion, note
         )
         if (result is MoveDebtResult.Moved) notifier.onLedgerChanged()
         return result

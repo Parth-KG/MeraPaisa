@@ -616,7 +616,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ?: exchangeRates.rate(from, to)?.also { rateCache[key] = now to it }
             ?: return null
         // Lands on the smallest amount the other currency has: whole yen into yen (v3.7.1), where
-        // hundredths had been kept that the screen rounded away and Move a debt then refused.
+        // hundredths had been kept that the screen rounded away.
         return com.kg.merapaisa.data.roundToStep(
             com.kg.merapaisa.network.convertedMinor(
                 amountMinor, com.kg.merapaisa.network.requestAmountMajor(amountMinor) * rate
@@ -1424,6 +1424,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     toPersonId = m.toPersonId!!,
                     amountMinor = m.amountMinor!!,
                     convertedMinor = converted,
+                    youOwe = m.youOwe,
                     note = m.note.trim()
                 )
             } else {
@@ -1431,6 +1432,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     fromPersonId = m.fromPersonId,
                     toPersonId = m.toPersonId!!,
                     amountMinor = m.amountMinor!!,
+                    youOwe = m.youOwe,
                     note = m.note.trim()
                 )
             }
@@ -1444,11 +1446,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 "Moving it between currencies would need an exchange rate nobody " +
                                 "agreed to, so pick someone in ${result.from}.")
                     )
-                    is MoveDebtResult.MoreThanOwed -> state.copy(
+                    MoveDebtResult.DebtTurned -> state.copy(
                         moveDebt = m.copy(busy = false, problem =
-                            (if (m.youOwe) "That's more than you owe ${m.fromName}. Enter "
-                            else "That's more than ${m.fromName} owes you. Enter ") +
-                                "${amountString(result.availableMinor, m.currency)} or less.")
+                            "What you and ${m.fromName} owe each other changed while this was open, " +
+                                "so nothing was moved. Close this and open it again.")
                     )
                     is MoveDebtResult.NothingToMove -> state.copy(
                         moveDebt = m.copy(busy = false, problem =

@@ -48,6 +48,10 @@ class MoveDebtTest {
         return id
     }
 
+    /** A move asked for in the direction the debt runs, as the sheet asks. */
+    private suspend fun move(from: Long, to: Long, amountMinor: Long, note: String = "") =
+        repo.moveDebt(from, to, amountMinor, youOwe = dao.getBalanceNow(from) < 0L, note = note)
+
     private suspend fun totalOwed(): Long =
         dao.getAllTransactionsNow().sumOf { it.amountMinor }
 
@@ -61,7 +65,7 @@ class MoveDebtTest {
         val sasti = person("Sasti", 0)
         val before = totalOwed()
 
-        val result = repo.moveDebt(rondu, sasti, 10_000)
+        val result = move(rondu, sasti, 10_000)
 
         assertTrue("expected Moved, got $result", result is MoveDebtResult.Moved)
         assertEquals(52_400L, dao.getBalanceNow(rondu))
@@ -73,7 +77,7 @@ class MoveDebtTest {
     fun theTwoEntriesShareATimestampAndNameEachOther() = runBlocking {
         val rondu = person("Rondu", 62_400)
         val sasti = person("Sasti", 0)
-        repo.moveDebt(rondu, sasti, 10_000)
+        move(rondu, sasti, 10_000)
 
         val out = dao.getTransactionsForPersonNow(rondu).last()
         val into = dao.getTransactionsForPersonNow(sasti).single()
@@ -89,7 +93,7 @@ class MoveDebtTest {
     fun anOptionalNoteReachesBothEntries() = runBlocking {
         val a = person("A", 20_000)
         val b = person("B", 0)
-        repo.moveDebt(a, b, 5_000, note = "Sasti covered it")
+        move(a, b, 5_000, note = "Sasti covered it")
 
         assertTrue(dao.getTransactionsForPersonNow(a).last().note.contains("Sasti covered it"))
         assertTrue(dao.getTransactionsForPersonNow(b).single().note.contains("Sasti covered it"))
@@ -101,7 +105,7 @@ class MoveDebtTest {
         val b = person("B", 0)
         val before = totalOwed()
 
-        assertTrue(repo.moveDebt(a, b, 30_000) is MoveDebtResult.Moved)
+        assertTrue(move(a, b, 30_000) is MoveDebtResult.Moved)
         assertEquals(0L, dao.getBalanceNow(a))
         assertEquals(30_000L, dao.getBalanceNow(b))
         assertEquals(before, totalOwed())
@@ -115,7 +119,7 @@ class MoveDebtTest {
         dao.settle(b)
         assertTrue((dao.getBalanceNow(b) == 0L))
 
-        repo.moveDebt(a, b, 10_000)
+        move(a, b, 10_000)
 
         assertFalse((dao.getBalanceNow(b) == 0L))
     }
@@ -133,14 +137,14 @@ class MoveDebtTest {
         return result
     }
 
+    /** The debt turned while the sheet was open: what was read before pressing is no longer true. */
     @Test
-    fun movingMoreThanIsOwedIsRefused() = runBlocking {
-        val a = person("A", 10_000)
+    fun aDebtThatHasTurnedIsRefused() = runBlocking {
+        val a = person("A", -10_000)
         val b = person("B", 0)
-        val result = assertWroteNothing { repo.moveDebt(a, b, 15_000) }
-
-        assertTrue("expected MoreThanOwed, got $result", result is MoveDebtResult.MoreThanOwed)
-        assertEquals(10_000L, (result as MoveDebtResult.MoreThanOwed).availableMinor)
+        assertTrue(assertWroteNothing { repo.moveDebt(a, b, 5_000, youOwe = false) } is MoveDebtResult.DebtTurned)
+        val c = person("C", 10_000)
+        assertTrue(assertWroteNothing { repo.moveDebt(c, b, 5_000, youOwe = true) } is MoveDebtResult.DebtTurned)
     }
 
     /**
@@ -151,7 +155,7 @@ class MoveDebtTest {
     fun movingBetweenCurrenciesIsRefused() = runBlocking {
         val a = person("A", 10_000, currency = "INR")
         val b = person("B", 0, currency = "USD")
-        val result = assertWroteNothing { repo.moveDebt(a, b, 5_000) }
+        val result = assertWroteNothing { move(a, b, 5_000) }
 
         assertTrue("expected CurrencyMismatch, got $result", result is MoveDebtResult.CurrencyMismatch)
         result as MoveDebtResult.CurrencyMismatch
@@ -166,29 +170,29 @@ class MoveDebtTest {
         dao.recordEntry(Transaction(personId = a, amountMinor = 10_000, timestamp = 1, note = "seed"))
         val b = person("B", 0, currency = "INR")
 
-        assertTrue(repo.moveDebt(a, b, 5_000) is MoveDebtResult.Moved)
+        assertTrue(move(a, b, 5_000) is MoveDebtResult.Moved)
     }
 
     @Test
     fun movingFromSomeoneWhoOwesNothingIsRefused() = runBlocking {
         val a = person("A", 0)
         val b = person("B", 0)
-        assertTrue(assertWroteNothing { repo.moveDebt(a, b, 1_000) } is MoveDebtResult.NothingToMove)
+        assertTrue(assertWroteNothing { move(a, b, 1_000) } is MoveDebtResult.NothingToMove)
     }
 
 
     @Test
     fun movingToTheSamePersonIsRefused() = runBlocking {
         val a = person("A", 20_000)
-        assertTrue(assertWroteNothing { repo.moveDebt(a, a, 1_000) } is MoveDebtResult.SamePerson)
+        assertTrue(assertWroteNothing { move(a, a, 1_000) } is MoveDebtResult.SamePerson)
     }
 
     @Test
     fun zeroAndNegativeAmountsAreRefused() = runBlocking {
         val a = person("A", 20_000)
         val b = person("B", 0)
-        assertTrue(assertWroteNothing { repo.moveDebt(a, b, 0) } is MoveDebtResult.NotAnAmount)
-        assertTrue(assertWroteNothing { repo.moveDebt(a, b, -5_000) } is MoveDebtResult.NotAnAmount)
+        assertTrue(assertWroteNothing { move(a, b, 0) } is MoveDebtResult.NotAnAmount)
+        assertTrue(assertWroteNothing { move(a, b, -5_000) } is MoveDebtResult.NotAnAmount)
     }
 
     // -----------------------------------------------------------------------------------------
@@ -205,7 +209,7 @@ class MoveDebtTest {
         val sasti = person("Sasti", 0)
         val before = totalOwed()
 
-        val result = repo.moveDebt(rondu, sasti, 20_000)
+        val result = move(rondu, sasti, 20_000)
 
         assertTrue("expected Moved, got $result", result is MoveDebtResult.Moved)
         assertEquals("you owe Rondu ₹300", -30_000L, dao.getBalanceNow(rondu))
@@ -218,7 +222,7 @@ class MoveDebtTest {
         val rondu = person("Rondu", -50_000)
         val sasti = person("Sasti", 30_000)
 
-        repo.moveDebt(rondu, sasti, 20_000)
+        move(rondu, sasti, 20_000)
 
         assertEquals("Sasti now owes you ₹200 less", 10_000L, dao.getBalanceNow(sasti))
     }
@@ -227,7 +231,7 @@ class MoveDebtTest {
     fun theEntriesForWhatYouOweStillNameEachOther() = runBlocking {
         val rondu = person("Rondu", -50_000)
         val sasti = person("Sasti", 0)
-        repo.moveDebt(rondu, sasti, 20_000)
+        move(rondu, sasti, 20_000)
 
         val out = dao.getTransactionsForPersonNow(rondu).last()
         val into = dao.getTransactionsForPersonNow(sasti).single()
@@ -243,20 +247,76 @@ class MoveDebtTest {
         val a = person("A", -20_000)
         val b = person("B", 0)
 
-        repo.moveDebt(a, b, 20_000)
+        move(a, b, 20_000)
 
         assertEquals(0L, dao.getBalanceNow(a))
         assertEquals(-20_000L, dao.getBalanceNow(b))
     }
 
-    @Test
-    fun movingMoreThanYouOweIsRefused() = runBlocking {
-        val a = person("A", -20_000)
-        val b = person("B", 0)
-        val result = assertWroteNothing { repo.moveDebt(a, b, 20_001) }
+    // -----------------------------------------------------------------------------------------
+    // More than the debt (v3.9.0): the rest runs the other way
+    // -----------------------------------------------------------------------------------------
 
-        assertTrue("expected MoreThanOwed, got $result", result is MoveDebtResult.MoreThanOwed)
-        assertEquals("the size of what you owe", 20_000L, (result as MoveDebtResult.MoreThanOwed).availableMinor)
+    /** Rondu owes you ₹624 and pays Sasti ₹1,000 for you. */
+    @Test
+    fun movingMoreThanIsOwedTurnsTheRestTheOtherWay() = runBlocking {
+        val rondu = person("Rondu", 62_400)
+        val sasti = person("Sasti", 0)
+        val before = totalOwed()
+
+        assertTrue(move(rondu, sasti, 100_000) is MoveDebtResult.Moved)
+
+        assertEquals("you owe Rondu ₹376", -37_600L, dao.getBalanceNow(rondu))
+        assertEquals("Sasti owes you ₹1,000", 100_000L, dao.getBalanceNow(sasti))
+        assertEquals(before, totalOwed())
+        val out = dao.getTransactionsForPersonNow(rondu).last()
+        val into = dao.getTransactionsForPersonNow(sasti).single()
+        assertEquals("still one event, equal and opposite", out.timestamp, into.timestamp)
+        assertEquals(0L, out.amountMinor + into.amountMinor)
+        assertEquals("Moved to Sasti", out.note)
+        assertEquals("Moved from Rondu", into.note)
+    }
+
+    @Test
+    fun movingMoreThanYouOweLeavesThemOwingYou() = runBlocking {
+        val rondu = person("Rondu", -50_000)
+        val sasti = person("Sasti", 0)
+        val before = totalOwed()
+
+        assertTrue(move(rondu, sasti, 70_000) is MoveDebtResult.Moved)
+
+        assertEquals("Rondu owes you ₹200", 20_000L, dao.getBalanceNow(rondu))
+        assertEquals("you owe Sasti ₹700", -70_000L, dao.getBalanceNow(sasti))
+        assertEquals(before, totalOwed())
+    }
+
+    /** Sasti owes you ₹800 and clears ₹500 of it by paying Rondu, whom you owe. */
+    @Test
+    fun someoneWhoOwesYouCanTakeWhatYouOwe() = runBlocking {
+        val rondu = person("Rondu", -50_000)
+        val sasti = person("Sasti", 80_000)
+        move(rondu, sasti, 50_000)
+        assertEquals(0L, dao.getBalanceNow(rondu))
+        assertEquals(30_000L, dao.getBalanceNow(sasti))
+    }
+
+    /** Sasti owed you only ₹300, so now you owe Sasti ₹200. */
+    @Test
+    fun someoneWhoOwedYouLessTurnsToo() = runBlocking {
+        val rondu = person("Rondu", -50_000)
+        val sasti = person("Sasti", 30_000)
+        move(rondu, sasti, 50_000)
+        assertEquals(0L, dao.getBalanceNow(rondu))
+        assertEquals(-20_000L, dao.getBalanceNow(sasti))
+    }
+
+    @Test
+    fun aDebtMovesOntoSomeoneYouOwe() = runBlocking {
+        val rondu = person("Rondu", 50_000)
+        val sasti = person("Sasti", -30_000)
+        move(rondu, sasti, 50_000)
+        assertEquals(0L, dao.getBalanceNow(rondu))
+        assertEquals(20_000L, dao.getBalanceNow(sasti))
     }
 
     // -----------------------------------------------------------------------------------------
@@ -269,8 +329,8 @@ class MoveDebtTest {
         val b = person("B", 0)
         val before = totalOwed()
 
-        repo.moveDebt(a, b, 10_000)
-        repo.moveDebt(a, b, 5_000)
+        move(a, b, 10_000)
+        move(a, b, 5_000)
 
         assertEquals(15_000L, dao.getBalanceNow(a))
         assertEquals(15_000L, dao.getBalanceNow(b))
@@ -284,8 +344,8 @@ class MoveDebtTest {
         val c = person("C", 0)
         val before = totalOwed()
 
-        repo.moveDebt(a, b, 20_000)
-        repo.moveDebt(b, c, 20_000)
+        move(a, b, 20_000)
+        move(b, c, 20_000)
 
         assertEquals(10_000L, dao.getBalanceNow(a))
         assertEquals(0L, dao.getBalanceNow(b))
