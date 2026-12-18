@@ -329,38 +329,31 @@ fun GroupDetailEvenPairsCase() {
     )
 }
 
-/** Payments between members, naming both: one to you, one by you, one between two others (v3.9.0). */
+/**
+ * Payments between members, naming both: one to you, one by you, one between two others (v3.9.0).
+ * The three cancel out and nobody's standing is listed, so the rows are in the picture at double
+ * type too.
+ */
 @Composable
 fun GroupDetailPaymentsCase() {
     val you = com.kg.merapaisa.data.Person(id = 7, name = "You", currency = "INR", isSelf = true)
-    val members = listOf(you) + Fixtures.groupMembers.take(3)
-    fun payment(id: Long, from: Long, amountMinor: Long) = com.kg.merapaisa.data.Expense(
-        id = id, groupId = 1, description = "Settlement", amountMinor = amountMinor, paidByPersonId = from, isSettlement = true
+    fun payment(id: Long, from: Long) = com.kg.merapaisa.data.Expense(
+        id = id, groupId = 1, description = "Settlement", amountMinor = 1_250_50, paidByPersonId = from, isSettlement = true
     )
     GroupDetailScreen(
         group = Fixtures.group,
-        members = members,
-        expenses = listOf(payment(1, 1, 500_00), payment(2, 7, 300_00), payment(3, 3, 1_250_50)),
+        members = listOf(you) + Fixtures.groupMembers.take(3),
+        expenses = listOf(payment(1, 1), payment(2, 7), payment(3, 3)),
         shares = listOf(
-            com.kg.merapaisa.data.ExpenseShare(1, 7, 500_00),
-            com.kg.merapaisa.data.ExpenseShare(2, 2, 300_00),
-            com.kg.merapaisa.data.ExpenseShare(3, 2, 1_250_50)
+            com.kg.merapaisa.data.ExpenseShare(1, 7, 1_250_50),
+            com.kg.merapaisa.data.ExpenseShare(2, 3, 1_250_50),
+            com.kg.merapaisa.data.ExpenseShare(3, 1, 1_250_50)
         ),
-        balances = listOf(
-            com.kg.merapaisa.data.MemberBalance(7, -200_00),
-            com.kg.merapaisa.data.MemberBalance(1, 500_00),
-            com.kg.merapaisa.data.MemberBalance(2, -1_550_50),
-            com.kg.merapaisa.data.MemberBalance(3, 1_250_50)
-        ),
-        transfers = listOf(
-            com.kg.merapaisa.data.Transfer(2, 3, 1_250_50),
-            com.kg.merapaisa.data.Transfer(2, 1, 300_00),
-            com.kg.merapaisa.data.Transfer(7, 1, 200_00)
-        ),
+        balances = emptyList(),
+        transfers = emptyList(),
         simplifyDebts = true,
         onBack = {}, onAddExpense = {}, onSettleUp = {},
-        onDeleteExpense = {}, onSimplifyChange = {},
-        onMoveToLedger = {}
+        onDeleteExpense = {}, onSimplifyChange = {}
     )
 }
 
