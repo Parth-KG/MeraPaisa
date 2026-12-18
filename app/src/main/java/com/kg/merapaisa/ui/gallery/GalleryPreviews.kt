@@ -3,6 +3,8 @@ package com.kg.merapaisa.ui.gallery
 import androidx.compose.runtime.remember
 import com.kg.merapaisa.ui.dialogs.TakeBackChoice
 import com.kg.merapaisa.ui.dialogs.ReverseQuestion
+import com.kg.merapaisa.ui.dialogs.MoveWords
+import com.kg.merapaisa.ui.dialogs.Question
 import androidx.compose.foundation.background
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.size
@@ -492,6 +494,28 @@ private fun ReverseCase(person: PersonWithBalance, id: Int, choice: TakeBackChoi
         people = Fixtures.mixedPeople,
         onReverse = {}, onTakeBack = {}, onDismiss = {},
         firstChoice = choice
+    )
+}
+
+/** What deleting Asha's entry [id] in [Fixtures.moves] asks. */
+private fun deleteQuestion(id: Int): Question {
+    val moves = Fixtures.moves
+    val entries = moves.filter { it.personId == Fixtures.asha.id }
+    return MoveWords(Fixtures.asha, entries, moves.filter { it.moveId.isNotEmpty() }, Fixtures.mixedPeople)
+        .delete(entries.first { it.id == id })
+}
+
+@Composable
+private fun DeleteMoveCase(id: Int) {
+    val question = remember { deleteQuestion(id) }
+    DecisionDialog(
+        title = question.title,
+        body = question.body,
+        confirmLabel = question.confirm,
+        dismissLabel = "Keep it",
+        destructive = true,
+        onConfirm = {},
+        onDismiss = {}
     )
 }
 
@@ -1026,6 +1050,15 @@ val GalleryWindowCases: List<Pair<String, @Composable () -> Unit>> = listOf(
             onDismiss = {}
         )
     },
+    "sheet-edit-move" to {
+        EditEntrySheet(
+            entry = Fixtures.moves.first { it.id == 43 }, currency = "INR",
+            onSave = {}, onDelete = {}, onDismiss = {}, isMove = true, deleting = deleteQuestion(43)
+        )
+    },
+    "dialog-delete-move" to { DeleteMoveCase(41) },
+    "dialog-delete-move-taken-back" to { DeleteMoveCase(48) },
+    "dialog-delete-take-back" to { DeleteMoveCase(50) },
     "dialog-delete-entry" to {
         DecisionDialog(
             title = "Delete this entry?",

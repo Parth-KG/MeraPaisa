@@ -225,6 +225,7 @@ fun EntryHistoryContent(
                         onEdit = { editingField = null; editingEntry = t },
                         onEditField = { field -> editingField = field; editingEntry = t },
                         onReverse = { pendingReversal = t },
+                        isMove = words.moveOf(t) != null,
                         reverseLabel = if (words.canTakeBack(t)) "Take back this move" else "Reverse this entry and the newer ones"
                     )
                 }
@@ -245,7 +246,9 @@ fun EntryHistoryContent(
                 editingEntry = null
             },
             onDismiss = { editingEntry = null },
-            focus = editingField
+            focus = editingField,
+            isMove = words.moveOf(target) != null,
+            deleting = words.delete(target)
         )
     }
 
@@ -414,6 +417,7 @@ private fun EntryRow(
     onEdit: () -> Unit,
     onEditField: (EntryField) -> Unit,
     onReverse: () -> Unit,
+    isMove: Boolean,
     reverseLabel: String
 ) {
     val theme = LocalAppTheme.current
@@ -434,7 +438,7 @@ private fun EntryRow(
                 .combinedClickable(
                     onClickLabel = "Edit this entry",
                     onClick = onEdit,
-                    onLongClickLabel = "Edit the note or the amount",
+                    onLongClickLabel = if (isMove) "Edit the note" else "Edit the note or the amount",
                     onLongClick = { menuOpen = true }
                 )
                 .padding(start = Spacing.lg, end = Spacing.sm, top = Spacing.md, bottom = Spacing.md)
@@ -477,7 +481,8 @@ private fun EntryRow(
                                 },
                                 onClick = { menuOpen = false; onEditField(EntryField.Note) }
                             )
-                            DropdownMenuItem(
+                            // Half of a move keeps the amount its other half has.
+                            if (!isMove) DropdownMenuItem(
                                 text = {
                                     Text(
                                         "Edit amount",

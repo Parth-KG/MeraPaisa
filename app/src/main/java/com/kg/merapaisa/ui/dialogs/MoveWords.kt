@@ -1,6 +1,5 @@
 package com.kg.merapaisa.ui.dialogs
 
-import com.kg.merapaisa.data.DeletePlan
 import com.kg.merapaisa.data.LinkedMove
 import com.kg.merapaisa.data.MoveUndoing
 import com.kg.merapaisa.data.PersonWithBalance
@@ -8,13 +7,14 @@ import com.kg.merapaisa.data.ReversePlan
 import com.kg.merapaisa.data.Transaction
 import com.kg.merapaisa.data.movedOnSince
 import com.kg.merapaisa.data.normaliseCurrency
+import com.kg.merapaisa.data.planDelete
 import com.kg.merapaisa.data.planReverse
 import com.kg.merapaisa.data.wholeMoves
 import com.kg.merapaisa.ui.format.SignStyle
 import com.kg.merapaisa.ui.format.amountString
 
-/** What a decision says: its title and its body. */
-internal data class Question(val title: String, val body: String)
+/** What a decision says: its title, its body and, for a deletion, the word on the button. */
+internal data class Question(val title: String, val body: String, val confirm: String = "Delete")
 
 /**
  * What the history says before it undoes something: today's Reverse, taking a move back, deleting one.
@@ -156,8 +156,9 @@ internal class MoveWords(
         }
     }
 
-    /** Deleting [entry], from [plan], which says whether another person's history goes with it. */
-    fun delete(entry: Transaction, plan: DeletePlan): Question {
+    /** Deleting [entry], which for a move takes it from the other person's history as well. */
+    fun delete(entry: Transaction): Question {
+        val plan = planDelete(entry, entries, linked)
         val move = plan.move
         val figure = size(entry.amountMinor, person.id)
         if (move == null) {
@@ -174,20 +175,23 @@ internal class MoveWords(
         return when {
             left > 0 -> Question(
                 title = if (left % 2 == 1) "Delete this take-back?" else "Delete this put-back?",
-                body = "It goes from $histories, so $becomes for both. $CANT_UNDO"
+                body = "It goes from $histories, so $becomes for both. $CANT_UNDO",
+                confirm = FROM_BOTH
             )
 
             move.counts -> Question(
                 title = "Delete this move?",
                 body = "$figure goes from ${person.name}'s history and " +
                     "${size(move.pairs.first().of(other).amountMinor, other)} from ${name(other)}'s, as if it " +
-                    "never happened, and both balances change back. $CANT_UNDO"
+                    "never happened, and both balances change back. $CANT_UNDO",
+                confirm = FROM_BOTH
             )
 
             else -> Question(
                 title = "Delete this move?",
                 body = "The move and what took it back go from $histories. Both balances stay as they " +
-                    "are. $CANT_UNDO"
+                    "are. $CANT_UNDO",
+                confirm = FROM_BOTH
             )
         }
     }
@@ -198,6 +202,7 @@ internal class MoveWords(
     private companion object {
         const val NOTHING_DELETED = "Nothing is deleted: the old entries stay in the history."
         const val CANT_UNDO = "This can't be undone."
+        const val FROM_BOTH = "Delete from both"
         const val MOST_NAMED = 3
 
         /** "A", "A and B", "A, B and C", then "A, B and 2 more": a confirm stays readable at any length. */

@@ -145,4 +145,57 @@ class MoveWordsTest {
                 .contains("The other half of a move among them is gone, so only Rondu's side of it changes.")
         )
     }
+
+    @Test
+    fun `deleting a move names both histories and both figures`() {
+        val move = move(rondu, kamal, 10, 850_00, 9_21)
+        assertEquals(
+            Question(
+                "Delete this move?",
+                "₹850 goes from Rondu's history and $9.21 from Kamal's, as if it never happened, and both " +
+                    "balances change back. This can't be undone.",
+                "Delete from both"
+            ),
+            words(rondu, move).delete(move.of(rondu))
+        )
+    }
+
+    @Test
+    fun `deleting a move already taken back, its take-back, and a put-back`() {
+        val move = move(rondu, sasti, 10, 100_00)
+        val back = turn(move, 20)
+        val words = words(rondu, move + back)
+        assertEquals(
+            "The move and what took it back go from Rondu's history and Sasti's. Both balances stay as they " +
+                "are. This can't be undone.",
+            words.delete(move.of(rondu)).body
+        )
+        val takeBack = words.delete(back.of(rondu))
+        assertEquals("Delete this take-back?", takeBack.title)
+        assertEquals(
+            "It goes from Rondu's history and Sasti's, so the move counts again for both. This can't be undone.",
+            takeBack.body
+        )
+        val again = turn(back, 30)
+        val putBack = words(rondu, move + back + again).delete(again.of(rondu))
+        assertEquals("Delete this put-back?", putBack.title)
+        assertTrue(putBack.body.contains("so the move stays taken back for both."))
+    }
+
+    @Test
+    fun `deleting an ordinary entry reads as it always has, and a lone half says so`() {
+        val dinner = entry(rondu, 500_00, 5)
+        assertEquals(
+            Question(
+                "Delete this entry?",
+                "The ₹500 goes from the history, and the balance moves back by that much. This can't be undone.",
+                "Delete"
+            ),
+            words(rondu, listOf(dinner)).delete(dinner)
+        )
+        val half = move(rondu, sasti, 10, 100_00).take(1)
+        val alone = words(rondu, half).delete(half[0])
+        assertEquals("Delete", alone.confirm)
+        assertTrue(alone.body.contains("The other half of this move is gone, so only this one goes."))
+    }
 }

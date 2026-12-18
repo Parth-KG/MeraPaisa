@@ -58,16 +58,22 @@ enum class EntryField { Amount, Note }
  * Two fields and a way out is a form, not a decision, so it arrives on a sheet rather than in a
  * dialog. It used to be an AlertDialog opened on top of another AlertDialog, which stacked two
  * scrims over the history and left the entry being corrected hidden behind both.
+ *
+ * [isMove] is half of a move whose other half is here too (v3.9.1). Its amount is shown and not
+ * offered, since the other half would no longer match it; only the note changes. [deleting] is what
+ * removing the entry asks, which for a move names the other person it goes from.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EditEntrySheet(
+internal fun EditEntrySheet(
     entry: Transaction,
     currency: String,
     onSave: (Transaction) -> Unit,
     onDelete: (Transaction) -> Unit,
     onDismiss: () -> Unit,
-    focus: EntryField? = null
+    focus: EntryField? = null,
+    isMove: Boolean = false,
+    deleting: Question? = null
 ) {
     val theme = LocalAppTheme.current
     // The digits only, no symbol and no grouping, because this is a field the user types back
@@ -99,6 +105,12 @@ fun EditEntrySheet(
     val amountMinor = if (amount.text == initialAmount) entry.amountMinor else parseAmountToMinor(amount.text)
     val isValid = amountMinor != null && amountMinor != 0L
     var confirmingDelete by remember(entry.id) { mutableStateOf(false) }
+    val figure = amountString(entry.amountMinor, currency, SignStyle.None)
+    val question = deleting ?: Question(
+        title = "Delete this entry?",
+        body = "The $figure goes from the history, and the balance moves back by that much. " +
+            "This can't be undone."
+    )
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -131,7 +143,20 @@ fun EditEntrySheet(
             )
             Spacer(Modifier.height(Spacing.lg))
 
-            OutlinedTextField(
+            if (isMove) {
+                Column(Modifier.padding(horizontal = Spacing.lg)) {
+                    Text(
+                        "$figure in ${if (entry.amountMinor > 0L) "your" else "their"} favour",
+                        style = MeraPaisaType.bodyStrong,
+                        color = theme.textPrimary
+                    )
+                    Text(
+                        "A move's amount can't be changed. Delete the move and make it again.",
+                        style = MeraPaisaType.label,
+                        color = theme.textSecondary
+                    )
+                }
+            } else OutlinedTextField(
                 value = amount,
                 onValueChange = { if (isTypableAmount(it.text, currency, allowNegative = true)) amount = it },
                 label = { Text("Amount in ${currencySymbol(currency)}") },
@@ -187,7 +212,7 @@ fun EditEntrySheet(
                 onClick = { confirmingDelete = true },
                 modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = Spacing.sm)
             ) {
-                ButtonLabel("Delete this entry", color = theme.textPrimary)
+                ButtonLabel(question.title.removeSuffix("?"), color = theme.textPrimary)
             }
         }
 
@@ -207,12 +232,10 @@ fun EditEntrySheet(
     }
 
     if (confirmingDelete) {
-        val figure = amountString(entry.amountMinor, currency, SignStyle.None)
         DecisionDialog(
-            title = "Delete this entry?",
-            body = "The $figure goes from the history, and the balance moves back by that much. " +
-                "This can't be undone.",
-            confirmLabel = "Delete",
+            title = question.title,
+            body = question.body,
+            confirmLabel = question.confirm,
             dismissLabel = "Keep it",
             destructive = true,
             onConfirm = {

@@ -104,4 +104,60 @@ class EditEntryTest {
 
         compose.onNode(hasText("33") and hasSetTextAction()).assertIsFocused()
     }
+
+    private val move = Transaction(
+        id = 9, personId = 1, amountMinor = -100_00, timestamp = 1_000, note = "Moved to Sasti", uid = "m", moveId = "m"
+    )
+    private val otherHalf = move.copy(id = 10, personId = 3, amountMinor = 100_00, note = "Moved from Rondu", uid = "n")
+    private val rondu = PersonWithBalance(Person(id = 1, name = "Rondu", currency = "INR"), -100_00)
+    private val sasti = PersonWithBalance(Person(id = 3, name = "Sasti", currency = "INR"), 100_00)
+
+    private fun showMove(onEdit: (Transaction) -> Unit = {}, onDelete: (Transaction) -> Unit = {}, linked: List<Transaction>) = show {
+        EntryHistoryContent(
+            person = rondu, entries = listOf(move),
+            onBack = {}, onEdit = onEdit, onDelete = onDelete, onReverse = {}, onClear = {},
+            linked = linked, people = listOf(rondu, sasti)
+        )
+    }
+
+    @Test
+    fun aMoveOffersOnlyItsNote() {
+        var saved: Transaction? = null
+        showMove(onEdit = { saved = it }, linked = listOf(move, otherHalf))
+        compose.onNodeWithText("Moved to Sasti").performTouchInput { longClick() }
+        compose.onNodeWithText("Edit amount").assertDoesNotExist()
+        compose.onNodeWithText("Edit note").performClick()
+        waitFor(hasText("Moved to Sasti") and hasSetTextAction())
+
+        compose.onNodeWithText("₹100 in their favour").assertExists()
+        compose.onNodeWithText("Amount in ₹").assertDoesNotExist()
+        compose.onNode(hasText("Moved to Sasti") and hasSetTextAction()).performTextReplacement("Cab")
+        compose.onNodeWithText("Save entry").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitUntil(5_000) { saved != null }
+        assertEquals(move.copy(note = "Cab"), saved)
+    }
+
+    @Test
+    fun deletingAMoveNamesTheOtherPersonFirst() {
+        var deleted: Transaction? = null
+        showMove(onDelete = { deleted = it }, linked = listOf(move, otherHalf))
+        compose.onNodeWithText("Moved to Sasti").performClick()
+        waitFor(hasText("Delete this move"))
+        compose.onNodeWithText("Delete this move").performSemanticsAction(SemanticsActions.OnClick)
+        waitFor(hasText("Delete this move?"))
+        compose.onNodeWithText("₹100 from Sasti's", substring = true).assertIsDisplayed()
+        assertEquals("asked first", null, deleted)
+        compose.onNodeWithText("Delete from both").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitUntil(5_000) { deleted != null }
+        assertEquals(move, deleted)
+    }
+
+    /** With the other half gone it is an entry like any other, amount and all. */
+    @Test
+    fun aLoneHalfIsEditedLikeAnyEntry() {
+        showMove(linked = listOf(move))
+        compose.onNodeWithText("Moved to Sasti").performClick()
+        waitFor(hasText("Delete this entry"))
+        compose.onNodeWithText("Amount in ₹").assertExists()
+    }
 }
