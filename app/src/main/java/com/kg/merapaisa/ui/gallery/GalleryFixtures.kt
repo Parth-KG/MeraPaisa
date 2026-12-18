@@ -221,27 +221,26 @@ object Fixtures {
      * and to Diego in dollars; Bilal's was taken back; Jo's lost its other half. Their ids are what the
      * cases below look entries up by.
      */
-    val moves: List<Transaction>
-        get() {
-            val now = System.currentTimeMillis()
-            fun entry(id: Int, person: Long, amount: Long, hoursAgo: Int, note: String, move: String = "", uid: String = "g$id") =
-                Transaction(id = id, personId = person, amountMinor = amount, timestamp = now - hoursAgo * HOUR, note = note, uid = uid, moveId = move)
-            return listOf(
-                entry(40, 1, 12_34_567_50, 200, "Deposit for the flat"),
-                entry(41, 1, -1_00_000_00, 60, "Moved to Chaitanya Venkataraman", "m1", "m1"),
-                entry(42, 3, 1_00_000_00, 60, "Moved from Asha", "m1"),
-                entry(43, 1, -850_00, 50, "Moved to Diego Hernández, ₹850 as $9.21 at the day's rate", "m2", "m2"),
-                entry(44, 4, 9_21, 50, "Moved from Asha, ₹850 as $9.21 at the day's rate", "m2"),
-                entry(45, 3, -500_00, 40, "Moved to Jo", "m3", "m3"),
-                entry(46, 8, 500_00, 40, "Moved from Chaitanya Venkataraman", "m3"),
-                entry(47, 1, 340_00, 30, "Cab to the airport"),
-                entry(48, 1, -100_00, 26, "Moved to Bilal", "m4", "m4"),
-                entry(49, 2, 100_00, 26, "Moved from Asha", "m4"),
-                entry(50, 1, 100_00, 4, "Move to Bilal taken back", "m4"),
-                entry(51, 2, -100_00, 4, "Move from Asha taken back", "m4"),
-                entry(52, 8, -75_00, 3, "Moved to Gita Rao", "m5", "m5")
-            )
-        }
+    val moves: List<Transaction> by lazy {
+        val now = System.currentTimeMillis()
+        fun entry(id: Int, person: Long, amount: Long, hoursAgo: Int, note: String, move: String = "", uid: String = "g$id") =
+            Transaction(id = id, personId = person, amountMinor = amount, timestamp = now - hoursAgo * HOUR, note = note, uid = uid, moveId = move)
+        listOf(
+            entry(40, 1, 12_34_567_50, 200, "Deposit for the flat"),
+            entry(41, 1, -1_00_000_00, 60, "Moved to Chaitanya Venkataraman", "m1", "m1"),
+            entry(42, 3, 1_00_000_00, 60, "Moved from Asha", "m1"),
+            entry(43, 1, -850_00, 50, "Moved to Diego Hernández, ₹850 as $9.21 at the day's rate", "m2", "m2"),
+            entry(44, 4, 9_21, 50, "Moved from Asha, ₹850 as $9.21 at the day's rate", "m2"),
+            entry(45, 3, -500_00, 40, "Moved to Jo", "m3", "m3"),
+            entry(46, 8, 500_00, 40, "Moved from Chaitanya Venkataraman", "m3"),
+            entry(47, 1, 340_00, 30, "Cab to the airport"),
+            entry(48, 1, -100_00, 26, "Moved to Bilal", "m4", "m4"),
+            entry(49, 2, 100_00, 26, "Moved from Asha", "m4"),
+            entry(50, 1, 100_00, 4, "Move to Bilal taken back", "m4"),
+            entry(51, 2, -100_00, 4, "Move from Asha taken back", "m4"),
+            entry(52, 8, -75_00, 3, "Moved to Gita Rao", "m5", "m5")
+        )
+    }
 
     /** One person's side of [moves], newest first as their history lists it. */
     fun movesOf(person: PersonWithBalance): List<Transaction> =
