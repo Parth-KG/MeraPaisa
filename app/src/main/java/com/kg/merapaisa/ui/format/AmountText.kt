@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.material3.Text
 import com.kg.merapaisa.LocalAppTheme
@@ -47,6 +48,8 @@ fun AmountText(
     signStyle: SignStyle = SignStyle.Always,
     /** Colour the figure by direction. Off where a row already carries the meaning some other way. */
     colourByDirection: Boolean = true,
+    /** Off for a figure that isn't in the balance, which is struck out in the grey of quiet text. */
+    counts: Boolean = true,
     /** The person or member this belongs to, so TalkBack can say whose it is. */
     spokenOwner: String? = null,
     textAlign: TextAlign = TextAlign.End
@@ -55,6 +58,7 @@ fun AmountText(
     val parts = amountParts(amountMinor, currencyCode, signStyle)
 
     val colour = when {
+        !counts -> theme.textSecondary
         !colourByDirection -> theme.textPrimary
         amountMinor > 0 -> theme.positive
         amountMinor < 0 -> theme.negative
@@ -70,13 +74,13 @@ fun AmountText(
 
     Text(
         text = text,
-        style = style,
+        style = if (counts) style else style.copy(textDecoration = TextDecoration.LineThrough),
         color = colour,
         textAlign = textAlign,
         maxLines = 1,
         autoSize = shrinkToFit(style),
         modifier = modifier.clearAndSetSemantics {
-            contentDescription = amountSpoken(amountMinor, currencyCode, spokenOwner)
+            contentDescription = amountSpoken(amountMinor, currencyCode, spokenOwner) + if (counts) "" else ", doesn't count"
         }
     )
 }

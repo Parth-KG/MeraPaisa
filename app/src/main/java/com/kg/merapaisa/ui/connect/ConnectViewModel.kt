@@ -9,6 +9,7 @@ import com.kg.merapaisa.data.MAX_NAME_CHARS
 import com.kg.merapaisa.data.Person
 import com.kg.merapaisa.data.claimedNameForDisplay
 import com.kg.merapaisa.data.initialsOf
+import com.kg.merapaisa.data.Transaction
 import com.kg.merapaisa.data.normaliseCurrency
 import com.kg.merapaisa.data.typedUpTo
 import com.kg.merapaisa.repository.PersonRepository
@@ -24,12 +25,14 @@ import com.kg.merapaisa.sync.pairing.LinkRead
 import com.kg.merapaisa.sync.pairing.PairLink
 import com.kg.merapaisa.sync.pairing.at
 import com.kg.merapaisa.sync.pairing.other
+import com.kg.merapaisa.sync.rules.Refusal
 import com.kg.merapaisa.sync.rules.Side
 import com.kg.merapaisa.sync.rules.Stage
 import com.kg.merapaisa.sync.rules.toAnswer
 import com.kg.merapaisa.sync.store.ChannelRow
 import com.kg.merapaisa.sync.store.InviteRow
 import com.kg.merapaisa.sync.store.NOBODY
+import com.kg.merapaisa.sync.store.toRow
 import com.kg.merapaisa.ui.dialogs.hueForName
 import com.kg.merapaisa.widget.WidgetLedgerNotifier
 import kotlinx.coroutines.Dispatchers
@@ -58,11 +61,19 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
     private val invites = db.syncDao().watchInvites().stateIn(viewModelScope, SharingStarted.Eagerly, null)
     private val channels = db.syncDao().watchChannels().stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    /** What is shared with each person, and with anyone something is still to be settled with. */
-    val sides = graph.store.watch()
-        .map { phone -> phone?.sides?.values.orEmpty().filter { it.personId != NOBODY }.associateBy { it.personId } }
-        .flowOn(Dispatchers.Default)
+    /** Everything this phone shares with anyone. Null with nobody connected, ever. */
+    val phone = graph.store.watch().flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** The same, by person. Someone whose connection has ended is here while something is left to settle. */
+    private val sides = phone.map { phone -> phone?.sides?.values.orEmpty().filter { it.personId != NOBODY }.associateBy { it.personId } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    /** What Balances says beside each person. */
+    val attention = sides.map { sides -> sides.mapNotNull { (id, side) -> attentionOf(side)?.let { id to it } }.toMap() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    /** Why something may not have gone yet. */
+    val lastTurn = graph.lastTurn
 
     /** Everyone connected, for their menus. */
     val connected = channels.map { rows -> rows.orEmpty().filter { it.isOn }.mapNotNull { it.personId }.toSet() }
@@ -254,17 +265,42 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
 
     fun closeReview() { reviewing.value = null }
 
-    fun approve(offers: Set<String>) = answering { approve(it, offers) }
+    fun approve(offers: Set<String>) { tap(reviewing.value ?: return) { approve(it, offers) } }
 
-    fun decline(offers: Set<String>) = answering { decline(it, offers) }
+    fun decline(offers: Set<String>) { tap(reviewing.value ?: return) { decline(it, offers) } }
 
-    private fun answering(step: suspend Gate.(Long) -> Outcome) {
-        val personId = reviewing.value ?: return
+    /** The gate says by itself why something couldn't be done. */
+    private fun tap(personId: Long, step: suspend Gate.(Long) -> Outcome) {
         viewModelScope.launch {
             graph.gate.step(personId)
             notifier.onLedgerChanged()
         }
     }
+
+    // --- An entry both have --------------------------------------------------------------------
+
+    /** What a line of someone's history offers. "Fix it" opens a sheet first, and ends in [fix]. */
+    fun take(personId: Long, action: LineAction) = tap(action.about ?: personId) {
+        when (action.step) {
+            Step.Dispute -> dispute(it, action.id, whole = true)
+            Step.DisputeChange -> dispute(it, action.id, whole = false)
+            Step.Accept -> accept(it, action.id)
+            Step.Withdraw -> withdraw(it, action.id)
+            Step.Ask -> offer(it, action.id)
+            Step.StopAsking -> decline(it, setOf(action.id))
+            Step.SameOne -> sayTheSame(it, theirs = action.id, mine = action.mine)
+            Step.Count -> settleHere(it, action.id, count = true)
+            Step.Drop -> settleHere(it, action.id, count = false)
+            Step.Fix -> Outcome.Done
+        }
+    }
+
+    fun fix(personId: Long, uid: String, to: Transaction) = tap(personId) { fix(it, uid, to.toRow()) }
+
+    /** They have read what came to nothing. */
+    fun heardOf(personId: Long, changes: Set<String>) = tap(personId) { heardOf(it, changes) }
+
+    fun sayWhyNot(personId: Long, why: Refusal) = graph.refuse(personId, why)
 
     /** Why the last tap wrote nothing, and whom that is about. */
     val refused = combine(graph.refused, people.personsWithBalances()) { refused, persons ->

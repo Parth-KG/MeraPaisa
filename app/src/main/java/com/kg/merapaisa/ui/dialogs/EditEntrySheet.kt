@@ -45,6 +45,8 @@ import com.kg.merapaisa.ui.format.amountString
 import com.kg.merapaisa.ui.format.SignStyle
 import com.kg.merapaisa.ui.SheetFrame
 import com.kg.merapaisa.ui.SheetFoot
+import com.kg.merapaisa.ui.FootLine
+import com.kg.merapaisa.ui.connect.LineAction
 import com.kg.merapaisa.ui.PrimaryAction
 import com.kg.merapaisa.ui.SecondaryAction
 
@@ -62,6 +64,10 @@ enum class EntryField { Amount, Note }
  * [isMove] is half of a move whose other half is here too (v3.9.1). Its amount is shown and not
  * offered, since the other half would no longer match it; only the note changes. [deleting] is what
  * removing the entry asks, which for a move names the other person it goes from.
+ *
+ * For someone connected (v4.0.0): [fixing] puts right an entry of yours that [name] disputes, so there is
+ * nothing to delete here, and it says when it counts again. [theirMove] is half of a move they made, where
+ * only your own note can change. [disputes] is what can be disputed about the entry.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,7 +79,12 @@ internal fun EditEntrySheet(
     onDismiss: () -> Unit,
     focus: EntryField? = null,
     isMove: Boolean = false,
-    deleting: Question? = null
+    deleting: Question? = null,
+    name: String = "",
+    fixing: Boolean = false,
+    theirMove: Boolean = false,
+    disputes: List<LineAction> = emptyList(),
+    onDispute: (LineAction) -> Unit = {}
 ) {
     val theme = LocalAppTheme.current
     // The digits only, no symbol and no grouping, because this is a field the user types back
@@ -136,14 +147,14 @@ internal fun EditEntrySheet(
                 .verticalScroll(scroll)
         ) {
             Text(
-                "Edit entry",
+                if (fixing) "Fix this entry" else "Edit entry",
                 style = MeraPaisaType.screenTitle,
                 color = theme.textPrimary,
                 modifier = Modifier.padding(horizontal = Spacing.lg)
             )
             Spacer(Modifier.height(Spacing.lg))
 
-            if (isMove) {
+            if (isMove || theirMove) {
                 Column(Modifier.padding(horizontal = Spacing.lg)) {
                     Text(
                         "$figure in ${if (entry.amountMinor > 0L) "your" else "their"} favour",
@@ -151,7 +162,11 @@ internal fun EditEntrySheet(
                         color = theme.textPrimary
                     )
                     Text(
-                        "A move's amount can't be changed. Delete the move and make it again.",
+                        when {
+                            theirMove -> "This is half of $name's move, so only $name can change or delete it. The note is yours to change, on this phone only."
+                            fixing -> "A move's amount can't be changed. Withdraw the move and make it again."
+                            else -> "A move's amount can't be changed. Delete the move and make it again."
+                        },
                         style = MeraPaisaType.label,
                         color = theme.textSecondary
                     )
@@ -207,20 +222,29 @@ internal fun EditEntrySheet(
             Spacer(Modifier.height(Spacing.md))
             // Removing the line outright, kept apart from the two buttons that close the form so
             // it cannot be hit while reaching for Save.
-            TextButton(
+            if (!fixing && !theirMove) TextButton(
                 // Asked first. It deleted on the tap, and an entry is part of the balance.
                 onClick = { confirmingDelete = true },
                 modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = Spacing.sm)
             ) {
                 ButtonLabel(question.title.removeSuffix("?"), color = theme.textPrimary)
             }
+            // Nothing to ask first: it is undone by accepting the entry again.
+            disputes.forEach { dispute ->
+                TextButton(
+                    onClick = { scope.launch { sheetState.hide() }.invokeOnCompletion { onDispute(dispute) } },
+                    modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = Spacing.sm)
+                ) {
+                    ButtonLabel(dispute.label, color = theme.textPrimary)
+                }
+            }
         }
 
-        SheetFoot(above = scroll) {
+        SheetFoot(above = scroll, lead = if (fixing) ({ FootLine("It counts once $name accepts it.") }) else null) {
             SecondaryAction("Keep it as it was", enabled = true) {
                 scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() }
             }
-            PrimaryAction("Save entry", enabled = isValid) {
+            PrimaryAction(if (fixing) "Send the fix" else "Save entry", enabled = isValid) {
                 val minor = amountMinor ?: return@PrimaryAction
                 // The sheet plays its way out before the entry is written, so the list behind
                 // it is not seen reordering under a sheet that is still on screen.

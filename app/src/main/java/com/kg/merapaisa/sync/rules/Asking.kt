@@ -77,6 +77,9 @@ private fun Phone.refusal(personId: Long, row: Row): Refusal? {
     }
 }
 
+/** Why this entry can't be changed or deleted now, for a screen to say before anyone has typed anything. */
+fun Phone.whyItStays(personId: Long, localUid: String): Refusal? = rowsOf(personId)[localUid]?.let { refusal(personId, it) }
+
 // ---------------------------------------------------------------------------------------------
 // One person
 // ---------------------------------------------------------------------------------------------

@@ -72,7 +72,9 @@ fun PersonRow(
     qrOnlyInRupees: Boolean = false,
     /** Connect with them, or see the connection there is. */
     onConnect: () -> Unit = {},
-    isConnected: Boolean = false
+    isConnected: Boolean = false,
+    /** What there is to settle with them, such as "1 disputed". */
+    attention: String? = null
 ) {
     val theme = LocalAppTheme.current
     var showMenu by remember { mutableStateOf(false) }
@@ -81,7 +83,7 @@ fun PersonRow(
         person.balanceMinor > 0 -> "owes you"
         person.balanceMinor < 0 -> "you owe"
         else -> "even"
-    }
+    }.let { if (attention == null) it else "$it, $attention" }
 
     Row(
         modifier = Modifier
@@ -95,7 +97,7 @@ fun PersonRow(
             // cleared: clearing the row took the history button inside it along with the words,
             // and TalkBack could no longer reach a person's history at all.
             .semantics(mergeDescendants = true) {
-                contentDescription = amountSpoken(person.balanceMinor, person.currency, person.name)
+                contentDescription = listOfNotNull(amountSpoken(person.balanceMinor, person.currency, person.name), attention).joinToString(", ")
             },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.md)

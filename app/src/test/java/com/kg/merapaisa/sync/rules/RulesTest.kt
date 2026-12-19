@@ -12,86 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The promises, one at a time. The simulator looks for what nobody thought of. */
-class RulesTest {
-
-    private var made = 0
-    private var clock = 1_800_000_000_000L
-    private val around = object : Surroundings {
-        override val now get() = clock
-        override fun newId() = "c${++made}"
-        override fun newUid() = "u${++made}"
-    }
-
-    /** Phones that always reach each other, in order. Parth is connected with Rondu on "r" and Sasti on "s". */
-    private val phones = mutableMapOf("parth" to Phone(), "rondu" to Phone(), "sasti" to Phone())
-    private val members = mapOf("r" to listOf("parth", "rondu"), "s" to listOf("parth", "sasti"))
-    private val log = mapOf("r" to ArrayList<Triple<String, String, Message>>(), "s" to ArrayList())
-
-    private fun row(uid: String, amount: Long, note: String = "Lunch", at: Long = clock, kind: Kind = Kind.Plain, moveId: String = "") =
-        Row(uid, amount, at, note, kind, moveId)
-
-    private fun connect(channel: String, mine: List<Row> = emptyList(), theirs: List<Row> = emptyList(), cleared: Set<String> = emptySet()) {
-        val them = members.getValue(channel)[1]
-        phones["parth"] = phones.getValue("parth").with(
-            channel, Side(channel, if (channel == "r") 1 else 2, inviter = true, rows = mine.associateBy { it.uid }).greet("Parth", "INR", around)
-        )
-        phones[them] = Phone(mapOf(channel to Side(channel, 1, inviter = false, rows = theirs.associateBy { it.uid }, cleared = cleared)))
-        talk()
-    }
-
-    private fun side(who: String, channel: String) = phones.getValue(who).sides.getValue(channel)
-    private fun change(who: String, step: Phone.() -> Phone) { phones[who] = phones.getValue(who).step() }
-    private fun change(who: String, channel: String, step: Side.() -> Side) = change(who) { with(channel, sides.getValue(channel).step()) }
-
-    /** A tap that can be done, as the gate does it. */
-    private fun tap(who: String, step: Phone.() -> Asked) = change(who) { (step() as Asked.Ok).phone.settleMoves(around) }
-    private fun refused(who: String, step: Phone.() -> Asked): Refusal = (phones.getValue(who).step() as Asked.No).why
-
-    private fun post(who: String, channel: String) {
-        change(who, channel) { stamped() }
-        side(who, channel).toSend.filter { out -> log.getValue(channel).none { it.second == out.envelopeId } }
-            .forEach { log.getValue(channel) += Triple(who, it.envelopeId, Message(it.number, it.tally, it.op)) }
-    }
-
-    private fun read(who: String, channel: String) {
-        val all = log.getValue(channel)
-        while (side(who, channel).cursor < all.size && !side(who, channel).newer) {
-            val seq = side(who, channel).cursor + 1
-            val (from, id, message) = all[seq.toInt() - 1]
-            change(who) { receive(channel, seq, if (from == who) Arrived.Own(id) else Arrived.Theirs(message), around) }
-        }
-    }
-
-    private fun talk() = repeat(8) {
-        for ((channel, who) in members) who.filter { channel in phones.getValue(it).sides }.forEach { post(it, channel); read(it, channel) }
-    }
-
-    /** Both did something without having heard of the other, and the relay got these in this order. */
-    private fun atOnce(channel: String, vararg first: String) {
-        first.forEach { post(it, channel) }
-        talk()
-    }
-
-    private fun Phone.change(person: Long, uid: String, to: Row?): List<Written> =
-        listOf(Written(person, (sideOf(person)?.rows ?: ledgers.getValue(person)).getValue(uid), to))
-
-    private fun records(who: String, row: Row, person: Long = 1) = tap(who) { record(listOf(person to row), around) }
-    private fun edits(who: String, uid: String, amount: Long, note: String? = null) = tap(who) {
-        val row = sideOf(1)!!.rows.getValue(uid)
-        edit(change(1, uid, row.copy(amountMinor = amount, note = note ?: row.note)), around)
-    }
-    private fun deletes(who: String, uid: String) = tap(who) { delete(change(1, uid, null), around) }
-    private fun settles(who: String, uid: String = "z") = tap(who) { settleUp(listOf(Written(1, null, row(uid, -sideOf(1)!!.balanceMinor, "Settled"))), around) }
-    private fun reversing(since: Long, uid: String = "z"): Phone.() -> Asked = {
-        val sum = sideOf(1)!!.rows.values.filter { it.timestamp >= since }.sumOf { it.amountMinor }
-        reverse(1, since, listOf(Written(1, null, row(uid, -sum, "Reversed", at = clock + 1_000))), around)
-    }
-
-    private fun balances(channel: String) = members.getValue(channel).map { side(it, channel).balanceMinor }
-    private fun entry(who: String, uid: String, channel: String = "r") = side(who, channel).shown.entries[uid]
-    private fun offerTo(who: String, channel: String = "r") = side(who, channel).toAnswer().single()
-    private fun yes(who: String, vararg ids: String) = tap(who) { approve(1, ids.toSet(), around) }
-    private fun no(who: String, vararg ids: String) = tap(who) { decline(1, ids.toSet(), around) }
+class RulesTest : TalkingPhones() {
 
     /** What an altered app could send, past every check of the real one. */
     private fun slips(who: String, what: What, line: Line, channel: String = "r") = change(who, channel) {
@@ -758,26 +679,6 @@ class RulesTest {
 
     // --- Moves ---------------------------------------------------------------------------------
 
-    private fun half(uid: String, amount: Long, note: String, at: Long = clock) = row(uid, amount, note, at, Kind.Move, "m")
-
-    /** Rondu's debt to Parth goes to Sasti, with words of its own for Sasti. */
-    private fun moves(sasti: Long = 2, at: Long = clock) = tap("parth") {
-        move(
-            listOf(Written(1, null, half("m1", -100, "Moved to Sasti", at)), Written(sasti, null, half("m2", 100, "Moved from Rondu", at))),
-            mapOf(2L to "From a friend"), around
-        )
-    }
-
-    private fun takesBack(at: Long, sign: Long = 1, uids: Pair<String, String> = "t1" to "t2") = listOf(
-        Written(1, null, half(uids.first, 100 * sign, "Move to Sasti taken back", at)), Written(2, null, half(uids.second, -100 * sign, "Move from Rondu taken back", at))
-    )
-
-    /** Deletes the move, as the ledger does: both halves of it and of everything that came after it. */
-    private fun deletesMove(sasti: Long = 2) = tap("parth") {
-        delete(listOf(1L, sasti).flatMap { p -> (sideOf(p)?.rows ?: ledgers.getValue(p)).values.filter { it.moveId == "m" }.map { Written(p, it, null) } }, around)
-    }
-
-    private fun everyone() = balances("r") + balances("s")
 
     @Test
     fun `a move counts at once for everyone in it, and each reads what they were meant to`() {

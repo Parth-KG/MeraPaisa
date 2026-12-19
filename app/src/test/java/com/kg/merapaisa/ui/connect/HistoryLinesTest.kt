@@ -1,0 +1,410 @@
+package com.kg.merapaisa.ui.connect
+
+import com.kg.merapaisa.data.Person
+import com.kg.merapaisa.data.PersonWithBalance
+import com.kg.merapaisa.sync.Ending
+import com.kg.merapaisa.sync.memoryHome
+import com.kg.merapaisa.sync.rules.Asked
+import com.kg.merapaisa.sync.rules.By
+import com.kg.merapaisa.sync.rules.Dispute
+import com.kg.merapaisa.sync.rules.Phone
+import com.kg.merapaisa.sync.rules.Refusal
+import com.kg.merapaisa.sync.rules.Simulator
+import com.kg.merapaisa.sync.rules.Stage
+import com.kg.merapaisa.sync.rules.TalkingPhones
+import com.kg.merapaisa.sync.rules.ThisTest
+import com.kg.merapaisa.sync.rules.accept
+import com.kg.merapaisa.sync.rules.decline
+import com.kg.merapaisa.sync.rules.dispute
+import com.kg.merapaisa.sync.rules.fix
+import com.kg.merapaisa.sync.rules.offer
+import com.kg.merapaisa.sync.rules.remove
+import com.kg.merapaisa.sync.rules.sayTheSame
+import com.kg.merapaisa.sync.rules.settleHere
+import com.kg.merapaisa.sync.rules.withdraw
+import com.kg.merapaisa.sync.store.toRow
+import com.kg.merapaisa.sync.store.toTransaction
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentSkipListMap
+import java.util.stream.LongStream
+
+/** What each line of a history says once two phones share it, on both of them. */
+class HistoryLinesTest : TalkingPhones() {
+
+    private val people = mapOf("parth" to mapOf(1L to "Rondu", 2L to "Sasti", 3L to "Diya"), "rondu" to mapOf(1L to "Parth"), "sasti" to mapOf(1L to "Parth"))
+
+    private fun history(who: String, person: Long = 1, ending: Ending? = Ending.CaughtUp, now: Long = clock): SharedHistory =
+        historyIn(phones.getValue(who), person, people.getValue(who), ending, now)
+
+    private fun line(who: String, uid: String = "a", person: Long = 1, ending: Ending? = Ending.CaughtUp): HistoryLine =
+        history(who, person, ending).lines.single { it.entry.uid == uid }
+
+    private fun HistoryLine.offers() = actions.map { it.label }
+    private fun HistoryLine.menu() = disputes.map { it.label }
+
+    /** An entry of Rondu's for ₹5 that both have: Parth owes it. */
+    private fun rondusEntry() {
+        connect("r")
+        records("rondu", row("a", 500))
+        talk()
+    }
+
+    @Test
+    fun `with nobody connected a history is its entries and nothing else`() {
+        val entries = listOf(row("a", 500).toTransaction(1, 1))
+        val shared = historyOf(PersonWithBalance(Person(id = 1, name = "Rondu"), 500), entries, null, null, emptyMap(), clock)
+        assertEquals(SharedHistory(listOf(HistoryLine(entries.single()))), shared)
+    }
+
+    @Test
+    fun `only the one who didn't record an entry can dispute it`() {
+        rondusEntry()
+        val (parth, rondu) = line("parth") to line("rondu")
+        assertEquals(listOf("Dispute this entry"), parth.menu())
+        assertTrue(parth.byThem && parth.counts && parth.both && parth.status == null)
+        assertTrue(rondu.menu().isEmpty() && rondu.offers().isEmpty() && !rondu.byThem && rondu.status == null)
+    }
+
+    @Test
+    fun `a disputed entry is struck out on both phones, and each says what to do`() {
+        rondusEntry()
+        tap("parth") { dispute(1, "a", true, around) }
+        talk()
+        val (parth, rondu) = line("parth") to line("rondu")
+        assertEquals("You dispute this, so it doesn't count.", parth.status)
+        assertEquals("Parth disputes this, so it doesn't count.", rondu.status)
+        assertEquals(listOf("Accept"), parth.offers())
+        assertEquals(listOf("Fix it", "Withdraw"), rondu.offers())
+        assertTrue(listOf(parth, rondu).all { !it.counts && it.disputed && it.disputes.isEmpty() })
+        assertEquals("1 disputed", attentionOf(side("parth", "r")))
+
+        tap("rondu") { fix(1, "a", row("a", 300), around) }
+        talk()
+        assertEquals("Rondu has fixed this. Accept it and it counts.", line("parth").status)
+        assertEquals("You've fixed this. It counts once Parth accepts it.", line("rondu").status)
+        assertEquals("the figure is the one to accept", -300L, line("parth").entry.amountMinor)
+        tap("parth") { accept(1, "a", around) }
+        talk()
+        assertTrue(listOf("parth", "rondu").all { line(it).counts && !line(it).disputed })
+        assertNull(attentionOf(side("parth", "r")))
+    }
+
+    @Test
+    fun `a disputed change says both figures, and the one before counts`() {
+        rondusEntry()
+        edits("rondu", "a", 800)
+        talk()
+        assertEquals("Rondu changed ₹5 to ₹8.", line("parth").status)
+        assertEquals(listOf("Dispute the change", "Dispute this entry"), line("parth").menu())
+        assertNull("nobody is told of their own change", line("rondu").status)
+
+        tap("parth") { dispute(1, "a", false, around) }
+        talk()
+        assertEquals("Rondu changed ₹5 to ₹8. You dispute that, so ₹5 counts.", line("parth").status)
+        assertEquals("You changed ₹5 to ₹8. Parth disputes that, so ₹5 counts.", line("rondu").status)
+        assertTrue(line("parth").counts && line("parth").disputed)
+        assertEquals("the fix starts from what was disputed", 800L, line("rondu").toFix!!.amountMinor)
+        assertEquals(Refusal.Disputed, line("rondu").stays)
+
+        tap("rondu") { fix(1, "a", row("a", 600), around) }
+        talk()
+        assertEquals("Rondu changed it again, to ₹6. Until you accept that, ₹5 counts.", line("parth").status)
+        assertEquals("You changed it again, to ₹6. Until Parth accepts that, ₹5 counts.", line("rondu").status)
+    }
+
+    @Test
+    fun `a change that isn't to the amount says what it was`() {
+        rondusEntry()
+        edits("rondu", "a", 500, note = "Dinner")
+        talk()
+        assertEquals("Rondu changed the note from “Lunch”.", line("parth").status)
+        tap("parth") { dispute(1, "a", false, around) }
+        talk()
+        assertEquals("Rondu changed the note from “Lunch”. You dispute that, so it counts as it was.", line("parth").status)
+        tap("parth") { accept(1, "a", around) }
+        talk()
+        edits("rondu", "a", -500)
+        talk()
+        assertEquals("Rondu turned this the other way round.", line("parth").status)
+    }
+
+    @Test
+    fun `an entry they deleted stays to be disputed, and one of your own is just gone`() {
+        rondusEntry()
+        deletes("rondu", "a")
+        talk()
+        assertTrue(history("rondu").lines.isEmpty())
+        val gone = line("parth")
+        assertEquals("Rondu deleted this.", gone.status)
+        assertTrue(!gone.counts && !gone.disputed)
+        assertEquals(listOf("Dispute"), gone.offers())
+        assertNull("nothing is open", attentionOf(side("parth", "r")))
+
+        tap("parth") { dispute(1, "a", false, around) }
+        talk()
+        assertEquals("Rondu deleted this. You dispute that, so it still counts.", line("parth").status)
+        assertEquals("You deleted this. Parth disputes that, so it still counts.", line("rondu").status)
+        assertEquals("there is nothing to put right", listOf("Withdraw"), line("rondu").offers())
+        assertNull("it leaves the entry as it was", asksFirst("rondu"))
+    }
+
+    private fun asksFirst(who: String) = line(who).let { com.kg.merapaisa.ui.dialogs.asksFirst(it, it.actions.single { a -> a.step == Step.Withdraw }, PersonWithBalance(Person(id = 1, name = "Parth"), 0)) }
+
+    @Test
+    fun `withdrawing an entry is asked about first`() {
+        rondusEntry()
+        tap("parth") { dispute(1, "a", true, around) }
+        talk()
+        assertEquals("It goes from both phones, so the ₹5 never counts. This can't be undone.", asksFirst("rondu")!!.body)
+    }
+
+    @Test
+    fun `what hasn't gone yet says so, and only once the relay couldn't be reached`() {
+        connect("r")
+        records("parth", row("a", 500))
+        assertNull(line("parth").status)
+        assertEquals("Goes to Rondu once you're online.", line("parth", ending = Ending.Offline).status)
+        assertEquals("Goes to Rondu in a little while.", line("parth", ending = Ending.Busy).status)
+        assertTrue(line("parth", ending = Ending.FullToday).status!!.startsWith("Goes to Rondu after "))
+        talk()
+        assertNull("it has gone", line("parth", ending = Ending.Offline).status)
+        tap("rondu") { dispute(1, "a", true, around) }
+        assertEquals("You dispute this, so it doesn't count. Goes to Parth once you're online.", line("rondu", ending = Ending.Offline).status)
+    }
+
+    @Test
+    fun `what only one of you has says so, and can be asked about again`() {
+        connect("r", mine = listOf(row("a", 500), row("b", 200, at = clock - 40L * 24 * 3_600_000)), theirs = listOf(row("c", 900, at = clock - 90L * 24 * 3_600_000)))
+        assertEquals("Rondu is asked to add this. It counts only here until then.", line("parth").status)
+        assertEquals(Refusal.EntryWaits, line("parth").stays)
+        assertEquals(listOf("Rondu has an entry you don't."), history("parth").notices.single().lines)
+        assertEquals(NoticeStep.GoThrough, history("parth").notices.single().step)
+        assertEquals("1 to go through", attentionOf(side("parth", "r")))
+
+        val asked = line("parth").actions.single()
+        assertEquals("Stop asking", asked.label)
+        tap("parth") { decline(1, setOf(asked.id), around) }
+        assertEquals("You've stopped asking Rondu to add this. That's settled once you're online.", line("parth").status)
+        talk()
+        assertEquals("Only on your phone.", line("parth").status)
+        assertEquals(listOf("Ask Rondu to add it"), line("parth").offers())
+        assertNull(line("parth").stays)
+    }
+
+    @Test
+    fun `the same thing recorded by both is noticed for a week, once for each`() {
+        connect("r")
+        val hour = 3_600_000L
+        records("parth", row("m1", -500, at = clock - 2 * hour))
+        records("parth", row("m2", -500, note = "", at = clock - 30 * hour))
+        records("parth", row("m3", 500, at = clock - hour))
+        records("rondu", row("a", 500, at = clock))
+        talk()
+        val line = line("parth")
+        assertEquals("You recorded ₹5 too, “Lunch”, 2 hours earlier.", line.status)
+        assertEquals(listOf("It's the same one"), line.offers())
+        assertEquals("m1", line.actions.single().mine)
+        assertEquals("their phone says it of the other one", "You recorded ₹5 too, “Lunch”, 2 hours later.", line("rondu", "m1").status)
+        assertTrue(listOf("m1", "m2", "m3").all { line("parth", it).status == null })
+        assertNull("a week on nobody is asked", history("parth", now = clock + 8 * 24 * hour).lines.single { it.entry.uid == "a" }.status)
+
+        tap("parth") { sayTheSame(1, "a", "m1", around) }
+        talk()
+        assertEquals(listOf("a", "m3", "m2"), history("parth").lines.map { it.entry.uid })
+    }
+
+    @Test
+    fun `everyone in a disputed move reads why it doesn't count, and only those connected can be named to its maker`() {
+        connect("r")
+        connect("s")
+        moves()
+        talk()
+        assertEquals(listOf("Dispute this entry"), line("rondu", "m1").menu())
+        assertEquals(Refusal.HalfOfMove, line("rondu", "m1").stays)
+        tap("rondu") { dispute(1, "m1", true, around) }
+        talk()
+        assertEquals("You dispute this, so it doesn't count.", line("rondu", "m1").status)
+        assertEquals("Rondu disputes this, so it doesn't count.", line("parth", "m1").status)
+        assertEquals("Rondu disputes this move, so it doesn't count.", line("parth", "m2", person = 2).status)
+        assertEquals("Someone else in this move disputes it, so it doesn't count.", line("sasti", "m2").status)
+        assertEquals(listOf("Withdraw"), line("parth", "m2", person = 2).offers())
+        assertEquals(listOf("Dispute it too"), line("sasti", "m2").offers())
+        assertTrue(listOf(line("parth", "m1"), line("parth", "m2", person = 2), line("sasti", "m2")).none { it.counts })
+    }
+
+    @Test
+    fun `the half of someone who isn't connected is struck out too`() {
+        connect("r")
+        change("parth") { copy(ledgers = ledgers + (3L to emptyMap())) }
+        moves(sasti = 3)
+        talk()
+        assertTrue(line("parth", "m2", person = 3).counts)
+        tap("rondu") { dispute(1, "m1", true, around) }
+        talk()
+        val half = line("parth", "m2", person = 3)
+        assertEquals("Rondu disputes this move, so it doesn't count.", half.status)
+        assertFalse(half.counts)
+        assertEquals(LineAction(Step.Withdraw, "m1", "Withdraw", about = 1), half.actions.single())
+    }
+
+    @Test
+    fun `a deleted move that is disputed counts again, and says why everywhere`() {
+        connect("r")
+        connect("s")
+        moves()
+        talk()
+        deletesMove()
+        talk()
+        assertEquals("Parth deleted this.", line("rondu", "m1").status)
+        tap("rondu") { dispute(1, "m1", true, around) }
+        talk()
+        assertEquals("You deleted this. Rondu disputes that, so it still counts.", line("parth", "m1").status)
+        assertEquals("You deleted this move. Rondu disputes that, so it still counts.", line("parth", "m2", person = 2).status)
+        assertEquals("Parth deleted this move. Someone else in it disputes that, so it still counts.", line("sasti", "m2").status)
+        assertTrue(line("sasti", "m2").counts)
+        assertEquals(listOf("Dispute the delete too"), line("sasti", "m2").menu())
+    }
+
+    @Test
+    fun `with the connection gone a disputed entry is for each to settle alone`() {
+        rondusEntry()
+        records("rondu", row("b", 700))
+        talk()
+        edits("rondu", "b", 900)
+        talk()
+        tap("parth") { dispute(1, "a", true, around) }
+        tap("parth") { dispute(1, "b", false, around) }
+        talk()
+        change("parth") { remove("r", around) }
+        talk()
+        assertEquals("You dispute this, so it doesn't count. You're no longer connected, so this is yours to settle.", line("parth").status)
+        assertEquals(listOf("Count it", "Delete it"), line("rondu").offers())
+        assertEquals(listOf("Count ₹9", "Count ₹7"), line("rondu", "b").offers())
+        val (nine, _) = line("rondu", "b").actions
+        tap("rondu") { settleHere(1, nine.id, true, around) }
+        assertEquals(900L, line("rondu", "b").entry.amountMinor)
+        assertNull(line("rondu", "b").status)
+        assertTrue(history("parth").notices.isEmpty())
+    }
+
+    @Test
+    fun `a fix nobody accepted before the connection went is not offered for accepting`() {
+        rondusEntry()
+        tap("parth") { dispute(1, "a", true, around) }
+        talk()
+        tap("rondu") { fix(1, "a", row("a", 300), around) }
+        talk()
+        change("parth") { remove("r", around) }
+        talk()
+        assertEquals("Rondu fixed this, and you hadn't accepted it, so it doesn't count. You're no longer connected, so this is yours to settle.", line("parth").status)
+        assertEquals("You fixed this, and Parth hadn't accepted it, so it doesn't count. You're no longer connected, so this is yours to settle.", line("rondu").status)
+    }
+
+    @Test
+    fun `what came to nothing is said above the history until it is read`() {
+        rondusEntry()
+        edits("parth", "a", -600)
+        deletes("rondu", "a")
+        atOnce("r", "rondu", "parth")
+        val notice = history("parth").notices.single()
+        assertEquals(listOf("Your change to “Lunch” wasn't used, because Rondu did something to it first."), notice.lines)
+        assertEquals(NoticeStep.GotIt, notice.step)
+        assertEquals(side("parth", "r").undone.map { it.id }.toSet(), notice.ids)
+    }
+
+    @Test
+    fun `while the phones compare, the history says why little can be done`() {
+        rondusEntry()
+        change("parth", "r") { copy(stage = Stage.Lost) }
+        assertTrue(history("parth").notices.single().lines.single().startsWith("Your phone and Rondu's are comparing"))
+        assertTrue(line("parth").let { it.actions.isEmpty() && it.disputes.isEmpty() && it.stays == Refusal.Comparing })
+    }
+
+    // --- Over histories nobody thought of --------------------------------------------------------
+
+    @Test
+    fun `everything a line offers can be done, and everything that can be done is offered`() {
+        val seen = ConcurrentHashMap<Step, Int>()
+        val failed = ConcurrentSkipListMap<Long, Throwable>()
+        LongStream.range(0, 400).parallel().forEach { seed ->
+            fun look(phone: Phone, now: Long) = checkHistories(seed, phone, now) { seen.merge(it, 1, Int::plus) }
+            try {
+                Simulator(seed, trouble = seed % 2 == 0L, look = ::look) { _, around -> memoryHome(around) }.run()
+            } catch (e: AssertionError) {
+                failed[seed] = e
+            }
+        }
+        failed.values.take(6).drop(1).forEach { println(it.message.orEmpty().take(600)) }
+        failed.values.firstOrNull()?.let { throw it }
+        assertEquals(Step.entries.toSet(), seen.keys.toSet())
+    }
+
+    private fun checkHistories(seed: Long, phone: Phone, now: Long, seen: (Step) -> Unit) {
+        val names = phone.people.associateWith { "Person $it" }
+        for (person in phone.people) {
+            val shared = historyIn(phone, person, names, Ending.Offline, now)
+            fun say(what: String) = "seed $seed, person $person: $what, in $phone"
+            val side = phone.sideOf(person)
+            assertEquals(say("what counts adds up"), phone.rowsOf(person).values.sumOf { it.amountMinor }, shared.lines.filter { it.counts }.sumOf { it.entry.amountMinor })
+            assertEquals(say("each entry once"), shared.lines.size, shared.lines.map { it.entry.uid to it.entry.id }.toSet().size)
+            for (line in shared.lines) {
+                if (!line.counts || line.disputed) assertTrue(say("a reason for $line"), line.status != null)
+                if (line.disputed && side != null && (side.ended || side.connected && side.stage == Stage.Active) && line.both)
+                    assertTrue(say("something to do about $line"), line.actions.isNotEmpty())
+                for (action in line.actions + line.disputes) {
+                    seen(action.step)
+                    val done = phone.does(action.about ?: person, action, line)
+                    // A move goes for everyone in it at once, so it waits while one of them is still being compared.
+                    val waits = action.step == Step.Withdraw && line.entry.moveId.isNotEmpty() && done is Asked.No && done.why == Refusal.Comparing
+                    assertTrue(say("$action can be done, and not $done".take(300)), waits || done is Asked.Ok)
+                }
+            }
+            // The other way round: nothing that the rules allow is missing from the screen.
+            if (side == null || side.ended || !side.connected || side.stage != Stage.Active) continue
+            val offered = shared.lines.flatMap { it.actions + it.disputes }.map { it.step to it.id }.toSet()
+            for (entry in side.shown.entries.values) {
+                fun there(step: Step) = assertTrue(say("$step of $entry"), step to entry.uid in offered)
+                if (phone.accept(person, entry.uid, ThisTest) is Asked.Ok) there(Step.Accept)
+                // Where a later turn of a move is disputed, that is the line to withdraw, and not the move before it.
+                if ((entry.open || entry.broughtBack) && phone.withdraw(person, entry.uid, ThisTest) is Asked.Ok) there(Step.Withdraw)
+                if (entry.dispute != Dispute.None && entry.fixer == By.Me && entry.now.row != null) there(Step.Fix)
+                val whole = phone.dispute(person, entry.uid, true, ThisTest) is Asked.Ok
+                val change = phone.dispute(person, entry.uid, false, ThisTest) is Asked.Ok
+                val either = Step.Dispute to entry.uid in offered || Step.DisputeChange to entry.uid in offered
+                if (whole || change) assertTrue(say("a dispute of $entry"), either)
+                if (entry.kind != com.kg.merapaisa.sync.wire.Kind.Move) {
+                    if (whole) there(Step.Dispute)
+                    if (change) there(Step.DisputeChange)
+                }
+            }
+        }
+    }
+
+    private fun Phone.does(person: Long, action: LineAction, line: HistoryLine): Asked = when (action.step) {
+        Step.Dispute -> dispute(person, action.id, true, ThisTest)
+        Step.DisputeChange -> dispute(person, action.id, false, ThisTest)
+        Step.Accept -> accept(person, action.id, ThisTest)
+        Step.Withdraw -> withdraw(person, action.id, ThisTest)
+        Step.Fix -> fix(person, action.id, line.toFix!!.toRow().copy(note = "Fixed"), ThisTest)
+        Step.Ask -> offer(person, action.id, ThisTest)
+        Step.StopAsking -> decline(person, setOf(action.id), ThisTest)
+        Step.SameOne -> sayTheSame(person, action.id, action.mine, ThisTest)
+        Step.Count -> settleHere(person, action.id, true, ThisTest)
+        Step.Drop -> settleHere(person, action.id, false, ThisTest)
+    }
+
+    private val Phone.people: Set<Long> get() = sides.values.map { it.personId }.toSet() + ledgers.keys + aside.values.map { it.personId }
+
+    private fun Phone.rowsOf(person: Long) = sideOf(person)?.rows ?: ledgers[person].orEmpty()
+
+    private fun historyIn(phone: Phone, person: Long, names: Map<Long, String>, ending: Ending?, now: Long): SharedHistory {
+        val entries = phone.rowsOf(person).values.sortedByDescending { it.timestamp }.mapIndexed { i, row -> row.toTransaction(person, i + 1) }
+        val them = PersonWithBalance(Person(id = person, name = names.getValue(person)), entries.sumOf { it.amountMinor })
+        return historyOf(them, entries, phone, ending, names, now)
+    }
+}

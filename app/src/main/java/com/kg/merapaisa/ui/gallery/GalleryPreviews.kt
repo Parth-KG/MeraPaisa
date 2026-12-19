@@ -62,6 +62,9 @@ import com.kg.merapaisa.sync.pairing.InviteState
 import com.kg.merapaisa.ui.connect.BadLink
 import com.kg.merapaisa.ui.connect.ConnectProblem
 import com.kg.merapaisa.sync.rules.Refusal
+import com.kg.merapaisa.data.Transaction
+import com.kg.merapaisa.ui.connect.SharedHistory
+import com.kg.merapaisa.ui.dialogs.asksFirst
 import com.kg.merapaisa.ui.connect.ConnectSheet
 import com.kg.merapaisa.ui.connect.FirstConnectionScreen
 import com.kg.merapaisa.ui.connect.FirstConnectionState
@@ -107,7 +110,7 @@ fun PeopleRowsCase() = PeopleRows(Fixtures.mixedPeople)
 fun PeopleRowsWholeCase() = PeopleRows(Fixtures.wholePeople)
 
 @Composable
-private fun PeopleRows(people: List<PersonWithBalance>) {
+private fun PeopleRows(people: List<PersonWithBalance>, attention: Map<Long, String> = emptyMap()) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
         people.forEachIndexed { index, person ->
             if (index > 0) RowDivider()
@@ -116,7 +119,8 @@ private fun PeopleRows(people: List<PersonWithBalance>) {
                 isSelected = person.id == 1L,
                 onHistoryClick = {}, onClick = {}, onSendReminder = {}, onDelete = {},
                 onEditClick = {}, onSettleUp = {}, onShareSummary = {},
-                onShareLedger = {}, onMoveDebt = {}
+                onShareLedger = {}, onMoveDebt = {},
+                attention = attention[person.id]
             )
         }
     }
@@ -494,6 +498,30 @@ fun HistoryMovesCase() = EntryHistoryContent(
     people = Fixtures.mixedPeople
 )
 
+@Composable
+private fun SharedHistoryCase(history: Pair<List<Transaction>, SharedHistory>) = EntryHistoryContent(
+    person = Fixtures.asha, entries = history.first, shared = history.second,
+    onBack = {}, onEdit = {}, onDelete = {}, onReverse = {}, onClear = {}
+)
+
+/** With someone connected: what each of you disputes, a fix, and an entry they deleted. */
+@Composable
+fun HistoryDisputedCase() = SharedHistoryCase(SharedFixtures.disputes)
+
+/** The rest of what can be said under an entry, and above all of them. */
+@Composable
+fun HistorySharedCase() = SharedHistoryCase(SharedFixtures.others)
+
+@Composable
+fun HistoryDisputedMoveCase() = SharedHistoryCase(SharedFixtures.move)
+
+@Composable
+fun HistoryDisputedEndedCase() = SharedHistoryCase(SharedFixtures.ended)
+
+/** People with something to settle, the longest name among them. */
+@Composable
+fun PeopleDisputedCase() = PeopleRows(Fixtures.mixedPeople, mapOf(1L to "1 disputed", 3L to "2 disputed, 3 to go through", 6L to "1 to go through"))
+
 /** What the arrow beside entry [id] asks, in [Fixtures.moves]. */
 @Composable
 private fun ReverseCase(person: PersonWithBalance, id: Int, choice: TakeBackChoice? = null, onlyUpTo: Int = Int.MAX_VALUE) {
@@ -516,6 +544,15 @@ private fun deleteQuestion(id: Int): Question {
     val entries = moves.filter { it.personId == Fixtures.asha.id }
     return MoveWords(Fixtures.asha, entries, moves.filter { it.moveId.isNotEmpty() }, Fixtures.mixedPeople)
         .delete(entries.first { it.id == id })
+}
+
+@Composable
+private fun EditSharedCase(uid: String, fixing: Boolean = false) {
+    val line = SharedFixtures.disputes.second.lines.single { it.entry.uid == uid }
+    EditEntrySheet(
+        entry = line.entry, currency = "INR", onSave = {}, onDelete = {}, onDismiss = {},
+        name = "Asha", fixing = fixing, disputes = line.disputes
+    )
 }
 
 @Composable
@@ -716,6 +753,7 @@ val GalleryCases: List<Pair<String, @Composable () -> Unit>> = listOf(
     "icon-themed" to { ThemedIconCase() },
     "people-rows" to { PeopleRowsCase() },
     "people-rows-whole" to { PeopleRowsWholeCase() },
+    "people-disputed" to { PeopleDisputedCase() },
     "people-list-long" to { PeopleListLongCase() },
     "people-even" to { EvenPeopleCase() },
     "net-total-multi" to { NetTotalMultiCase() },
@@ -746,6 +784,10 @@ val GalleryCases: List<Pair<String, @Composable () -> Unit>> = listOf(
     "history" to { HistoryCase() },
     "history-empty" to { HistoryEmptyCase() },
     "history-moves" to { HistoryMovesCase() },
+    "history-disputed" to { HistoryDisputedCase() },
+    "history-shared" to { HistorySharedCase() },
+    "history-disputed-move" to { HistoryDisputedMoveCase() },
+    "history-disputed-ended" to { HistoryDisputedEndedCase() },
     "settings" to { SettingsCase() },
     "settings-upi" to { SettingsUpiCase() },
     "backup-menu" to { BackupMenuCase() },
@@ -951,6 +993,13 @@ val GalleryWindowCases: List<Pair<String, @Composable () -> Unit>> = listOf(
             currency = "INR",
             onSave = {}, onDelete = {}, onDismiss = {}
         )
+    },
+    "sheet-edit-entry-disputable" to { EditSharedCase("dinner") },
+    "sheet-fix-entry" to { EditSharedCase("tickets", fixing = true) },
+    "dialog-withdraw-entry" to {
+        val line = SharedFixtures.disputes.second.lines.single { it.entry.uid == "tickets" }
+        val question = asksFirst(line, line.actions.last(), Fixtures.asha)!!
+        DecisionDialog(question.title, question.body, question.confirm, onConfirm = {}, onDismiss = {}, dismissLabel = "Keep it", destructive = true)
     },
     "sheet-create-group" to {
         CreateGroupDialog(

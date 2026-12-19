@@ -5,8 +5,10 @@ import com.kg.merapaisa.ui.ButtonLabel
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,11 +18,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -64,6 +69,15 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import com.kg.merapaisa.ui.coversLedger
+import com.kg.merapaisa.sync.rules.Refusal
+import com.kg.merapaisa.ui.connect.ConnectViewModel
+import com.kg.merapaisa.ui.connect.HistoryLine
+import com.kg.merapaisa.ui.connect.HistoryNotice
+import com.kg.merapaisa.ui.connect.LineAction
+import com.kg.merapaisa.ui.connect.NoticeStep
+import com.kg.merapaisa.ui.connect.SharedHistory
+import com.kg.merapaisa.ui.connect.Step
+import com.kg.merapaisa.ui.connect.historyOf
 import com.kg.merapaisa.ui.LIST_STACK_FONT_SCALE
 import com.kg.merapaisa.ui.LabelAndAmount
 import com.kg.merapaisa.ui.listTitleMaxLines
@@ -81,13 +95,18 @@ import com.kg.merapaisa.ui.listTitleMaxLines
  * to carry a time.
  */
 @Composable
-fun EntryHistoryScreen(person: PersonWithBalance, viewModel: MainViewModel, onBack: () -> Unit) {
+fun EntryHistoryScreen(person: PersonWithBalance, viewModel: MainViewModel, connecting: ConnectViewModel, onBack: () -> Unit) {
     // Keyed on the person, because `getTransactions` builds a fresh Flow on every call and
     // collecting a new one each recomposition would restart the query for nothing.
     val stream = remember(person.id) { viewModel.getTransactions(person.id) }
     val entries by stream.collectAsState(initial = emptyList())
     val linked by viewModel.linkedEntries.collectAsState()
     val people by viewModel.persons.collectAsState()
+    val phone by connecting.phone.collectAsState()
+    val ending by connecting.lastTurn.collectAsState()
+    val shared = remember(person, entries, phone, ending, people) {
+        historyOf(person, entries, phone, ending, people.associate { it.id to it.name }, System.currentTimeMillis())
+    }
 
     EntryHistoryContent(
         person = person,
@@ -99,14 +118,20 @@ fun EntryHistoryScreen(person: PersonWithBalance, viewModel: MainViewModel, onBa
         onClear = { viewModel.clearTransactionsForPerson(person.id) },
         linked = linked,
         people = people,
-        onTakeBack = viewModel::takeBackMove
+        onTakeBack = viewModel::takeBackMove,
+        shared = shared,
+        onStep = { connecting.take(person.id, it) },
+        onFix = { uid, to -> connecting.fix(person.id, uid, to) },
+        onRefused = { connecting.sayWhyNot(person.id, it) },
+        onNotice = { if (it.step == NoticeStep.GoThrough) connecting.openReview(person.id) else connecting.heardOf(person.id, it.ids) }
     )
 }
 
 /**
  * The screen itself, given the entries, so the gallery can draw it without a database. [linked] is
  * every entry in the ledger that is part of a move, and [people] everyone, to name who else undoing
- * one touches.
+ * one touches. [shared] is where each entry stands with someone connected (v4.0.0): with nobody
+ * connected it is the entries and nothing else.
  */
 @Composable
 fun EntryHistoryContent(
@@ -119,14 +144,22 @@ fun EntryHistoryContent(
     onClear: () -> Unit,
     linked: List<Transaction> = emptyList(),
     people: List<PersonWithBalance> = emptyList(),
-    onTakeBack: (Transaction) -> Unit = {}
+    onTakeBack: (Transaction) -> Unit = {},
+    shared: SharedHistory = SharedHistory(entries.map { HistoryLine(it) }),
+    onStep: (LineAction) -> Unit = {},
+    onFix: (String, Transaction) -> Unit = { _, _ -> },
+    onRefused: (Refusal) -> Unit = {},
+    onNotice: (HistoryNotice) -> Unit = {}
 ) {
     val theme = LocalAppTheme.current
+    val lines = shared.lines
     val words = remember(person, entries, linked, people) { MoveWords(person, entries, linked, people) }
 
     var showClearConfirm by remember { mutableStateOf(false) }
     var pendingReversal by remember { mutableStateOf<Transaction?>(null) }
-    var editingEntry by remember { mutableStateOf<Transaction?>(null) }
+    var editing by remember { mutableStateOf<HistoryLine?>(null) }
+    var fixing by remember { mutableStateOf<HistoryLine?>(null) }
+    var asking by remember { mutableStateOf<Pair<HistoryLine, LineAction>?>(null) }
     // Which field a long-press asked for, so the sheet opens with it ready. A tap asks for none.
     var editingField by remember { mutableStateOf<EntryField?>(null) }
 
@@ -135,6 +168,14 @@ fun EntryHistoryContent(
     BackHandler(enabled = true) { onBack() }
 
     val count = if (entries.size == 1) "1 entry" else "${entries.size} entries"
+    val disputed = lines.count { it.disputed }
+
+    /** What can't be undone is asked about first. The rest is undone by the next tap. */
+    fun take(line: HistoryLine, action: LineAction) {
+        if (action.step == Step.Fix) fixing = line
+        else if (asksFirst(line, action, person) != null) asking = line to action
+        else onStep(action)
+    }
     // The whole history is one column of figures, across the days.
 
     Column(modifier = Modifier.fillMaxSize().background(theme.background).coversLedger()) {
@@ -186,12 +227,12 @@ fun EntryHistoryContent(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            if (entries.isNotEmpty()) {
-                Text(count, style = MeraPaisaType.label, color = theme.textSecondary)
+            if (lines.isNotEmpty()) {
+                Text(if (disputed == 0) count else "$count, $disputed disputed", style = MeraPaisaType.label, color = theme.textSecondary)
             }
         }
 
-        if (entries.isEmpty()) {
+        if (lines.isEmpty()) {
             Text(
                 "Nothing recorded with ${person.name} yet.",
                 style = MeraPaisaType.body,
@@ -202,7 +243,7 @@ fun EntryHistoryContent(
             )
         }
 
-        val days = rememberDays(entries)
+        val days = rememberDays(lines)
 
         LazyColumn(
             modifier = Modifier
@@ -212,43 +253,91 @@ fun EntryHistoryContent(
                 ),
             contentPadding = PaddingValues(bottom = Spacing.lg)
         ) {
+            items(shared.notices) { notice -> Notice(notice) { onNotice(notice) } }
             days.forEach { day ->
                 item(key = "day-${day.key}") { DayHeading(day.heading) }
                 // The index restarts inside each day, so the first line of a day carries no
                 // hairline: the heading above it is already the separation.
-                itemsIndexed(day.entries, key = { _, t -> "entry-${t.id}" }) { index, t ->
-                    if (index > 0) RowDivider(TextRowInset)
-                    EntryRow(
-                        entry = t,
-                        person = person,
-                        time = day.timeOf(t),
-                        onEdit = { editingField = null; editingEntry = t },
-                        onEditField = { field -> editingField = field; editingEntry = t },
-                        onReverse = { pendingReversal = t },
-                        isMove = words.moveOf(t) != null,
-                        reverseLabel = if (words.canTakeBack(t)) "Take back this move" else "Reverse this entry and the newer ones"
-                    )
+                itemsIndexed(day.lines, key = { _, line -> day.keyOf(line) }) { index, line ->
+                    val t = line.entry
+                    fun edit(field: EntryField?) {
+                        // Said before anything is typed, rather than when it is saved.
+                        if (line.stays != null && line.stays != Refusal.HalfOfMove) onRefused(line.stays)
+                        else { editingField = field; editing = line }
+                    }
+                    Column {
+                        if (index > 0) RowDivider(TextRowInset)
+                        EntryRow(
+                            line = line,
+                            person = person,
+                            time = day.timeOf(t),
+                            onEdit = { edit(null) },
+                            onEditField = ::edit,
+                            onReverse = { pendingReversal = t },
+                            onStep = { take(line, it) },
+                            isMove = words.moveOf(t) != null || line.stays == Refusal.HalfOfMove,
+                            reverseLabel = if (words.canTakeBack(t)) "Take back this move" else "Reverse this entry and the newer ones"
+                        )
+                    }
                 }
             }
         }
     }
 
-    editingEntry?.let { target ->
+    editing?.let { line ->
+        val target = line.entry
         EditEntrySheet(
             entry = target,
             currency = person.currency,
             onSave = {
                 onEdit(it)
-                editingEntry = null
+                editing = null
             },
             onDelete = {
                 onDelete(it)
-                editingEntry = null
+                editing = null
             },
-            onDismiss = { editingEntry = null },
+            onDismiss = { editing = null },
             focus = editingField,
             isMove = words.moveOf(target) != null,
-            deleting = words.delete(target)
+            deleting = words.delete(target, both = line.both),
+            name = person.name,
+            theirMove = line.stays == Refusal.HalfOfMove,
+            disputes = line.disputes,
+            onDispute = {
+                editing = null
+                take(line, it)
+            }
+        )
+    }
+
+    fixing?.let { line ->
+        EditEntrySheet(
+            entry = line.toFix ?: line.entry,
+            currency = person.currency,
+            onSave = {
+                onFix(line.actions.first { action -> action.step == Step.Fix }.id, it)
+                fixing = null
+            },
+            onDelete = {},
+            onDismiss = { fixing = null },
+            isMove = line.entry.moveId.isNotEmpty(),
+            name = person.name,
+            fixing = true
+        )
+    }
+
+    asking?.let { (line, action) ->
+        val question = asksFirst(line, action, person)
+        if (question == null) asking = null
+        else DecisionDialog(
+            title = question.title,
+            body = question.body,
+            confirmLabel = question.confirm,
+            dismissLabel = if (action.step == Step.SameOne) "Keep both" else "Keep it",
+            destructive = true,
+            onConfirm = { onStep(action); asking = null },
+            onDismiss = { asking = null }
         )
     }
 
@@ -310,10 +399,14 @@ fun EntryHistoryContent(
 private class HistoryDay(
     val key: String,
     val heading: String,
-    val entries: List<Transaction>,
+    val lines: List<HistoryLine>,
     private val clock: SimpleDateFormat
 ) {
     fun timeOf(entry: Transaction): String = clock.format(Date(entry.timestamp))
+
+    /** An entry keeps its place when it stops counting and has no row of its own any more. */
+    fun keyOf(line: HistoryLine): String =
+        if (lines.count { it.entry.uid == line.entry.uid } == 1) "entry-${line.entry.uid}" else "entry-${line.entry.uid}-${line.entry.id}"
 }
 
 /**
@@ -328,9 +421,9 @@ private class HistoryDay(
  * the year is left off within this one, where it is the same on every line and carries nothing.
  */
 @Composable
-private fun rememberDays(entries: List<Transaction>): List<HistoryDay> {
+private fun rememberDays(lines: List<HistoryLine>): List<HistoryDay> {
     val locale = Locale.getDefault()
-    return remember(entries, locale) {
+    return remember(lines, locale) {
         val key = SimpleDateFormat("yyyy-MM-dd", locale)
         val thisYear = SimpleDateFormat("EEEE d MMMM", locale)
         val otherYear = SimpleDateFormat("d MMMM yyyy", locale)
@@ -342,8 +435,8 @@ private fun rememberDays(entries: List<Transaction>): List<HistoryDay> {
         calendar.add(Calendar.DAY_OF_YEAR, -1)
         val yesterdayKey = key.format(calendar.time)
 
-        entries.groupBy { key.format(Date(it.timestamp)) }.map { (dayKey, sameDay) ->
-            val date = Date(sameDay.first().timestamp)
+        lines.groupBy { key.format(Date(it.entry.timestamp)) }.map { (dayKey, sameDay) ->
+            val date = Date(sameDay.first().entry.timestamp)
             val stamp = Calendar.getInstance().apply { time = date }
             HistoryDay(
                 key = dayKey,
@@ -353,7 +446,7 @@ private fun rememberDays(entries: List<Transaction>): List<HistoryDay> {
                     stamp.get(Calendar.YEAR) == currentYear -> thisYear.format(date)
                     else -> otherYear.format(date)
                 },
-                entries = sameDay,
+                lines = sameDay,
                 clock = clock
             )
         }
@@ -399,6 +492,47 @@ internal fun entryDetail(entry: Transaction, time: String): String =
     if (entry.paidByUpi && entry.note.isNotBlank()) "$time, by UPI" else time
 
 /**
+ * What is asked before a step that can't be undone (v4.0.0), or null where the next tap undoes it:
+ * a dispute ends by accepting, and a change that is withdrawn can be made again.
+ */
+internal fun asksFirst(line: HistoryLine, action: LineAction, person: PersonWithBalance): Question? {
+    val figure = amountString(line.entry.amountMinor, person.currency, SignStyle.None)
+    return when {
+        action.step == Step.SameOne -> Question(
+            title = "Keep only ${person.name}'s entry?",
+            body = "Yours is deleted on both phones, and ${person.name}'s $figure stays. This can't be undone.",
+            confirm = "Delete mine"
+        )
+        // A change that is withdrawn leaves the entry as it was, and so does a delete.
+        action.step != Step.Withdraw || line.counts -> null
+        line.entry.moveId.isNotEmpty() -> Question(
+            title = "Withdraw this move?",
+            body = "It goes from everyone in it, with anything you did to it afterwards. This can't be undone.",
+            confirm = "Withdraw"
+        )
+        else -> Question(
+            title = "Withdraw this entry?",
+            body = "It goes from both phones, so the $figure never counts. This can't be undone.",
+            confirm = "Withdraw"
+        )
+    }
+}
+
+/** Something to answer or to know about, above the days. */
+@Composable
+private fun Notice(notice: HistoryNotice, onAnswer: () -> Unit) {
+    val theme = LocalAppTheme.current
+    Column(Modifier.fillMaxWidth().padding(top = Spacing.lg)) {
+        Column(Modifier.padding(horizontal = Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            notice.lines.forEach { Text(it, style = MeraPaisaType.body, color = theme.textPrimary) }
+        }
+        if (notice.step != null) TextButton(onClick = onAnswer, modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = Spacing.xs)) {
+            ButtonLabel(notice.step.label, color = theme.primary)
+        }
+    }
+}
+
+/**
  * One line of the ledger: a row on the background, not a tile.
  *
  * The figure keeps its sign and its ink, because an entry is money running one way or the other
@@ -408,22 +542,29 @@ internal fun entryDetail(entry: Transaction, time: String): String =
  * The two actions sit apart. Tapping the line opens it for correction, which is what you reach for
  * after a typo; reversing is its own button because it reaches past this entry to every newer one,
  * and that is not something to hit by aiming at a row.
+ *
+ * With someone connected, a line under the entry says where it stands between the two of you, with what
+ * you can do about it. A figure that doesn't count is struck out, and there is nothing to edit or reverse.
  */
 @Composable
 private fun EntryRow(
-    entry: Transaction,
+    line: HistoryLine,
     person: PersonWithBalance,
     time: String,
     onEdit: () -> Unit,
     onEditField: (EntryField) -> Unit,
     onReverse: () -> Unit,
+    onStep: (LineAction) -> Unit,
     isMove: Boolean,
     reverseLabel: String
 ) {
     val theme = LocalAppTheme.current
+    val entry = line.entry
     var menuOpen by remember { mutableStateOf(false) }
     val title = entryTitle(entry)
-    val detail = entryDetail(entry, time)
+    val detail = entryDetail(entry, time) + if (line.byThem) ", recorded by ${person.name}" else ""
+
+    Column {
 
     Row(
         modifier = Modifier.fillMaxWidth().padding(end = Spacing.xs),
@@ -435,18 +576,24 @@ private fun EntryRow(
                 // A tap opens the whole entry, as it always has. Nobody found that, because a
                 // long-press did nothing, so a long-press now offers the two things people reach
                 // for: the note and the amount.
-                .combinedClickable(
-                    onClickLabel = "Edit this entry",
-                    onClick = onEdit,
-                    onLongClickLabel = if (isMove) "Edit the note" else "Edit the note or the amount",
-                    onLongClick = { menuOpen = true }
+                .then(
+                    if (!line.counts) Modifier else Modifier.combinedClickable(
+                        onClickLabel = "Edit this entry",
+                        onClick = onEdit,
+                        onLongClickLabel = when {
+                            line.disputes.isNotEmpty() -> "Edit or dispute this entry"
+                            isMove -> "Edit the note"
+                            else -> "Edit the note or the amount"
+                        },
+                        onLongClick = { menuOpen = true }
+                    )
                 )
-                .padding(start = Spacing.lg, end = Spacing.sm, top = Spacing.md, bottom = Spacing.md)
+                .padding(start = Spacing.lg, end = Spacing.sm, top = Spacing.md, bottom = if (line.status == null) Spacing.md else 0.dp)
                 // Merged rather than cleared, so the line is one stop for TalkBack while the
                 // button beside it stays a stop of its own.
                 .semantics(mergeDescendants = true) {
-                    contentDescription =
-                        "$title, $detail, ${entrySpoken(entry.amountMinor, person.currency)}"
+                    contentDescription = "$title, $detail, ${entrySpoken(entry.amountMinor, person.currency)}" +
+                        if (line.counts) "" else ", doesn't count"
                 }
         ) {
             // At large type the figure goes under the words rather than squeezing the note to a
@@ -492,6 +639,12 @@ private fun EntryRow(
                                 },
                                 onClick = { menuOpen = false; onEditField(EntryField.Amount) }
                             )
+                            line.disputes.forEach { dispute ->
+                                DropdownMenuItem(
+                                    text = { Text(dispute.label, style = MeraPaisaType.body, color = theme.textPrimary) },
+                                    onClick = { menuOpen = false; onStep(dispute) }
+                                )
+                            }
                         }
                     }
                 },
@@ -500,16 +653,19 @@ private fun EntryRow(
                         AmountText(
                             amountMinor = entry.amountMinor,
                             currencyCode = person.currency,
-                            style = MeraPaisaType.amount
+                            style = MeraPaisaType.amount,
+                            counts = line.counts
                         )
                     }
                 }
             )
         }
 
-        IconButton(
+        // The figure keeps its place in the column without the arrow.
+        if (!line.counts) Spacer(Modifier.width(48.dp)) else IconButton(
             onClick = onReverse,
-            modifier = Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)
+            // Beside the figure still, where the line below has taken the space under it.
+            modifier = Modifier.offset(y = if (line.status == null) 0.dp else Spacing.md / 2).widthIn(min = 48.dp).heightIn(min = 48.dp)
         ) {
             Icon(
                 Icons.AutoMirrored.Filled.Undo,
@@ -517,5 +673,22 @@ private fun EntryRow(
                 tint = theme.textSecondary
             )
         }
+    }
+    if (line.status != null) Text(
+        line.status,
+        style = MeraPaisaType.label,
+        color = if (line.disputed) theme.textPrimary else theme.textSecondary,
+        modifier = Modifier.fillMaxWidth().padding(
+            start = Spacing.lg, end = Spacing.lg, top = Spacing.xs, bottom = if (line.actions.isEmpty()) Spacing.md else 0.dp
+        )
+    )
+    if (line.actions.isNotEmpty()) FlowRow(Modifier.padding(horizontal = Spacing.xs)) {
+        line.actions.forEach { action ->
+            TextButton(
+                onClick = { onStep(action) },
+                modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "${action.label}, $title" }
+            ) { ButtonLabel(action.label, color = theme.primary) }
+        }
+    }
     }
 }

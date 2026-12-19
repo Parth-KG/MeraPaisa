@@ -165,8 +165,17 @@ internal class MoveWords(
         }
     }
 
-    /** Deleting [entry], which for a move takes it from the other person's history as well. */
-    fun delete(entry: Transaction): Question {
+    /**
+     * Deleting [entry], which for a move takes it from the other person's history as well. With [both], the
+     * person themself has the entry on their phone, where it goes too, and they can dispute that.
+     */
+    fun delete(entry: Transaction, both: Boolean = false): Question {
+        val asked = delete(entry)
+        if (!both) return asked
+        return asked.copy(body = asked.body.removeSuffix(CANT_UNDO) + "${person.name} is told, and can dispute that. $CANT_UNDO")
+    }
+
+    private fun delete(entry: Transaction): Question {
         val plan = planDelete(entry, entries, linked)
         val move = plan.move
         val figure = size(entry.amountMinor, person.id)

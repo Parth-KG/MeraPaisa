@@ -11,6 +11,7 @@ import com.kg.merapaisa.sync.pairing.PairLink
 import com.kg.merapaisa.sync.pairing.Pairing
 import com.kg.merapaisa.sync.relay.HttpCarrier
 import com.kg.merapaisa.sync.relay.RelayClient
+import com.kg.merapaisa.sync.rules.Refusal
 import com.kg.merapaisa.sync.store.SyncStore
 import com.kg.merapaisa.widget.WidgetLedgerNotifier
 import kotlinx.coroutines.CancellationException
@@ -43,6 +44,9 @@ class SyncGraph private constructor(private val context: Context) {
     val gate = Gate(db.personDao(), db.groupDao(), store, tell = { _refused.value = it as? Outcome.Refused })
 
     fun readRefusal() { _refused.value = null }
+
+    /** For a tap that is known to come to nothing before it is tried. */
+    fun refuse(personId: Long, why: Refusal) { _refused.value = Outcome.Refused(personId, why) }
 
     val engine = SyncEngine(
         book = store,

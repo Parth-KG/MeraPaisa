@@ -51,6 +51,8 @@ class Simulator(
     private val trouble: Boolean,
     private val steps: Int = 500,
     start: Long = START,
+    /** Given each phone after every step of it, for a test of what its screens would say. */
+    private val look: (phone: Phone, now: Long) -> Unit = { _, _ -> },
     home: (name: String, around: Surroundings) -> Home
 ) {
 
@@ -156,6 +158,7 @@ class Simulator(
         h.phone = after
         about(before, after)?.let { checkRows(h, before, after, it) }
         checkStep(h, before, after)
+        look(after, around.now)
         if (h === you) checkGroup(before, after)
     }
 

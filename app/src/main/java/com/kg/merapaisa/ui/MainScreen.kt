@@ -125,6 +125,7 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
     val connectSheet by connecting.sheet.collectAsState()
     val openingLink by connecting.opening.collectAsState()
     val review by connecting.review.collectAsState()
+    val attention by connecting.attention.collectAsState()
     val refused by connecting.refused.collectAsState()
     // Landscape on a phone. The keypad alone is taller than the screen there, so while someone is
     // picked it gets the whole screen and scrolls; it used to be cut off with its keys unreachable.
@@ -391,7 +392,8 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
                         qrOnlyInRupees = myUpiId != null && person.balanceMinor > 0 &&
                             normaliseCurrency(person.currency) != "INR",
                         onConnect = { connecting.openFor(person.id) },
-                        isConnected = person.id in connected
+                        isConnected = person.id in connected,
+                        attention = attention[person.id]
                     )
                 }
             }
@@ -512,6 +514,7 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
             EntryHistoryScreen(
                 person = historyPerson,
                 viewModel = viewModel,
+                connecting = connecting,
                 onBack = { viewModel.showHistory(null) }
             )
         }
