@@ -64,6 +64,22 @@
                     android:scheme="merapaisa" />
             </intent-filter>
         </activity>
+        <!--
+          Firebase only ever carries "something is waiting" to a phone that has connected with
+          someone. Until then it must not run, register this phone or send anything, so its own
+          start at launch is taken out, and what it would do by itself is off.
+        -->
+        <provider
+            android:name="com.google.firebase.provider.FirebaseInitProvider"
+            android:authorities="${applicationId}.firebaseinitprovider"
+            tools:node="remove" />
+        <meta-data
+            android:name="firebase_messaging_auto_init_enabled"
+            android:value="false" />
+        <meta-data
+            android:name="firebase_analytics_collection_enabled"
+            android:value="false" />
+
         <!-- Hands exported files to the share sheet as content:// URIs. -->
         <provider
             android:name="androidx.core.content.FileProvider"

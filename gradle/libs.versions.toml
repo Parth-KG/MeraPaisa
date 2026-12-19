@@ -10,13 +10,16 @@ composeBom = "2026.02.01"
 coil = "2.7.0"
 coreKtx = "1.15.0"
 coreSplashscreen = "1.0.1"
-datastore = "1.1.1"
+# What firebase-messaging asks for, written down so it is no surprise. It was 1.1.1.
+datastore = "1.1.7"
 espressoCore = "3.6.1"
+firebaseMessaging = "26.0.3"
 glance = "1.1.1"
 junit = "4.13.2"
 junitVersion = "1.2.1"
 lifecycle = "2.8.7"
 room = "2.7.0"
+tink = "1.24.0"
 # Already on the classpath transitively via Glance; pinned here so it cannot move unnoticed.
 work = "2.7.1"
 
@@ -50,6 +53,10 @@ androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx"
 
 androidx-glance-appwidget = { group = "androidx.glance", name = "glance-appwidget", version.ref = "glance" }
 androidx-glance-material3 = { group = "androidx.glance", name = "glance-material3", version.ref = "glance" }
+
+# For people who connect their phones: sealing what they share, and waking the other phone.
+tink-android = { group = "com.google.crypto.tink", name = "tink-android", version.ref = "tink" }
+firebase-messaging = { group = "com.google.firebase", name = "firebase-messaging", version.ref = "firebaseMessaging" }
 
 coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
 

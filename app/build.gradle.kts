@@ -136,6 +136,12 @@ dependencies {
     // Coil (image loading)
     implementation(libs.coil.compose)
 
+    // Connecting two phones. Neither does anything until someone connects: no keys are made, and
+    // Firebase is started from code, not by itself (see the manifest). There is no google-services
+    // plugin, whose job is to make Firebase start with the app.
+    implementation(libs.tink.android)
+    implementation(libs.firebase.messaging)
+
     // Testing
     testImplementation(libs.junit)
     androidTestImplementation(libs.junit)
