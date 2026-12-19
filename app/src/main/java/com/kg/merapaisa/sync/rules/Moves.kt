@@ -96,18 +96,20 @@ private fun Phone.writeLoose(): Phone = loose.entries.fold(this) { phone, (id, l
     val states = parts(id).map { it.second.state }
     when {
         states.any { it == ChangeState.Decided || it == ChangeState.Applied } ->
-            lines.fold(phone.copy(loose = phone.loose - id)) { p, (personId, line) -> p.write(personId, line) }
+            lines.fold(phone.copy(loose = phone.loose - id)) { p, (personId, line) -> p.writeAlone(personId, line) }
         states.none { it.open } -> phone.copy(loose = phone.loose - id)
         else -> phone
     }
 }
 
-private fun Phone.write(personId: Long, line: ChangeLine): Phone {
+/** Writes a line that is nobody else's to approve. */
+internal fun Phone.writeAlone(personId: Long, line: ChangeLine): Phone {
     val side = sideOf(personId)
         ?: return copy(ledgers = ledgers + (personId to ledgers[personId].orEmpty().write(listOf(line), fromPeer = false)))
     // Their phone never had that half, so what is written for it is this phone's alone as well.
     val mark = if (line.remove) side.marks - line.localUid else side.marks + (line.localUid to (side.marks[line.localUid] ?: Mark.Kept))
-    return with(side.channelId, side.copy(rows = side.rows.write(listOf(line), fromPeer = false), marks = mark))
+    val names = if (line.remove) side.names - line.localUid else side.names
+    return with(side.channelId, side.copy(rows = side.rows.write(listOf(line), fromPeer = false), marks = mark, names = names))
 }
 
 /** It was never sent, not even once, so it can go without anyone being told. */

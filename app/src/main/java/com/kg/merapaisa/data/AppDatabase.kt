@@ -12,6 +12,7 @@ import com.kg.merapaisa.sync.store.InviteRow
 import com.kg.merapaisa.sync.store.MarkRow
 import com.kg.merapaisa.sync.store.OutboxRow
 import com.kg.merapaisa.sync.store.SharedEntryRow
+import com.kg.merapaisa.sync.store.SyncDao
 
 @Database(
     entities = [
@@ -40,6 +41,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun personDao(): PersonDao
 
     abstract fun groupDao(): GroupDao
+
+    abstract fun syncDao(): SyncDao
 
     companion object {
         @Volatile

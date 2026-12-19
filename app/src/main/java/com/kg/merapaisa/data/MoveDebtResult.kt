@@ -37,4 +37,7 @@ sealed interface MoveDebtResult {
 
     /** The debt between you runs the other way from how it did when the sheet opened. */
     data object DebtTurned : MoveDebtResult
+
+    /** [personId]'s phone and this one are still comparing their histories, so nothing between them can move. */
+    data class NotNow(val personId: Long) : MoveDebtResult
 }

@@ -97,7 +97,9 @@ data class HistoryEntry(
     val note: String,
     val kind: Kind = Kind.Plain,
     /** The other person declined it before, or a Settle up closed it. It isn't offered again by itself. */
-    val kept: Boolean = false
+    val kept: Boolean = false,
+    /** Half of a move that this phone made, so that only this phone knows where its other half is. */
+    val made: Boolean = false
 )
 
 /** What a change does, for the words on the other phone. The lines say what is written. */
@@ -226,7 +228,8 @@ private fun HistoryEntry.toJson(): JsonObject = jsonObject(
     "uid" to uid.json(), "amount" to amountMinor.json(), "time" to timestamp.json(), "note" to note.json(),
     *listOfNotNull(
         if (kind != Kind.Plain) "kind" to kind.code.json() else null,
-        if (kept) "kept" to true.json() else null
+        if (kept) "kept" to true.json() else null,
+        if (made) "made" to true.json() else null
     ).toTypedArray()
 )
 
@@ -324,7 +327,8 @@ private fun JsonObject.toHistoryEntry() = HistoryEntry(
     timestamp = place("time").also { check(it <= MAX_TIME) },
     note = need { string("note") }.also { check(it.length <= MAX_NOTE_CHARS) },
     kind = kind(),
-    kept = if (get("kept") == null) false else need { bool("kept") }
+    kept = if (get("kept") == null) false else need { bool("kept") },
+    made = if (get("made") == null) false else need { bool("made") }
 )
 
 private fun JsonObject.toLine(): Line {

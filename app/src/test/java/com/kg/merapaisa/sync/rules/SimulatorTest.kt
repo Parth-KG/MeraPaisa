@@ -1,5 +1,6 @@
 package com.kg.merapaisa.sync.rules
 
+import com.kg.merapaisa.sync.memoryHome
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.ConcurrentHashMap
@@ -17,7 +18,7 @@ class SimulatorTest {
     private fun simulate(trouble: Boolean): Map<String, Int> {
         val seen = ConcurrentHashMap<String, Int>()
         LongStream.range(first, first + runs).parallel().forEach { seed ->
-            val run = Simulator(seed, trouble)
+            val run = Simulator(seed, trouble) { _, around -> memoryHome(around) }
             run.run()
             run.seen.forEach { (what, times) -> seen.merge(what, times, Int::plus) }
         }
@@ -40,10 +41,11 @@ class SimulatorTest {
         assertSeen(simulate(trouble = true), COMMON + "restored" + "refused Comparing")
 
     private companion object {
-        val COMMON = listOf("Add", "Edit", "Delete", "Move", "TakeBack", "Settle", "Reverse", "Offer")
+        val COMMON = listOf("Add", "Edit", "Delete", "Move", "TakeBack", "PutBack", "Settle", "Reverse", "Offer")
             .flatMap { listOf("asked $it", "counted $it") } +
             listOf("yes", "no", "over", "same", "withdrawn").map { "first word $it" } +
             listOf("EntryWaits", "SettleUpWaits", "OffersWait").map { "refused $it" } +
-            listOf("approved and asked 0", "moved for everyone", "said the same", "removed")
+            listOf("approved and asked 0", "moved for everyone", "said the same", "removed", "deleted a person") +
+            listOf("moved from the group", "waits in the group", "undone in the group", "died halfway")
     }
 }

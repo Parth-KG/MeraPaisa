@@ -399,6 +399,25 @@ class RulesTest {
     }
 
     @Test
+    fun `Settle up closes a move that everyone has approved, before the relay has numbered it`() {
+        connect("r")
+        connect("s")
+        shared("r", row("a", 500))
+        val id = move()
+        talk()
+        yes("rondu", "r", id)
+        yes("sasti", "s", id)
+        listOf("r" to "rondu", "s" to "sasti").forEach { (channel, who) -> post(who, channel); read("parth", channel) }
+        assertEquals(ChangeState.Decided, state("parth", "r", id))
+        assertEquals(400L, side("parth", "r").balanceMinor)
+        val settle = propose("parth", side("parth", "r").settlePart(row("z", 0))!!)
+        talk()
+        yes("rondu", "r", settle)
+        talk()
+        assertEquals(listOf(0L, 0L), balances("r"))
+    }
+
+    @Test
     fun `two Settle ups at once can't push a balance past zero`() {
         connect("r")
         shared("r", row("a", 500))
@@ -623,6 +642,30 @@ class RulesTest {
         yes("sasti", "s", delete)
         talk()
         assertEquals(listOf(0L, 0L, 0L, 0L), balances("r") + balances("s"))
+    }
+
+    /** Whoever made it asks the other people in it, so both phones have to think the same of that. */
+    @Test
+    fun `after comparing again the two phones still know who made a move`() {
+        connect("r")
+        val id = propose(
+            "rondu",
+            Part("r", What.Move, listOf(row("q1", -100, kind = Kind.Move, moveId = "q").asNewLine())),
+            loose = listOf(Loose(3, row("q2", 100, kind = Kind.Move, moveId = "q").asNewLine()))
+        )
+        talk()
+        yes("parth", "r", id)
+        talk()
+        repeat(2) {
+            assertTrue(side("rondu", "r").entries.getValue("q1").hub)
+            assertFalse("the inviter didn't make it", side("parth", "r").entries.getValue("q1").hub)
+            clock += 2 * 24 * 60 * 60 * 1000L
+            act("parth", "r") { askToCompare(around) }
+            talk()
+        }
+        val delete = propose("parth", Part("r", What.Delete, listOf(side("parth", "r").removeLine("q1")!!)))
+        talk()
+        assertEquals(Decider.Me, side("rondu", "r").changes.getValue(delete).decider)
     }
 
     // --- Remove connection ---------------------------------------------------------------------

@@ -53,6 +53,8 @@ import com.kg.merapaisa.network.ExchangeRateApi
 import com.kg.merapaisa.repository.GroupDetail
 import com.kg.merapaisa.repository.GroupRepository
 import com.kg.merapaisa.repository.PersonRepository
+import com.kg.merapaisa.sync.Gate
+import com.kg.merapaisa.sync.store.SyncStore
 import com.kg.merapaisa.widget.WidgetLedgerNotifier
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -75,14 +77,18 @@ import kotlinx.coroutines.withContext
  */
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
+    private val gate = AppDatabase.getDatabase(application).let { Gate(it.personDao(), it.groupDao(), SyncStore(it)) }
+
     private val repository = PersonRepository(
         dao = AppDatabase.getDatabase(application).personDao(),
-        notifier = WidgetLedgerNotifier(application)
+        notifier = WidgetLedgerNotifier(application),
+        gate = gate
     )
     private val groupRepository = GroupRepository(
         groupDao = AppDatabase.getDatabase(application).groupDao(),
         personDao = AppDatabase.getDatabase(application).personDao(),
-        notifier = WidgetLedgerNotifier(application)
+        notifier = WidgetLedgerNotifier(application),
+        gate = gate
     )
     private val backupRepository = BackupRepository(
         db = AppDatabase.getDatabase(application),
@@ -1484,6 +1490,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     MoveDebtResult.PersonGone -> state.copy(
                         moveDebt = m.copy(busy = false, problem =
                             "One of them has been deleted, so there is no one to move it to. Pick someone else.")
+                    )
+                    is MoveDebtResult.NotNow -> state.copy(
+                        moveDebt = m.copy(busy = false, problem =
+                            "You and ${persons.value.firstOrNull { it.id == result.personId }?.name ?: m.fromName} " +
+                                "are still comparing what you each have, so nothing was moved. Try again once that's done.")
                     )
                 }
             }

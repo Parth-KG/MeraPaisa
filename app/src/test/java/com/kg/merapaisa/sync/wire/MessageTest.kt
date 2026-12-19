@@ -16,7 +16,7 @@ class MessageTest {
             7, 1, 2,
             listOf(
                 HistoryEntry("u1", -500_00, 1_700_000_000_000, "चाय, \"with\" \uD83D\uDE42\nand more"),
-                HistoryEntry("u2", 0, 0, "", Kind.Move, kept = true),
+                HistoryEntry("u2", 0, 0, "", Kind.Move, kept = true, made = true),
                 HistoryEntry("open-1", 1, 5, "Opening balance", Kind.Opening)
             ),
             listOf("c1", "c2")

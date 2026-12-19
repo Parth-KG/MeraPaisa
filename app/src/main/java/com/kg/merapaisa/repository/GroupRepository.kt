@@ -13,6 +13,7 @@ import com.kg.merapaisa.data.MoveReceipt
 import com.kg.merapaisa.data.evenShares
 import com.kg.merapaisa.data.Transfer
 import com.kg.merapaisa.data.settlePlan
+import com.kg.merapaisa.sync.Gate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
@@ -29,7 +30,9 @@ import kotlinx.coroutines.flow.flow
 class GroupRepository(
     private val groupDao: GroupDao,
     private val personDao: PersonDao,
-    private val notifier: LedgerChangeNotifier = LedgerChangeNotifier.None
+    private val notifier: LedgerChangeNotifier = LedgerChangeNotifier.None,
+    /** Move to your ledger goes through this: for someone connected, both sides of it wait for their yes. */
+    private val gate: Gate? = null
 ) {
 
     suspend fun self(): Person = personDao.ensureSelf()
@@ -218,14 +221,18 @@ class GroupRepository(
      * since [lines] were worked out, in which case nothing was written.
      */
     suspend fun moveToLedger(groupId: Long, groupName: String, lines: List<MoveLine>): MoveReceipt? {
-        val receipt = groupDao.moveToLedger(groupId, self().id, lines, "From ${groupName.trim()}", System.currentTimeMillis())
+        val selfId = self().id
+        val move: suspend (Set<Long>) -> MoveReceipt? = { waiting ->
+            groupDao.moveToLedger(groupId, selfId, lines, "From ${groupName.trim()}", System.currentTimeMillis(), waiting)
+        }
+        val receipt = if (gate == null) move(emptySet()) else gate.moveToLedger(groupId, lines, move)
         if (receipt != null) notifier.onLedgerChanged()
         return receipt
     }
 
     /** Undo for a move: its payment rows and its ledger entries go together. */
     suspend fun undoMove(receipt: MoveReceipt) {
-        groupDao.undoMove(receipt)
+        if (gate == null) groupDao.undoMove(receipt) else gate.undoMove(receipt) { groupDao.undoMove(receipt) }
         notifier.onLedgerChanged()
     }
 

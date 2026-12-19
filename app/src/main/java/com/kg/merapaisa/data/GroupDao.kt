@@ -304,12 +304,20 @@ interface GroupDao {
      * The lines are worked out again here, from Settle up's plan as it stands ([moveLinesFor]), and
      * must still be the ones the confirm sheet showed; if the group or its switch changed meanwhile,
      * nothing is written and null comes back, so a stale sheet can never move a figure that is no
-     * longer true.
+     * longer true. [waiting] are people whose part of this group was moved already and hasn't been
+     * approved yet, so moving it again would count it twice.
      */
     @androidx.room.Transaction
-    suspend fun moveToLedger(groupId: Long, selfId: Long, lines: List<MoveLine>, note: String, now: Long): MoveReceipt? {
+    suspend fun moveToLedger(
+        groupId: Long,
+        selfId: Long,
+        lines: List<MoveLine>,
+        note: String,
+        now: Long,
+        waiting: Set<Long> = emptySet()
+    ): MoveReceipt? {
         val plan = settlePlan(memberIdsNow(groupId), expensesNow(groupId), sharesNow(groupId), simplify = simplifyNow(groupId) != false)
-        val current = moveLinesFor(plan.transfers, selfId)
+        val current = moveLinesFor(plan.transfers, selfId) - waiting
         if (lines.isEmpty() || current != lines.associate { it.personId to it.groupAmountMinor }) return null
         val expenseIds = lines.map { line ->
             val (row, share) = cancellingPayment(groupId, selfId, line, now)

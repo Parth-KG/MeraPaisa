@@ -233,8 +233,17 @@ data class Phone(
 ) {
     fun sideOf(personId: Long): Side? = sides.values.firstOrNull { it.personId == personId }
 
-    /** Rows of one person that can't be changed until something is answered, by uid. */
-    fun heldRows(personId: Long): Set<String> =
-        sideOf(personId)?.heldRows().orEmpty() +
-            loose.values.flatten().filter { it.personId == personId }.map { it.line.localUid }
+    /**
+     * Rows of one person that can't be changed until something is answered, by uid: for someone who isn't
+     * connected too, when their entries are part of a Reverse or of a move that waits for another person.
+     */
+    fun heldRows(personId: Long): Set<String> {
+        val waiting = loose.values.flatten().map { it.line }
+        val moves = waiting.map { it.moveId }.filter { it.isNotEmpty() }.toSet()
+        val rows = (sideOf(personId)?.rows ?: ledgers[personId].orEmpty()).values
+        return sideOf(personId)?.heldRows().orEmpty() +
+            sides.values.flatMap { side -> side.changes.values.filter { it.open }.flatMap { it.covers } }.filter { it.version == 0 }.map { it.uid } +
+            waiting.map { it.localUid } +
+            rows.filter { it.moveId in moves }.map { it.uid }
+    }
 }

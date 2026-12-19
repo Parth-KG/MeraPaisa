@@ -227,7 +227,7 @@ private fun Side.same(op: Op.Same, seq: Long, mine: Boolean, around: Surrounding
     if (kept.amountMinor != dropped.amountMinor || kept.kind != dropped.kind) return this
     // Where the dropped one is on its owner's phone already, that row stands for both from now on.
     val hasRow = mine && drop.what == What.Offer
-    val line = if (hasRow) kept.copy(localUid = dropped.localUid) else kept
+    val line = (if (hasRow) kept.copy(localUid = dropped.localUid) else kept).copy(groupPayment = if (mine) dropped.groupPayment else kept.groupPayment)
     return carryOut(keep.copy(lines = listOf(line)), seq, around, rowsAreWritten = hasRow)
         .finish(drop, ChangeState.Dropped, around)
 }
@@ -242,7 +242,7 @@ private fun Side.carryOut(approved: Change, seq: Long, around: Surroundings, row
     val both = change.lines.map { it.localUid }.toSet()
     side = side.copy(marks = side.marks - both, names = side.names - both)
     if (change.what == What.Settle) {
-        side = side.closeAlone(side.onlyHere(), change.lines.first().asRow(around.newUid(), fromPeer = !change.mine))
+        side = side.closeAllAlone(change.lines.first().asRow(around.newUid(), fromPeer = !change.mine))
     }
     side = side.put(change.copy(state = ChangeState.Applied, seq = if (change.seq == 0L) seq else change.seq, endedAt = around.now))
     // The same entry was offered from both sides with two amounts, and one of them is agreed now.
@@ -321,14 +321,19 @@ internal fun Map<String, Row>.write(lines: List<ChangeLine>, fromPeer: Boolean, 
     }
 
 /**
- * Closes rows that only this phone counts, with one opposite entry written like [closing].
- *
- * A Settle up closes what both phones count, and each phone closes its own rest with it, so that it
- * really does end at zero on both. It is also all that a Settle up or a Reverse does when there is
- * nothing in it for the other person to approve.
+ * Closes rows that only this phone counts, with one opposite entry written like [closing]. It is also all
+ * that a Reverse does when there is nothing in it for the other person to approve.
  */
-fun Side.closeAlone(these: List<Row>, closing: Row): Side {
-    val rest = these.filter { marks[it.uid] != Mark.Closed }
+fun Side.closeAlone(these: List<Row>, closing: Row): Side = close(these.filter { marks[it.uid] != Mark.Closed }, closing)
+
+/**
+ * A Settle up closes what both phones count, and each phone closes its own rest with it, so that it
+ * really does end at zero on both. An entry closed earlier counts again here: its owner may have changed
+ * or deleted it since, and what that left is part of the balance.
+ */
+fun Side.closeAllAlone(closing: Row): Side = close(onlyHere(), closing)
+
+private fun Side.close(rest: List<Row>, closing: Row): Side {
     val sum = rest.sumOf { it.amountMinor }
     val closed = copy(marks = marks + rest.map { it.uid to Mark.Closed })
     if (sum == 0L) return closed
@@ -439,6 +444,7 @@ private fun Side.startMatching(seq: Long, around: Surroundings): Side {
 
     val sharedUids = entries.values.filter { !it.deleted }.associate { it.localUid to it.uid }
     val sharedNames = sharedUids.values.toSet()
+    val madeHere = entries.values.filter { !it.deleted && it.hub }.map { it.localUid }.toSet()
     // Both phones may use a row's own name for some other entry. It needs one of its own then.
     fun nameOf(row: Row) = sharedUids[row.uid] ?: if (row.uid in sharedNames) around.newUid() else row.uid
     val rows = side.rows.values
@@ -447,8 +453,9 @@ private fun Side.startMatching(seq: Long, around: Surroundings): Side {
         // A CSV or an old backup can hold one that no message may carry. It stays on this phone.
         .filter { isSendable(it.amountMinor, it.timestamp, noteFor(it)) }
         .sortedWith(compareBy({ it.timestamp }, { it.uid }))
+    fun made(row: Row) = row.kind == Kind.Move && (row.moveId.isNotEmpty() || row.uid in madeHere)
     val own = OwnHistory(
-        entries = rows.map { HistoryEntry(nameOf(it), it.amountMinor, it.timestamp, noteFor(it), it.kind, it.uid in marks) },
+        entries = rows.map { HistoryEntry(nameOf(it), it.amountMinor, it.timestamp, noteFor(it), it.kind, it.uid in marks, made(it)) },
         localUids = rows.map { it.uid },
         cleared = cleared.sorted()
     )
@@ -514,15 +521,15 @@ private fun Side.match(pairs: Op.Pairs, seq: Long, around: Surroundings): Side {
         val other = theirs[theirsAt(pair)]
         // Each keeps its own words. Between them it goes by the inviter's uid.
         val uid = if (inviter) mine.uid else other.uid
-        val moved = mine.kind == Kind.Move
         uid to Shared(
             uid = uid,
             localUid = own.localUids[ownAt(pair)],
             version = 1,
             amountMinor = mine.amountMinor,
             note = other.note,
-            kind = if (moved || other.kind == Kind.Move) Kind.Move else mine.kind,
-            hub = moved && (inviter || other.kind != Kind.Move)
+            kind = if (other.kind == Kind.Move) Kind.Move else mine.kind,
+            // Both phones have to think the same of it, so where neither made it, or both, it is the inviter's.
+            hub = (mine.kind == Kind.Move || other.kind == Kind.Move) && (if (mine.made != other.made) mine.made else inviter)
         )
     }
     // From here on both know each entry by its name in these histories, whatever they called it before.
@@ -585,7 +592,9 @@ private fun Side.sendWhatWaited(around: Surroundings): Side =
             // recorded here and approved there, so nobody has to be asked again.
             theirs.size == change.lines.size && change.lines.all { line ->
                 theirs.any { c -> c.lines.any { it.uid == line.uid && it.amountMinor == line.amountMinor } }
-            } -> side.finish(change, ChangeState.Dropped, around).send(Op.Answer(yes = theirs.map { it.id }), around)
+            } -> theirs.fold(side.finish(change, ChangeState.Dropped, around)) { s, c ->
+                s.put(c.copy(lines = c.lines.map { line -> line.copy(groupPayment = change.lines.first { it.uid == line.uid }.groupPayment) }))
+            }.send(Op.Answer(yes = theirs.map { it.id }), around)
             else -> side.finish(change, ChangeState.Void, around)
         }
     }
@@ -628,7 +637,7 @@ private fun historyParts(start: Long, own: OwnHistory): List<Op.History> {
         size += chars
     }
     if (own.entries.isEmpty() && own.cleared.isEmpty()) room(0)
-    own.entries.forEach { room(it.note.length + it.uid.length + 70); parts.last().first += it }
+    own.entries.forEach { room(it.note.length + it.uid.length + 84); parts.last().first += it }
     own.cleared.forEach { room(it.length + 4); parts.last().second += it }
     if (parts.isEmpty()) parts += mutableListOf<HistoryEntry>() to mutableListOf()
     return parts.mapIndexed { i, (entries, cleared) -> Op.History(start, i + 1, parts.size, entries, cleared) }

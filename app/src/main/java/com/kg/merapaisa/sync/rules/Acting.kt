@@ -25,7 +25,10 @@ enum class Refusal {
     TooLong,
 
     /** There is nothing for the other person to approve. */
-    Nothing
+    Nothing,
+
+    /** It would rewrite this phone's side alone, so the connection has to go first. */
+    NotWhileConnected
 }
 
 /** One connected person's part of a change. In a Reverse, the other half of a move is taken back. */
@@ -39,7 +42,7 @@ data class Part(
 
 /** What happened to something proposed: the phone with it, or why not. */
 sealed interface Proposed {
-    data class Ok(val phone: Phone) : Proposed
+    data class Ok(val phone: Phone, val id: String) : Proposed
     data class No(val channelId: String, val why: Refusal) : Proposed
 }
 
@@ -61,7 +64,7 @@ fun Phone.propose(parts: List<Part>, loose: List<Loose>, around: Surroundings): 
         // Before the histories are matched it waits here, and goes out right after.
         phone.with(part.channelId, if (side.stage == Stage.Active) kept.send(change.toOp(), around, urgent = true) else kept)
     }
-    return Proposed.Ok(if (loose.isEmpty()) asked else asked.copy(loose = asked.loose + (id to loose)))
+    return Proposed.Ok(if (loose.isEmpty()) asked else asked.copy(loose = asked.loose + (id to loose)), id)
 }
 
 private fun Phone.refusal(parts: List<Part>): Proposed.No? = parts.firstNotNullOfOrNull { part ->
@@ -102,7 +105,7 @@ internal fun Side.heldRows(): Set<String> = changes.values.filter { it.open }.fl
 // What a tap turns into
 // ---------------------------------------------------------------------------------------------
 
-private fun Side.sharedFor(localUid: String): Shared? =
+internal fun Side.sharedFor(localUid: String): Shared? =
     entries.values.firstOrNull { it.localUid == localUid && !it.deleted }
 
 /** An entry recorded here that the other phone doesn't have. */
@@ -127,7 +130,12 @@ fun Side.removeLine(localUid: String): ChangeLine? =
 
 /** Closes the balance both phones count. Null when it is even already, so there is nobody to ask. */
 fun Side.settlePart(closing: Row): Part? {
-    val sum = entries.values.filter { !it.deleted }.sumOf { it.amountMinor }
+    // A move that everyone has approved is in this phone's balance already, and on the other phone
+    // before this is: the word about it went out first.
+    val landed = changes.values.filter { it.state == ChangeState.Decided }.flatMap { it.lines }.sumOf { line ->
+        line.amountMinor - (entries[line.uid]?.takeIf { line.base > 0 }?.amountMinor ?: 0)
+    }
+    val sum = entries.values.filter { !it.deleted }.sumOf { it.amountMinor } + landed
     return if (sum == 0L) null else Part(channelId, What.Settle, listOf(closing.copy(amountMinor = -sum).asNewLine()))
 }
 
@@ -239,7 +247,7 @@ fun Phone.approveAndAsk(
         )
     }
     val kept = if (loose.isEmpty()) waiting else waiting.copy(loose = waiting.loose + (id to loose))
-    return Proposed.Ok(kept.sendAnswers(channelId, setOf(id), emptySet(), emptySet(), around))
+    return Proposed.Ok(kept.sendAnswers(channelId, setOf(id), emptySet(), emptySet(), around), id)
 }
 
 /** "It's the same one": [keep] is theirs, [drop] is this phone's own, still waiting. */
@@ -252,7 +260,9 @@ fun Phone.sayTheSame(channelId: String, keep: String, drop: String, around: Surr
         channelId,
         if (side.stillHere(own)) {
             // They never saw it, so this is a plain yes to theirs.
-            side.unsend(own).finish(own, ChangeState.Dropped, around).send(Op.Answer(yes = listOf(theirs.id)), around, urgent = true)
+            side.unsend(own).finish(own, ChangeState.Dropped, around)
+                .put(theirs.copy(lines = theirs.lines.map { it.copy(groupPayment = own.lines.first().groupPayment) }))
+                .send(Op.Answer(yes = listOf(theirs.id)), around, urgent = true)
         } else {
             side.send(Op.Same(keep, drop), around, urgent = true)
         }

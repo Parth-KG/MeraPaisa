@@ -1,0 +1,145 @@
+package com.kg.merapaisa.sync
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.kg.merapaisa.data.AppDatabase
+import com.kg.merapaisa.data.Person
+import com.kg.merapaisa.data.Transaction
+import com.kg.merapaisa.sync.rules.Phone
+import com.kg.merapaisa.sync.rules.Shared
+import com.kg.merapaisa.sync.rules.Side
+import com.kg.merapaisa.sync.rules.Simulator
+import com.kg.merapaisa.sync.rules.Stage
+import com.kg.merapaisa.sync.store.Book
+import com.kg.merapaisa.sync.store.SyncStore
+import com.kg.merapaisa.sync.store.toRow
+import com.kg.merapaisa.sync.wire.Kind
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Connections in the real database.
+ *
+ * The three simulated phones do here what they do on the Mac, each with a database of its own, and die in
+ * the middle of things just as often. `-e simulatorRuns` and `-e simulatorSeed` choose how many and which.
+ */
+@RunWith(AndroidJUnit4::class)
+class SyncStoreTest {
+
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val arguments = InstrumentationRegistry.getArguments()
+    private val runs = arguments.getString("simulatorRuns")?.toLong() ?: 12L
+    private val first = arguments.getString("simulatorSeed")?.toLong() ?: 0L
+
+    private fun simulate(trouble: Boolean) {
+        val seen = HashMap<String, Int>()
+        for (seed in first until first + runs) {
+            val open = ArrayList<AppDatabase>()
+            try {
+                val run = Simulator(seed, trouble, start = System.currentTimeMillis()) { _, around ->
+                    databaseHome(emptyDatabase().also { open += it }, around)
+                }
+                run.run()
+                run.seen.forEach { (what, times) -> seen.merge(what, times, Int::plus) }
+            } finally {
+                open.forEach { it.close() }
+            }
+        }
+        if (runs < 10) return
+        val never = listOf("died halfway", "counted Add", "counted Offer", "counted Move", "asked Settle", "asked Reverse", "waits in the group", "refused EntryWaits")
+            .filter { it !in seen }
+        assertTrue("never came up: $never, in ${seen.toSortedMap()}", never.isEmpty())
+    }
+
+    @Test
+    fun threePhonesAgreeOverTheRealDatabase() = simulate(trouble = false)
+
+    @Test
+    fun theyStillAgreeAfterAMonthAwayAnOldBackupOrAComparing() = simulate(trouble = true)
+
+    // --- Killed midway -----------------------------------------------------------------------------
+
+    private val name = "killed-midway"
+    private val copy = "killed-midway-copy"
+
+    @Before
+    @After
+    fun noFilesAreLeft() = listOf(name, copy).forEach { context.deleteDatabase(it) }
+
+    private fun open(file: String) = Room.databaseBuilder(context, AppDatabase::class.java, file).build()
+
+    /** What is on the flash right now, which is all that is left when the phone goes off. */
+    private fun copyTheFiles() {
+        context.deleteDatabase(copy)
+        listOf("", "-wal", "-shm").map { context.getDatabasePath(name + it) to context.getDatabasePath(copy + it) }
+            .filter { (from, _) -> from.exists() }
+            .forEach { (from, to) -> from.copyTo(to) }
+    }
+
+    /** Copies the files when everything of a step is written and none of it is committed. */
+    private inner class CopiesMidway(private val kept: Book) : Book by kept {
+        var armed = false
+        override suspend fun save(before: Phone, after: Phone) {
+            kept.save(before, after)
+            if (armed) copyTheFiles()
+        }
+    }
+
+    private fun inTheCopy(): Phone {
+        val db = open(copy)
+        return try { databaseHome(db, ThisPhone).load() } finally { db.close() }
+    }
+
+    @Test
+    fun aPhoneKilledInTheMiddleOfAStepHasNoneOfIt() {
+        val db = open(name)
+        try {
+            val book = CopiesMidway(SyncStore(db))
+            val home = databaseHome(db, ThisPhone, book)
+            home.run {
+                home.people.insertPerson(Person(id = 1, name = "Rondu"))
+                home.people.insertPerson(Person(id = 2, name = "Friend"))
+            }
+            val both = Transaction(personId = 1, amountMinor = 500, timestamp = 1_700_000_000_000L, note = "Lunch", uid = "a").toRow()
+            home.connect(Side("r", 1, inviter = true, rows = mapOf("a" to both)))
+            home.run {
+                home.book.transaction {
+                    val phone = home.book.load()
+                    val side = phone.sides.getValue("r")
+                    home.book.save(
+                        phone,
+                        phone.copy(sides = mapOf("r" to side.copy(stage = Stage.Active, entries = mapOf("a" to Shared("a", "a", 1, 500, "Lunch", Kind.Plain, hub = false)))))
+                    )
+                }
+            }
+
+            book.armed = true
+            val steps = listOf<suspend () -> Unit>(
+                { home.ledger.recordEntries(listOf(1L, 2L).map { Transaction(personId = it, amountMinor = 100, note = "Split") }) },
+                { home.ledger.moveDebt(1, 2, 100, youOwe = false) },
+                { home.ledger.settle(1) },
+                { home.gate.withdraw(home.book.transaction { home.book.load() }.sides.getValue("r").changes.keys) },
+                { home.ledger.deletePerson(home.people.getPersonNow(1)!!) }
+            )
+            steps.forEachIndexed { i, step ->
+                val before = home.load()
+                home.run(step)
+                val after = home.load()
+                assertNotEquals("step $i did something", before, after)
+                assertEquals("killed in step $i", before, inTheCopy())
+                copyTheFiles()
+                assertEquals("killed after step $i", after, inTheCopy())
+            }
+        } finally {
+            db.close()
+        }
+    }
+}

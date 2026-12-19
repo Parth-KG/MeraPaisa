@@ -93,6 +93,9 @@ android {
     // Exported Room schemas are the baseline every migration test validates against.
     sourceSets {
         getByName("androidTest").assets.srcDir("$projectDir/schemas")
+        // The simulated phones run over memory here and over the real database on a device.
+        getByName("test").java.srcDir("src/sharedTest/java")
+        getByName("androidTest").java.srcDir("src/sharedTest/java")
     }
 }
 

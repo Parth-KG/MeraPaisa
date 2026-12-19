@@ -18,6 +18,19 @@ import com.kg.merapaisa.data.Transaction
 import com.kg.merapaisa.data.mirrored
 import com.kg.merapaisa.data.reconcile
 import com.kg.merapaisa.data.writesFor
+import com.kg.merapaisa.sync.Gate
+import com.kg.merapaisa.sync.Outcome
+import com.kg.merapaisa.sync.rules.Asked
+import com.kg.merapaisa.sync.rules.Phone
+import com.kg.merapaisa.sync.rules.Surroundings
+import com.kg.merapaisa.sync.rules.Written
+import com.kg.merapaisa.sync.rules.delete
+import com.kg.merapaisa.sync.rules.edit
+import com.kg.merapaisa.sync.rules.move
+import com.kg.merapaisa.sync.rules.recordAll
+import com.kg.merapaisa.sync.rules.reverse
+import com.kg.merapaisa.sync.rules.settleUp
+import com.kg.merapaisa.sync.rules.takeBack
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
@@ -29,8 +42,17 @@ import kotlinx.coroutines.flow.flow
  */
 class PersonRepository(
     private val dao: PersonDao,
-    private val notifier: LedgerChangeNotifier = LedgerChangeNotifier.None
+    private val notifier: LedgerChangeNotifier = LedgerChangeNotifier.None,
+    /** What is written for someone connected goes through this, and waits for their yes. */
+    private val gate: Gate? = null
 ) {
+
+    private suspend fun <T> write(step: suspend () -> T, ask: Phone.(List<Written>, Surroundings) -> Asked): Pair<T, Outcome> =
+        gate?.through(step, ask) ?: (step() to Outcome.Done)
+
+    /** Null, and nothing written, for someone connected: it would rewrite one of the two ledgers alone. */
+    private suspend fun <T : Any> alone(personId: Long, step: suspend () -> T): T? =
+        if (gate == null) step() else gate.unlessConnected(personId, step)
 
     /** Everyone with their balance: direct entries only, since groups are kept apart. */
     fun personsWithBalances(): Flow<List<PersonWithBalance>> =
@@ -64,29 +86,34 @@ class PersonRepository(
      */
     /** False when the person is no longer in [fromCurrency], and nothing was converted. */
     suspend fun convertCurrency(personId: Long, toCurrency: String, rate: Double, fromCurrency: String? = null): Boolean {
-        val converted = dao.convertPersonCurrency(personId, toCurrency, rate, fromCurrency)
+        val converted = alone(personId) { dao.convertPersonCurrency(personId, toCurrency, rate, fromCurrency) } ?: false
         notifier.onLedgerChanged()
         return converted
     }
 
+    /** Not for another currency while connected, even with the amounts kept: both phones count in one. */
     suspend fun updatePerson(person: Person) {
-        dao.updatePerson(person)
+        val currency = dao.getPersonNow(person.id)?.currency
+        if (currency == null || normaliseCurrency(currency) == normaliseCurrency(person.currency)) dao.updatePerson(person)
+        else alone(person.id) { dao.updatePerson(person) }
         notifier.onLedgerChanged()
     }
 
     suspend fun deletePerson(person: Person) {
-        dao.deletePersonWithHistory(person)
+        if (gate == null) dao.deletePersonWithHistory(person) else gate.lettingGo(person.id) { dao.deletePersonWithHistory(person) }
         notifier.onLedgerChanged()
     }
 
     suspend fun recordAmount(personId: Long, amountMinor: Long, note: String = "") {
-        dao.recordEntry(Transaction(personId = personId, amountMinor = amountMinor, note = note))
+        write({ dao.recordEntry(Transaction(personId = personId, amountMinor = amountMinor, note = note)) }, Phone::recordAll)
         notifier.onLedgerChanged()
     }
 
     suspend fun recordEntries(entries: List<Transaction>) {
         if (entries.isEmpty()) return
-        dao.recordEntries(entries)
+        // "Record ₹500" under your QR closes the balance, as Settle up does.
+        val closes = entries.singleOrNull()?.paidByUpi == true
+        write({ dao.recordEntries(entries) }, if (closes) Phone::settleUp else Phone::recordAll)
         notifier.onLedgerChanged()
     }
 
@@ -98,7 +125,8 @@ class PersonRepository(
      * Two equal and opposite entries sharing a timestamp, written together, so the total between
      * you and everyone never changes, only who it is with. Useful when somebody pays on another's
      * behalf, or when a debt genuinely changes hands. [youOwe] is which way the debt ran when the
-     * user was asked, checked inside the database transaction that writes the move.
+     * user was asked, checked inside the database transaction that writes the move. [words] is what each
+     * connected person reads about it, where that isn't the note their own entry gets here.
      *
      * Returns a [MoveDebtResult] rather than throwing, because every refusal here is something the
      * user needs told rather than an error: refusing is the normal outcome of a mistaken tap.
@@ -108,7 +136,8 @@ class PersonRepository(
         toPersonId: Long,
         amountMinor: Long,
         youOwe: Boolean,
-        note: String = ""
+        note: String = "",
+        words: Map<Long, String> = emptyMap()
     ): MoveDebtResult {
         if (fromPersonId == toPersonId) return MoveDebtResult.SamePerson
         if (amountMinor <= 0L) return MoveDebtResult.NotAnAmount
@@ -125,11 +154,9 @@ class PersonRepository(
             return MoveDebtResult.CurrencyMismatch(fromCurrency, toCurrency)
         }
 
-        val result = dao.moveDebt(
-            fromPersonId, toPersonId, amountMinor, amountMinor, from.name, to.name, youOwe, note = note
-        )
-        if (result is MoveDebtResult.Moved) notifier.onLedgerChanged()
-        return result
+        return moved(words) {
+            dao.moveDebt(fromPersonId, toPersonId, amountMinor, amountMinor, from.name, to.name, youOwe, note = note)
+        }
     }
 
     /**
@@ -145,7 +172,8 @@ class PersonRepository(
         amountMinor: Long,
         convertedMinor: Long,
         youOwe: Boolean,
-        note: String = ""
+        note: String = "",
+        words: Map<Long, String> = emptyMap()
     ): MoveDebtResult {
         if (fromPersonId == toPersonId) return MoveDebtResult.SamePerson
         if (amountMinor <= 0L || convertedMinor <= 0L) return MoveDebtResult.NotAnAmount
@@ -157,32 +185,38 @@ class PersonRepository(
         // the typed sizes, positive whichever way the debt runs.
         val conversion = "${amountString(amountMinor, from.currency)} as " +
             "${amountString(convertedMinor, to.currency)} at the day's rate"
-        val result = dao.moveDebt(
-            fromPersonId, toPersonId, amountMinor, convertedMinor, from.name, to.name, youOwe, conversion, note
-        )
+        return moved(words) {
+            dao.moveDebt(
+                fromPersonId, toPersonId, amountMinor, convertedMinor, from.name, to.name, youOwe, conversion, note
+            )
+        }
+    }
+
+    private suspend fun moved(words: Map<Long, String>, move: suspend () -> MoveDebtResult): MoveDebtResult {
+        val (result, outcome) = write(move) { written, around -> move(written, words, around) }
+        if (outcome is Outcome.Refused) return MoveDebtResult.NotNow(outcome.personId)
         if (result is MoveDebtResult.Moved) notifier.onLedgerChanged()
         return result
     }
 
     suspend fun editTransaction(transaction: Transaction) {
-        dao.editTransaction(transaction)
+        write({ dao.editTransaction(transaction) }, Phone::edit)
         notifier.onLedgerChanged()
     }
 
     suspend fun deleteTransaction(transaction: Transaction) {
-        dao.removeTransaction(transaction)
+        write({ dao.removeTransaction(transaction) }, Phone::delete)
         notifier.onLedgerChanged()
     }
 
     /** Closes a person's direct balance. Groups are settled inside the group. */
     suspend fun settle(personId: Long) {
-        dao.settle(personId)
+        write({ dao.settle(personId) }, Phone::settleUp)
         notifier.onLedgerChanged()
     }
 
-
     suspend fun rollbackTo(personId: Long, since: Long) {
-        dao.rollbackTo(personId, since)
+        write({ dao.rollbackTo(personId, since) }) { written, around -> reverse(personId, since, written, around) }
         notifier.onLedgerChanged()
     }
 
@@ -191,13 +225,14 @@ class PersonRepository(
 
     /** Takes back one move on both people. False when it is taken back already; nothing is written. */
     suspend fun takeBackMove(entry: Transaction): Boolean {
-        val takenBack = dao.takeBackMove(entry)
+        val (found, outcome) = write({ dao.takeBackMove(entry) }, Phone::takeBack)
+        val takenBack = found && outcome !is Outcome.Refused
         if (takenBack) notifier.onLedgerChanged()
         return takenBack
     }
 
     suspend fun clearTransactions(personId: Long) {
-        dao.clearTransactionsForPerson(personId)
+        alone(personId) { dao.clearTransactionsForPerson(personId) }
         notifier.onLedgerChanged()
     }
 
