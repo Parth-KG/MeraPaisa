@@ -10,6 +10,24 @@ import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.KeyStore
 
+/** Where this phone's keys come from. The app's are in [KeyVault], and a test's in memory. */
+interface Keys {
+    /** Whether keys were ever made here. They may still fail to open, after which only [delete] helps. */
+    fun hasKeys(): Boolean
+
+    /** This phone's keys. Null before the first connection, or if they can't be read. */
+    fun existing(): DeviceKeys?
+
+    /**
+     * The same, made now if there are none. Throws when the phone can't keep a key, and when it has
+     * keys that can't be read: making new ones over them would end every connection without a word.
+     */
+    fun getOrCreate(): DeviceKeys
+
+    /** Forgets the keys. Whatever they had sealed can't be opened after this. */
+    fun delete()
+}
+
 /**
  * Where this phone's keys are kept: in their own preferences file, sealed by a key that Android's
  * Keystore holds and never hands out.
@@ -19,16 +37,14 @@ import java.security.KeyStore
  * use: the Keystore's key can't leave the phone. So a new phone, or this one after a reinstall, has
  * new keys and connects again.
  */
-class KeyVault(context: Context) {
+class KeyVault(context: Context) : Keys {
 
     private val context = context.applicationContext
 
-    /** Whether keys were ever made here. They may still fail to open, after which only [delete] helps. */
-    fun hasKeys(): Boolean = prefs().contains(SIGNING)
+    override fun hasKeys(): Boolean = prefs().contains(SIGNING)
 
-    /** This phone's keys. Null before the first connection, or if they can't be read. */
     @Synchronized
-    fun existing(): DeviceKeys? = if (!hasKeys()) null else try {
+    override fun existing(): DeviceKeys? = if (!hasKeys()) null else try {
         load()
     } catch (e: GeneralSecurityException) {
         null
@@ -36,16 +52,11 @@ class KeyVault(context: Context) {
         null
     }
 
-    /**
-     * The same, made now if there are none. Throws when the phone can't keep a key, and when it has
-     * keys that can't be read: making new ones over them would end every connection without a word.
-     */
     @Synchronized
-    fun getOrCreate(): DeviceKeys = load()
+    override fun getOrCreate(): DeviceKeys = load()
 
-    /** Forgets the keys. Whatever they had sealed can't be opened after this. */
     @Synchronized
-    fun delete() {
+    override fun delete() {
         prefs().edit(commit = true) { clear() }
         try {
             KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(MASTER_ALIAS)

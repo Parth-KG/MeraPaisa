@@ -36,7 +36,9 @@ class FakeRelay(
     data class Envelope(val seq: Long, val id: String, val body: String?)
     data class Synced(val last: Long, val closed: Boolean, val envelopes: List<Envelope>)
     data class Answer(val channels: Map<String, Synced>, val gone: List<String>, val more: Boolean)
-    data class InviteSeen(val state: String, val joiner: String? = null, val channel: String? = null, val blob: String? = null)
+    data class InviteSeen(
+        val state: String, val joiner: String? = null, val channel: String? = null, val blob: String? = null, val expiresAt: Long? = null
+    )
 
     private val devices = HashMap<String, Device>()
     private val invites = LinkedHashMap<String, Invite>()
@@ -86,7 +88,8 @@ class FakeRelay(
         known(device)
         val already = invites[id]
         if (already != null && already.creator != device) throw Refused(409, "taken")
-        return InviteSeen((already ?: Invite(device, now, now + seconds * 1_000L).also { invites[id] = it }).stateNow())
+        val invite = already ?: Invite(device, now, now + seconds * 1_000L).also { invites[id] = it }
+        return InviteSeen(invite.stateNow(), expiresAt = invite.expiresAt)
     }
 
     fun look(device: String, id: String): InviteSeen {

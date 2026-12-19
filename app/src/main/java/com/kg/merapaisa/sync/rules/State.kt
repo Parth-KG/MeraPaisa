@@ -204,6 +204,9 @@ data class Side(
 ) {
     val ended: Boolean get() = stage == Stage.Left || stage == Stage.PeerLeft
 
+    /** Ended by this person, who needn't be told of it. */
+    val endedHere: Boolean get() = stage == Stage.Left
+
     /** Removed here, and the relay hasn't heard yet. */
     val leaving: Boolean get() = outbox.any { it.op is Op.Leave }
 

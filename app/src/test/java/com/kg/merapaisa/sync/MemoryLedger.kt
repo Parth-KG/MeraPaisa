@@ -20,8 +20,16 @@ import com.kg.merapaisa.sync.rules.Phone
 import com.kg.merapaisa.sync.rules.Side
 import com.kg.merapaisa.sync.rules.Surroundings
 import com.kg.merapaisa.sync.store.Book
+import com.kg.merapaisa.sync.store.ChangeLineRow
+import com.kg.merapaisa.sync.store.ChangeRow
+import com.kg.merapaisa.sync.store.ChannelRow
+import com.kg.merapaisa.sync.store.HistoryPartRow
 import com.kg.merapaisa.sync.store.LedgerKeeper
+import com.kg.merapaisa.sync.store.MarkRow
 import com.kg.merapaisa.sync.store.NOBODY
+import com.kg.merapaisa.sync.store.OutboxRow
+import com.kg.merapaisa.sync.store.SharedEntryRow
+import com.kg.merapaisa.sync.store.SyncDao
 import com.kg.merapaisa.sync.store.ledgersOf
 import com.kg.merapaisa.sync.store.toRow
 import kotlinx.coroutines.flow.Flow
@@ -40,6 +48,8 @@ data class Tables(
     val shares: Map<Pair<Long, Long>, ExpenseShare> = emptyMap(),
     val sides: Map<String, Side> = emptyMap(),
     val loose: Map<String, List<Loose>> = emptyMap(),
+    /** What is kept of a connection beside what the rules know: its keys, and who it is with. */
+    val channels: Map<String, ChannelRow> = emptyMap(),
     val last: Int = 0
 )
 
@@ -54,6 +64,7 @@ class MemoryLedger(private val around: Surroundings? = null) : PersonDao {
 
     val groups: GroupDao = MemoryGroups(this)
     val book: Book = MemoryBook(this)
+    val connections: SyncDao = MemorySyncDao(this)
 
     fun next(): Int = (now.last + 1).also { now = now.copy(last = it) }
 
@@ -267,6 +278,48 @@ private class MemoryBook(private val ledger: MemoryLedger) : Book {
         keeper.save(before, after)
         now = now.copy(sides = after.sides.mapValues { it.value.copy(rows = emptyMap(), cleared = emptySet()) }, loose = after.loose)
     }
+}
+
+/** What the engine asks for directly. The rest goes through [MemoryBook]. */
+private class MemorySyncDao(private val ledger: MemoryLedger) : SyncDao {
+    private var now by ledger::now
+
+    override suspend fun hasAnyone() = now.sides.isNotEmpty()
+    override suspend fun channels() = now.channels.values.map { it.asOf(now.sides.getValue(it.channelId)) }
+    override suspend fun channel(channelId: String) = channels().firstOrNull { it.channelId == channelId }
+    private fun ChannelRow.asOf(side: Side) = copy(personId = side.personId.takeIf { it in now.persons }, stage = side.stage.name)
+    override suspend fun insertChannel(channel: ChannelRow) {
+        now = now.copy(
+            channels = now.channels + (channel.channelId to channel),
+            sides = now.sides + (channel.channelId to Side(channel.channelId, channel.personId!!, channel.inviter))
+        )
+    }
+    override suspend fun updateChannel(channel: ChannelRow) { now = now.copy(channels = now.channels + (channel.channelId to channel)) }
+    override suspend fun deleteChannel(channelId: String) { now = now.copy(channels = now.channels - channelId, sides = now.sides - channelId) }
+    override suspend fun outboxCount() = now.sides.values.sumOf { it.outbox.size }
+    override suspend fun outbox() = now.sides.values.flatMap { side ->
+        side.outbox.map { OutboxRow(channelId = side.channelId, envelopeId = it.envelopeId, body = "", urgent = it.urgent, createdAt = 0) }
+    }
+
+    override fun outboxCounts(): Flow<Int> = unused()
+    override suspend fun entries(): List<SharedEntryRow> = unused()
+    override suspend fun putEntries(entries: List<SharedEntryRow>): Unit = unused()
+    override suspend fun deleteEntry(channelId: String, uid: String): Unit = unused()
+    override suspend fun marks(): List<MarkRow> = unused()
+    override suspend fun putMarks(marks: List<MarkRow>): Unit = unused()
+    override suspend fun deleteMark(channelId: String, localUid: String): Unit = unused()
+    override suspend fun changes(): List<ChangeRow> = unused()
+    override suspend fun putChanges(changes: List<ChangeRow>): Unit = unused()
+    override suspend fun deleteChange(channelId: String, changeId: String): Unit = unused()
+    override suspend fun lines(): List<ChangeLineRow> = unused()
+    override suspend fun insertLines(lines: List<ChangeLineRow>): Unit = unused()
+    override suspend fun deleteLines(channelId: String, changeId: String): Unit = unused()
+    override suspend fun history(): List<HistoryPartRow> = unused()
+    override suspend fun putHistory(parts: List<HistoryPartRow>): Unit = unused()
+    override suspend fun deleteHistory(channelId: String, mine: Boolean): Unit = unused()
+    override suspend fun insertOutbox(messages: List<OutboxRow>): Unit = unused()
+    override suspend fun numberOutbox(envelopeId: String, number: Long, tally: String): Unit = unused()
+    override suspend fun deleteOutbox(envelopeId: String): Unit = unused()
 }
 
 /** Nothing in memory ever waits, so a step is done as soon as it has begun. */

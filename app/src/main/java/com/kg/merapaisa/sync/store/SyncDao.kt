@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
 
 /** Plain reads and writes of the connection tables. What they mean is for `sync/rules` to say. */
 @Dao
@@ -25,6 +26,9 @@ interface SyncDao {
 
     @Update
     suspend fun updateChannel(channel: ChannelRow)
+
+    @Query("DELETE FROM sync_channels WHERE channelId = :channelId")
+    suspend fun deleteChannel(channelId: String)
 
     @Query("SELECT * FROM sync_entries")
     suspend fun entries(): List<SharedEntryRow>
@@ -73,6 +77,13 @@ interface SyncDao {
 
     @Query("SELECT * FROM sync_outbox ORDER BY id ASC")
     suspend fun outbox(): List<OutboxRow>
+
+    @Query("SELECT COUNT(*) FROM sync_outbox")
+    suspend fun outboxCount(): Int
+
+    /** For sending what waits as soon as something does. */
+    @Query("SELECT COUNT(*) FROM sync_outbox")
+    fun outboxCounts(): Flow<Int>
 
     @Insert
     suspend fun insertOutbox(messages: List<OutboxRow>)

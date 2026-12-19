@@ -16,6 +16,12 @@ val keystoreProperties = Properties().apply {
         ?.use { load(it) }
 }
 
+/**
+ * What connected phones pass their sealed messages through. Nothing but the released app may use the
+ * released app's, so a test can't reach anyone's ledger.
+ */
+val testRelay = "https://relay-dev.merapaisa.workers.dev"
+
 android {
     namespace = "com.kg.merapaisa"
     compileSdk = 36
@@ -47,6 +53,7 @@ android {
             // resolve, and uninstalling is what deletes the ledger.
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            buildConfigField("String", "RELAY", "\"$testRelay\"")
         }
         release {
             signingConfig = signingConfigs.findByName("release")
@@ -54,6 +61,7 @@ android {
             // this app uses, and nothing here relies on reflection over its own classes.
             isMinifyEnabled = true
             isShrinkResources = true
+            buildConfigField("String", "RELAY", "\"https://relay.merapaisa.workers.dev\"")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -68,6 +76,7 @@ android {
             initWith(getByName("release"))
             applicationIdSuffix = ".check"
             versionNameSuffix = "-check"
+            buildConfigField("String", "RELAY", "\"$testRelay\"")
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
         }

@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.kg.merapaisa.sync.SyncGraph
 import com.kg.merapaisa.ui.AppLockViewModel
 import com.kg.merapaisa.ui.LockedScreen
 import com.kg.merapaisa.ui.MainScreen
@@ -174,6 +175,8 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         lock.onStarted()
+        // What people you are connected with did meanwhile. With nobody connected this asks nobody.
+        SyncGraph.get(this).onStart()
     }
 
     private companion object {

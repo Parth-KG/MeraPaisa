@@ -11,13 +11,6 @@ import com.kg.merapaisa.data.base64UrlDecode
 import com.kg.merapaisa.sync.crypto.DeviceKeys
 import java.io.File
 
-/** A phone's keys without a phone: the same keysets KeyVault makes, kept in memory. */
-fun newKeys(signing: KeysetHandle = KeysetHandle.generateNew(DeviceKeys.SIGNING.also { DeviceKeys.register() })) = DeviceKeys(
-    signing = signing,
-    agreement = KeysetHandle.generateNew(DeviceKeys.AGREEMENT),
-    storage = KeysetHandle.generateNew(DeviceKeys.STORAGE)
-)
-
 /** Keys with a published signing key, so what they sign can be checked to the byte. */
 fun keysSigningWith(secretHex: String, publicKey: String): DeviceKeys {
     DeviceKeys.register()

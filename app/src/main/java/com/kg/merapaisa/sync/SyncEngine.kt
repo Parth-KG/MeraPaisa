@@ -1,0 +1,265 @@
+package com.kg.merapaisa.sync
+
+import com.kg.merapaisa.repository.LedgerChangeNotifier
+import com.kg.merapaisa.sync.crypto.ChannelBox
+import com.kg.merapaisa.sync.crypto.DeviceKeys
+import com.kg.merapaisa.sync.crypto.Keys
+import com.kg.merapaisa.sync.relay.Envelope
+import com.kg.merapaisa.sync.relay.NotTheRelay
+import com.kg.merapaisa.sync.relay.Posting
+import com.kg.merapaisa.sync.relay.RelayClient
+import com.kg.merapaisa.sync.relay.RelayRefused
+import com.kg.merapaisa.sync.relay.SyncAnswer
+import com.kg.merapaisa.sync.rules.Arrived
+import com.kg.merapaisa.sync.rules.Phone
+import com.kg.merapaisa.sync.rules.Side
+import com.kg.merapaisa.sync.rules.Surroundings
+import com.kg.merapaisa.sync.rules.caughtUp
+import com.kg.merapaisa.sync.rules.compareIfNeeded
+import com.kg.merapaisa.sync.rules.leftWaiting
+import com.kg.merapaisa.sync.rules.receive
+import com.kg.merapaisa.sync.rules.stamped
+import com.kg.merapaisa.sync.rules.updated
+import com.kg.merapaisa.sync.rules.waitForUpdate
+import com.kg.merapaisa.sync.rules.with
+import com.kg.merapaisa.sync.store.Book
+import com.kg.merapaisa.sync.store.ChannelRow
+import com.kg.merapaisa.sync.store.SyncDao
+import com.kg.merapaisa.sync.wire.Message
+import com.kg.merapaisa.sync.wire.Reading
+import com.kg.merapaisa.sync.wire.decodeMessage
+import com.kg.merapaisa.sync.wire.encodeMessage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.IOException
+
+/** How a turn with the relay ended. */
+enum class Ending {
+    /** This phone is connected with nobody, so nothing was asked of anyone. */
+    Nobody,
+
+    /** Everything that waited has gone, and everything new is here. */
+    CaughtUp,
+
+    /** There was no way to the relay. */
+    Offline,
+
+    /** The relay was busy, or had enough of this phone for now. */
+    Busy,
+
+    /** The relay has used up what it is allowed in a day. */
+    FullToday,
+
+    /** The keys of this phone's connections can't be read, as after a restore onto another phone. */
+    KeysGone
+}
+
+/**
+ * Sends what waits and fetches what is new, for every connection at once, one turn at a time.
+ *
+ * What a message means is for the rules to say. Each one is applied in a database transaction of its own
+ * together with the number it had, so a phone that dies goes on from where it was.
+ */
+class SyncEngine(
+    private val book: Book,
+    private val dao: SyncDao,
+    private val keys: Keys,
+    private val around: Surroundings = ThisPhone,
+    private val notifier: LedgerChangeNotifier = LedgerChangeNotifier.None,
+    /** The last connection has gone, and the keys with it. */
+    private val alone: () -> Unit = {},
+    private val relayFor: (DeviceKeys) -> RelayClient
+) {
+    private val turn = Mutex()
+    private var device: Device? = null
+
+    private class Device(val keys: DeviceKeys, val relay: RelayClient)
+
+    /** One turn. With [ifWaiting], only when there is something to send. */
+    suspend fun run(ifWaiting: Boolean = false): Ending = withDevice(
+        unless = { (live().isEmpty() && !keys.hasKeys()) || (ifWaiting && dao.outboxCount() == 0) }
+    ) { exchange() }
+
+    /** Asks the relay for something between two turns, never during one. */
+    private suspend fun withDevice(unless: suspend () -> Boolean, work: suspend Device.() -> Unit): Ending = turn.withLock {
+        withContext(Dispatchers.IO) {
+            if (unless()) return@withContext if (live().isEmpty()) Ending.Nobody else Ending.CaughtUp
+            val device = device ?: keys.existing()?.let { Device(it, relayFor(it)) } ?: return@withContext Ending.KeysGone
+            this@SyncEngine.device = device
+            try {
+                device.work()
+                if (live().isEmpty()) device.forget()
+                Ending.CaughtUp
+            } catch (e: NotTheRelay) {
+                if (e.fullToday) Ending.FullToday else Ending.Offline
+            } catch (e: IOException) {
+                Ending.Offline
+            } catch (e: RelayRefused) {
+                Ending.Busy
+            }
+        }
+    }
+
+    /** Connections the relay still knows of. Once it has been told that one is over, its key is gone. */
+    private suspend fun live(): List<ChannelRow> = dao.channels().filter { it.wrappedKey.isNotEmpty() }
+
+    /** With nobody left, this phone goes back to sending nothing to anyone. */
+    private suspend fun Device.forget() {
+        try {
+            relay.unregister()
+        } catch (e: RelayRefused) {
+            if (e.error != "unknown_device") throw e
+        }
+        this@SyncEngine.keys.delete()
+        device = null
+        alone()
+    }
+
+    // --- One turn ------------------------------------------------------------------------------
+
+    private suspend fun Device.exchange() {
+        val boxes = live().mapNotNull { row ->
+            keys.unwrap(row.wrappedKey, row.channelId)?.let { row.channelId to Open(ChannelBox(row.channelId, it), row.peerSignKey) }
+        }.toMap()
+        // The relay won't take more on these for now, and these hold something only a later version reads.
+        val full = HashSet<String>()
+        val stuck = HashSet<String>()
+        var rounds = 0
+        while (rounds++ < MAX_ROUNDS) {
+            full += send(boxes - full)
+            val open = live().map { it.channelId }.filter { it in boxes && it !in stuck }
+            if (open.isEmpty()) return
+            val phone = book.transaction { book.load() }
+            val answer = relay.sync(open.associateWith { phone.sides.getValue(it).cursor })
+            stuck += take(answer, boxes)
+            leaveTheEnded()
+            val waiting = dao.outbox().map { it.channelId }.any { it in boxes && it !in full && it !in stuck }
+            if (!answer.more && !waiting) return
+        }
+    }
+
+    private class Open(val box: ChannelBox, val peerKey: String)
+
+    /**
+     * Posts everything that waits, and gives back the connections the relay had no room on. A message gets its
+     * number here, and the number is stored before it goes: a phone that dies sends the very same again.
+     */
+    private suspend fun Device.send(boxes: Map<String, Open>): Set<String> {
+        if (boxes.isEmpty()) return emptySet()
+        val phone = change { phone ->
+            phone.copy(sides = phone.sides.mapValues { (id, side) -> if (id in boxes) side.compareIfNeeded(around).stamped() else side })
+        }
+        val full = HashSet<String>()
+        for ((id, open) in boxes) {
+            val side = phone.sides[id] ?: continue
+            for (batch in batches(side, open.box)) {
+                try {
+                    relay.post(id, batch)
+                } catch (e: RelayRefused) {
+                    // Closed, or not ours any more: the fetch that comes next says so.
+                    if (e.error == "full") full += id else if (e.error != "closed" && e.error != "not_connected") throw e
+                    break
+                }
+            }
+        }
+        return full
+    }
+
+    private fun Device.batches(side: Side, box: ChannelBox): List<List<Posting>> {
+        val batches = ArrayList<MutableList<Posting>>()
+        var size = 0
+        for (out in side.outbox) {
+            val sealed = box.seal(encodeMessage(Message(out.number, out.tally, out.op)), keys)
+                ?: error("${out.op::class.simpleName} is longer than the rules allow")
+            if (batches.isEmpty() || batches.last().size == MAX_MESSAGES || size + sealed.length > MAX_POST_CHARS) {
+                batches += ArrayList<Posting>()
+                size = 0
+            }
+            batches.last() += Posting(out.envelopeId, sealed)
+            size += sealed.length
+        }
+        return batches
+    }
+
+    /** Applies what came, and gives back the connections that wait for an update of the app. */
+    private suspend fun take(answer: SyncAnswer, boxes: Map<String, Open>): Set<String> {
+        val stuck = HashSet<String>()
+        for ((id, got) in answer.channels) {
+            val open = boxes[id] ?: continue
+            if (got.envelopes.any { !apply(id, it, open) }) {
+                stuck += id
+                continue
+            }
+            // Only now is it known that nothing between these numbers was deleted before this phone came for it.
+            if (!answer.more || got.envelopes.lastOrNull()?.seq == got.last) {
+                change { it.caughtUp(id, got.last, got.closed, around) }
+            }
+        }
+        for (id in answer.gone) {
+            change { it.caughtUp(id, 0, closed = true, around) }
+            over(id)
+        }
+        return stuck
+    }
+
+    /** False for a message that only a later version of the app can read. It stays where it is, with all after it. */
+    private suspend fun apply(id: String, envelope: Envelope, open: Open): Boolean {
+        val arrived = if (envelope.body == null) Arrived.Own(envelope.id) else {
+            when (val reading = open.box.open(envelope.body, open.peerKey)?.let { decodeMessage(it) }) {
+                Reading.Newer -> {
+                    change { phone -> phone.with(id, phone.sides.getValue(id).waitForUpdate()) }
+                    return false
+                }
+                is Reading.Ok -> Arrived.Theirs(reading.message)
+                Reading.Damaged, null -> Arrived.Theirs(null)
+            }
+        }
+        change { phone -> phone.with(id, phone.sides.getValue(id).updated()).receive(id, envelope.seq, arrived, around) }
+        return true
+    }
+
+    /** The last phone to leave is what makes the relay delete everything, so this one says so too. */
+    private suspend fun Device.leaveTheEnded() {
+        val live = live().map { it.channelId }.toSet()
+        val phone = book.transaction { book.load() }
+        for (side in phone.sides.values.filter { it.ended && it.channelId in live }) {
+            try {
+                relay.leave(side.channelId)
+            } catch (e: RelayRefused) {
+                if (e.error != "not_connected" && e.error != "unknown_device") throw e
+            }
+            over(side.channelId)
+        }
+    }
+
+    /** The relay has nothing more for this connection, so its key goes. What its owner is still to be asked stays. */
+    private suspend fun over(id: String) = book.transaction {
+        val row = dao.channel(id) ?: return@transaction
+        val side = book.load().sides.getValue(id)
+        if (side.endedHere && side.leftWaiting().isEmpty()) dao.deleteChannel(id) else dao.updateChannel(row.copy(wrappedKey = ""))
+    }
+
+    private suspend fun change(rule: (Phone) -> Phone): Phone {
+        var changed = false
+        val after = book.transaction {
+            val before = book.load()
+            rule(before).also {
+                changed = it.ledger() != before.ledger()
+                if (it != before) book.save(before, it)
+            }
+        }
+        if (changed) notifier.onLedgerChanged()
+        return after
+    }
+
+    private fun Phone.ledger() = sides.values.map { it.rows } to ledgers
+
+    private companion object {
+        /** What the relay takes in one request, and far more turns than any first comparing needs. */
+        const val MAX_MESSAGES = 32
+        const val MAX_POST_CHARS = 131_072
+        const val MAX_ROUNDS = 500
+    }
+}
