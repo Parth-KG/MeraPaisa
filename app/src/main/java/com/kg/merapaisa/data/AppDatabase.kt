@@ -9,6 +9,7 @@ import com.kg.merapaisa.sync.store.ChangeRow
 import com.kg.merapaisa.sync.store.ChannelRow
 import com.kg.merapaisa.sync.store.HistoryPartRow
 import com.kg.merapaisa.sync.store.InviteRow
+import com.kg.merapaisa.sync.store.MarkRow
 import com.kg.merapaisa.sync.store.OutboxRow
 import com.kg.merapaisa.sync.store.SharedEntryRow
 
@@ -24,6 +25,7 @@ import com.kg.merapaisa.sync.store.SharedEntryRow
         RetiredUid::class,
         ChannelRow::class,
         SharedEntryRow::class,
+        MarkRow::class,
         ChangeRow::class,
         ChangeLineRow::class,
         HistoryPartRow::class,

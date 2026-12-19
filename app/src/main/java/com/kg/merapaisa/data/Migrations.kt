@@ -414,9 +414,10 @@ val MIGRATION_13_14 = object : Migration(13, 14) {
                 "`channelId` TEXT NOT NULL, `personId` INTEGER, `personUid` TEXT NOT NULL, " +
                 "`inviter` INTEGER NOT NULL, `stage` TEXT NOT NULL, `peerDeviceId` TEXT NOT NULL, " +
                 "`peerSignKey` TEXT NOT NULL, `peerName` TEXT NOT NULL, `currency` TEXT NOT NULL, " +
-                "`wrappedKey` TEXT NOT NULL, `cursorSeq` INTEGER NOT NULL, `effectSeq` INTEGER NOT NULL, " +
+                "`wrappedKey` TEXT NOT NULL, `cursorSeq` INTEGER NOT NULL, `startSeq` INTEGER NOT NULL, " +
                 "`sentCount` INTEGER NOT NULL, `peerCount` INTEGER NOT NULL, `tallies` TEXT NOT NULL, " +
-                "`wantsCompare` INTEGER NOT NULL, `notify` INTEGER NOT NULL, " +
+                "`wantsCompare` INTEGER NOT NULL, `comparedAt` INTEGER NOT NULL, `newer` INTEGER NOT NULL, " +
+                "`notify` INTEGER NOT NULL, " +
                 "`createdAt` INTEGER NOT NULL, `lastHeardAt` INTEGER NOT NULL, PRIMARY KEY(`channelId`), " +
                 "FOREIGN KEY(`personId`) REFERENCES `persons`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL)"
         )
@@ -425,15 +426,21 @@ val MIGRATION_13_14 = object : Migration(13, 14) {
             "CREATE TABLE IF NOT EXISTS `sync_entries` (" +
                 "`channelId` TEXT NOT NULL, `uid` TEXT NOT NULL, `localUid` TEXT NOT NULL, " +
                 "`version` INTEGER NOT NULL, `amountMinor` INTEGER NOT NULL, " +
-                "`timestamp` INTEGER NOT NULL, `note` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+                "`note` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
                 "`hub` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, PRIMARY KEY(`channelId`, `uid`), " +
+                "FOREIGN KEY(`channelId`) REFERENCES `sync_channels`(`channelId`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sync_marks` (" +
+                "`channelId` TEXT NOT NULL, `localUid` TEXT NOT NULL, `mark` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                "PRIMARY KEY(`channelId`, `localUid`), " +
                 "FOREIGN KEY(`channelId`) REFERENCES `sync_channels`(`channelId`) ON UPDATE NO ACTION ON DELETE CASCADE)"
         )
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS `sync_changes` (" +
                 "`changeId` TEXT NOT NULL, `channelId` TEXT NOT NULL, `what` TEXT NOT NULL, " +
                 "`mine` INTEGER NOT NULL, `state` TEXT NOT NULL, `decider` TEXT NOT NULL, " +
-                "`others` INTEGER NOT NULL, `covers` TEXT NOT NULL, `fromHistory` INTEGER NOT NULL, " +
+                "`others` INTEGER NOT NULL, `covers` TEXT NOT NULL, " +
                 "`seq` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `endedAt` INTEGER NOT NULL, " +
                 "PRIMARY KEY(`changeId`, `channelId`), " +
                 "FOREIGN KEY(`channelId`) REFERENCES `sync_channels`(`channelId`) ON UPDATE NO ACTION ON DELETE CASCADE)"
@@ -442,9 +449,9 @@ val MIGRATION_13_14 = object : Migration(13, 14) {
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS `sync_change_lines` (" +
                 "`changeId` TEXT NOT NULL, `channelId` TEXT NOT NULL, `line` INTEGER NOT NULL, " +
-                "`personId` INTEGER, `action` TEXT NOT NULL, `uid` TEXT NOT NULL, " +
-                "`baseVersion` INTEGER NOT NULL, `amountMinor` INTEGER NOT NULL, " +
-                "`timestamp` INTEGER NOT NULL, `note` TEXT NOT NULL, `sentNote` TEXT NOT NULL, " +
+                "`personId` INTEGER, `uid` TEXT NOT NULL, `localUid` TEXT NOT NULL, " +
+                "`baseVersion` INTEGER NOT NULL, `remove` INTEGER NOT NULL, `closing` INTEGER NOT NULL, " +
+                "`amountMinor` INTEGER NOT NULL, `timestamp` INTEGER, `note` TEXT, `sentNote` TEXT, " +
                 "`kind` TEXT NOT NULL, `moveId` TEXT NOT NULL, `paidByUpi` INTEGER NOT NULL, " +
                 "`groupPayment` TEXT NOT NULL, PRIMARY KEY(`changeId`, `channelId`, `line`), " +
                 "FOREIGN KEY(`personId`) REFERENCES `persons`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
@@ -453,7 +460,7 @@ val MIGRATION_13_14 = object : Migration(13, 14) {
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS `sync_history` (" +
                 "`channelId` TEXT NOT NULL, `mine` INTEGER NOT NULL, `part` INTEGER NOT NULL, " +
-                "`parts` INTEGER NOT NULL, `setId` TEXT NOT NULL, `body` TEXT NOT NULL, " +
+                "`parts` INTEGER NOT NULL, `startSeq` INTEGER NOT NULL, `body` TEXT NOT NULL, " +
                 "PRIMARY KEY(`channelId`, `mine`, `part`), " +
                 "FOREIGN KEY(`channelId`) REFERENCES `sync_channels`(`channelId`) ON UPDATE NO ACTION ON DELETE CASCADE)"
         )
@@ -461,7 +468,7 @@ val MIGRATION_13_14 = object : Migration(13, 14) {
             "CREATE TABLE IF NOT EXISTS `sync_outbox` (" +
                 "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `channelId` TEXT NOT NULL, " +
                 "`envelopeId` TEXT NOT NULL, `body` TEXT NOT NULL, `urgent` INTEGER NOT NULL, " +
-                "`attempts` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                "`number` INTEGER NOT NULL, `tally` TEXT NOT NULL, `attempts` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, " +
                 "FOREIGN KEY(`channelId`) REFERENCES `sync_channels`(`channelId`) ON UPDATE NO ACTION ON DELETE CASCADE)"
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_outbox_channelId` ON `sync_outbox` (`channelId`)")

@@ -38,14 +38,17 @@ data class ChannelRow(
     val wrappedKey: String,
     /** The last message applied. Written with what it changed, in one transaction. */
     val cursorSeq: Long = 0,
-    /** The last message that changed what both phones count. */
-    val effectSeq: Long = 0,
-    /** How many messages each phone has written here. A number skipped means one was lost. */
+    /** While the two phones compare, the message that asked for it. */
+    val startSeq: Long = 0,
+    /** How many messages each phone has written here. [peerCount] is -1 after this phone missed some. */
     val sentCount: Long = 0,
     val peerCount: Long = 0,
-    /** What was counted after recent messages, for checking against what the other phone says. */
+    /** What was counted after recent messages, as JSON, for checking against what the other phone says. */
     val tallies: String = "",
     val wantsCompare: Boolean = false,
+    val comparedAt: Long = 0,
+    /** A message came that only a later version of the app can read, so everything after it waits. */
+    val newer: Boolean = false,
     val notify: Boolean = true,
     val createdAt: Long,
     val lastHeardAt: Long = 0
@@ -65,7 +68,6 @@ data class SharedEntryRow(
     val localUid: String,
     val version: Int,
     val amountMinor: Long,
-    val timestamp: Long,
     /** The words the other phone has. This phone's row may say more, as both halves of a move do. */
     val note: String,
     val kind: String,
@@ -73,6 +75,24 @@ data class SharedEntryRow(
     val hub: Boolean,
     /** Kept after a delete, so a late message about it isn't taken for something new. */
     val deleted: Boolean
+)
+
+/**
+ * What is particular about an entry that only this phone counts. Apart from [SharedEntryRow] because
+ * the two can have the same uid: what both phones call one entry, and this phone's own row for another.
+ */
+@Entity(
+    tableName = "sync_marks",
+    primaryKeys = ["channelId", "localUid"],
+    foreignKeys = [ForeignKey(ChannelRow::class, ["channelId"], ["channelId"], onDelete = ForeignKey.CASCADE)]
+)
+data class MarkRow(
+    val channelId: String,
+    val localUid: String,
+    /** Why it isn't offered to the other person by itself. Empty while it is. */
+    val mark: String,
+    /** What both phones call it, where that isn't its own uid. Otherwise empty. */
+    val name: String
 )
 
 /** A change waiting for a yes, or how it ended, for one connection. A move has one row for each. */
@@ -94,8 +114,6 @@ data class ChangeRow(
     val others: Int,
     /** The entries a Reverse cancels, and the version of each, as JSON. */
     val covers: String,
-    /** It comes from the first connection: the phone that has it counts it already. */
-    val fromHistory: Boolean,
     /** Its place in the relay's order, or 0 until the relay has numbered it. */
     val seq: Long,
     val createdAt: Long,
@@ -115,14 +133,19 @@ data class ChangeLineRow(
     val channelId: String,
     val line: Int,
     val personId: Long?,
-    val action: String,
+    /** What both phones call it, and the uid of this phone's own row for it. */
     val uid: String,
+    val localUid: String,
     val baseVersion: Int,
+    val remove: Boolean,
+    /** Closes what only this phone counts, beside a Reverse. The other phone never hears of it. */
+    val closing: Boolean = false,
     val amountMinor: Long,
-    val timestamp: Long,
+    /** Null where the change leaves the time or the words alone. */
+    val timestamp: Long?,
     /** This phone's words, and the words the other phone gets. They differ only for a move. */
-    val note: String,
-    val sentNote: String,
+    val note: String?,
+    val sentNote: String?,
     val kind: String,
     val moveId: String = "",
     val paidByUpi: Boolean = false,
@@ -141,8 +164,8 @@ data class HistoryPartRow(
     val mine: Boolean,
     val part: Int,
     val parts: Int,
-    /** Names this sending of it. A later one replaces it whole. */
-    val setId: String,
+    /** The message that asked for it. A later one replaces the whole of it. */
+    val startSeq: Long,
     val body: String
 )
 
@@ -160,6 +183,9 @@ data class OutboxRow(
     val body: String,
     /** Something the other person should hear about now. */
     val urgent: Boolean,
+    /** Its number and what was counted then, given before it is first sent and kept for every try. */
+    val number: Long = 0,
+    val tally: String = "",
     val attempts: Int = 0,
     val createdAt: Long
 )

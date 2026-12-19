@@ -705,13 +705,14 @@ class MigrationTest {
             db.insertV14Channel("ch2", personId = 3)
             listOf("ch1" to 2, "ch2" to 3).forEach { (channel, person) ->
                 db.execSQL(
-                    "INSERT INTO sync_change_lines (changeId, channelId, line, personId, `action`, uid, baseVersion, " +
-                        "amountMinor, timestamp, note, sentNote, kind, moveId, paidByUpi, groupPayment) " +
-                        "VALUES ('c', '$channel', 0, $person, 'put', 'u', 0, 100, 1, '', '', 'plain', '', 0, '')"
+                    "INSERT INTO sync_change_lines (changeId, channelId, line, personId, uid, localUid, baseVersion, " +
+                        "remove, closing, amountMinor, timestamp, note, sentNote, kind, moveId, paidByUpi, groupPayment) " +
+                        "VALUES ('c', '$channel', 0, $person, 'u', 'u', 1, 0, 0, 100, NULL, NULL, NULL, 'plain', '', 0, '')"
                 )
+                db.execSQL("INSERT INTO sync_marks (channelId, localUid, mark, name) VALUES ('$channel', 'u', 'kept', '')")
                 db.execSQL(
-                    "INSERT INTO sync_outbox (channelId, envelopeId, body, urgent, attempts, createdAt) " +
-                        "VALUES ('$channel', 'env-$channel', '{}', 0, 0, 1)"
+                    "INSERT INTO sync_outbox (channelId, envelopeId, body, urgent, number, tally, attempts, createdAt) " +
+                        "VALUES ('$channel', 'env-$channel', '{}', 0, 1, '', 0, 1)"
                 )
                 db.execSQL(
                     "INSERT INTO sync_invites (inviteId, mine, personId, kind, state, channelId, wrappedSecret, peer, " +
@@ -729,6 +730,7 @@ class MigrationTest {
 
             db.execSQL("DELETE FROM sync_channels WHERE channelId = 'ch1'")
             assertEquals("removing a connection takes what it had to send", 1L, db.longOf("SELECT COUNT(*) FROM sync_outbox"))
+            assertEquals("and why its entries weren't offered", 1L, db.longOf("SELECT COUNT(*) FROM sync_marks"))
             assertEquals("and no person", 2L, db.longOf("SELECT COUNT(*) FROM persons"))
         }
     }
@@ -902,8 +904,9 @@ class MigrationTest {
     /** A connection in the v14 shape. */
     private fun SupportSQLiteDatabase.insertV14Channel(channelId: String, personId: Long) = execSQL(
         "INSERT INTO sync_channels (channelId, personId, personUid, inviter, stage, peerDeviceId, peerSignKey, peerName, " +
-            "currency, wrappedKey, cursorSeq, effectSeq, sentCount, peerCount, tallies, wantsCompare, notify, createdAt, lastHeardAt) " +
-            "VALUES ('$channelId', $personId, 'p$personId', 1, 'active', 'd', 'k', 'n', 'INR', 'w', 0, 0, 0, 0, '', 0, 1, 1, 0)"
+            "currency, wrappedKey, cursorSeq, startSeq, sentCount, peerCount, tallies, wantsCompare, comparedAt, newer, notify, " +
+            "createdAt, lastHeardAt) VALUES ('$channelId', $personId, 'p$personId', 1, 'active', 'd', 'k', 'n', 'INR', 'w', " +
+            "0, 0, 0, 0, '', 0, 0, 0, 1, 1, 0)"
     )
 
     /** An entry in the v12 shape, with the note and the moment a move is told by. */
@@ -977,7 +980,7 @@ class MigrationTest {
         const val TEST_DB = "migration-test"
 
         val SYNC_TABLES = listOf(
-            "sync_channels", "sync_entries", "sync_changes", "sync_change_lines", "sync_history", "sync_outbox", "sync_invites"
+            "sync_channels", "sync_entries", "sync_marks", "sync_changes", "sync_change_lines", "sync_history", "sync_outbox", "sync_invites"
         )
     }
 }

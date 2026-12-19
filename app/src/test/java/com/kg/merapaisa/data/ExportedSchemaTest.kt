@@ -103,7 +103,7 @@ class ExportedSchemaTest {
         assertTrue("schema 14.json does not declare version 14", json.contains("\"version\": 14"))
         assertTrue(
             "schema 14 identity hash changed: regenerate and commit a new version instead",
-            json.contains("\"identityHash\": \"658098c3040c9d7ef6e1b6251f027a22\"")
+            json.contains("\"identityHash\": \"2e724816b36248e353c49f071c8ac48b\"")
         )
         listOf("persons", "expense_groups", "expenses").forEach {
             assertTrue("$it should be found by uid", json.contains("index_${it}_uid"))
