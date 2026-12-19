@@ -5,9 +5,10 @@ import com.kg.merapaisa.sync.crypto.ChannelBox
 import com.kg.merapaisa.sync.relay.FakeRelay
 import com.kg.merapaisa.sync.relay.PretendNetwork
 import com.kg.merapaisa.sync.relay.Reply
-import com.kg.merapaisa.sync.rules.ChangeState
+import com.kg.merapaisa.sync.rules.Dispute
 import com.kg.merapaisa.sync.rules.Phone
 import com.kg.merapaisa.sync.rules.Stage
+import com.kg.merapaisa.sync.rules.toAnswer
 import com.kg.merapaisa.sync.rules.remove
 import com.kg.merapaisa.sync.store.Book
 import org.junit.Assert.assertEquals
@@ -61,16 +62,31 @@ abstract class EngineChecks {
     }
 
     @Test
-    fun whatOneRecordsCountsOnBothOnceTheOtherApproves() {
+    fun whatOneRecordsCountsOnBothOnceItArrives() {
         connected()
         you.records(ronduHere, 20_000, "Lunch")
+        assertEquals(20_000L to 0L, you.balance(ronduHere) to rondu.balance(youThere))
         assertEquals(Ending.CaughtUp, you.turn(ifWaiting = true))
         rondu.turn()
-        bothAgree(0)
-        assertEquals(listOf("Lunch"), rondu.side(youThere).changes.values.filter { it.open }.map { it.lines.single().note })
-        rondu.approveAll(youThere)
-        everyoneCatchesUp(rondu, you)
         bothAgree(20_000)
+        assertEquals(listOf("Lunch"), rondu.side(youThere).rows.values.map { it.note })
+    }
+
+    @Test
+    fun aDisputeAndTheAnswerToItGetAcross() {
+        connected()
+        you.records(ronduHere, 20_000, "Lunch")
+        you.records(ronduHere, 300, "Chai")
+        everyoneCatchesUp(you, rondu)
+        val lunch = rondu.side(youThere).rows.values.single { it.note == "Lunch" }.uid
+        assertEquals(Outcome.Done, rondu.home.run { rondu.home.gate.dispute(youThere, lunch, whole = true) })
+        everyoneCatchesUp(rondu, you)
+        bothAgree(300)
+        assertEquals(Dispute.Entry, you.side(ronduHere).shown.entries.getValue(lunch).dispute)
+        assertEquals(Outcome.Done, you.home.run { you.home.gate.withdraw(ronduHere, lunch) })
+        everyoneCatchesUp(you, rondu)
+        bothAgree(300)
+        assertFalse(lunch in rondu.side(youThere).shown.entries)
     }
 
     @Test
@@ -82,7 +98,7 @@ abstract class EngineChecks {
         rondu.records(youThere, 3_000, "Tea", at = start - 3_000)
         connect(you, ronduHere, rondu, youThere, network)
         everyoneCatchesUp(you, rondu)
-        assertEquals(listOf("Tea"), you.side(ronduHere).changes.values.filter { it.open }.map { it.lines.single().note })
+        assertEquals(listOf("Tea"), you.side(ronduHere).toAnswer().map { it.words })
         you.approveAll(ronduHere)
         everyoneCatchesUp(you, rondu)
         bothAgree(7_000)
@@ -98,7 +114,7 @@ abstract class EngineChecks {
         }
         connect(you, ronduHere, rondu, youThere, network)
         everyoneCatchesUp(you, rondu)
-        assertEquals(words.size, rondu.side(youThere).changes.values.count { it.open })
+        assertEquals(words.size, rondu.side(youThere).toAnswer().size)
         rondu.approveAll(youThere)
         everyoneCatchesUp(rondu, you)
         bothAgree(words.indices.sumOf { 100L + it })
@@ -113,9 +129,7 @@ abstract class EngineChecks {
         assertEquals(Ending.Offline, you.turn())
         network.onTheWayBack = {}
         everyoneCatchesUp(you, rondu)
-        assertEquals(1, rondu.side(youThere).changes.values.count { it.open })
-        rondu.approveAll(youThere)
-        everyoneCatchesUp(rondu, you)
+        assertEquals(1, rondu.side(youThere).rows.size)
         bothAgree(5_000)
     }
 
@@ -124,8 +138,7 @@ abstract class EngineChecks {
         connected()
         repeat(12) { died ->
             you.records(ronduHere, 1_000, "Entry $died")
-            rondu.turn()
-            rondu.approveAll(youThere)
+            rondu.records(youThere, 70, "Theirs $died")
             for (phone in listOf(you, rondu, you)) {
                 phone.home.book.dies = true
                 repeat(1 + died % 3) { try { phone.turn() } catch (_: Died) { } }
@@ -133,10 +146,8 @@ abstract class EngineChecks {
                 phone.turn()
             }
         }
-        rondu.turn()
-        rondu.approveAll(youThere)
         everyoneCatchesUp(rondu, you)
-        bothAgree(12_000)
+        bothAgree(12 * (1_000L - 70))
     }
 
     @Test
@@ -147,7 +158,7 @@ abstract class EngineChecks {
         you.records(ronduHere, 700)
         assertEquals(Ending.CaughtUp, you.turn())
         assertEquals(Ending.CaughtUp, rondu.turn())
-        assertEquals(1, rondu.side(youThere).changes.values.count { it.open })
+        assertEquals(-700, rondu.balance(youThere))
     }
 
     @Test
@@ -169,8 +180,6 @@ abstract class EngineChecks {
         }
         network.instead = null
         everyoneCatchesUp(you, rondu)
-        rondu.approveAll(youThere)
-        everyoneCatchesUp(rondu, you)
         bothAgree(900)
     }
 
@@ -183,7 +192,7 @@ abstract class EngineChecks {
         you.records(ronduHere, 800)
         everyoneCatchesUp(you, rondu)
         assertTrue(rondu.side(youThere).newer)
-        assertEquals(0, rondu.side(youThere).changes.values.count { it.open })
+        assertEquals("nothing after it is read either", 0, rondu.balance(youThere))
         val before = network.asked.size
         assertEquals(Ending.CaughtUp, rondu.turn())
         assertTrue("it doesn't ask over and over", network.asked.size - before <= 2)
@@ -194,8 +203,6 @@ abstract class EngineChecks {
         val channel = connected()
         you.records(ronduHere, 1_500, "Auto")
         everyoneCatchesUp(you, rondu)
-        rondu.approveAll(youThere)
-        everyoneCatchesUp(rondu, you)
         rondu.home.run { rondu.home.book.change { it.remove(channel, ThisPhone) } }
         everyoneCatchesUp(rondu, you)
 
@@ -211,15 +218,20 @@ abstract class EngineChecks {
     }
 
     @Test
-    fun whatWasStillWaitingIsKeptForItsOwnerToDecide() {
+    fun whatIsStillDisputedStaysMarkedOnBothPhonesAfterItWent() {
         val channel = connected()
         you.records(ronduHere, 1_500, "Auto")
         everyoneCatchesUp(you, rondu)
+        val auto = rondu.side(youThere).rows.keys.single()
+        rondu.home.run { rondu.home.gate.dispute(youThere, auto, whole = true) }
+        everyoneCatchesUp(rondu, you)
         you.home.run { you.home.book.change { it.remove(channel, ThisPhone) } }
         everyoneCatchesUp(you, rondu)
-        assertEquals(listOf(ChangeState.Cancelled), you.side(ronduHere).changes.values.map { it.state })
         assertEquals(0L to 0L, you.balance(ronduHere) to rondu.balance(youThere))
+        assertEquals(listOf(setOf(auto), setOf(auto)), listOf(you.side(ronduHere), rondu.side(youThere)).map { it.shown.entries.keys })
         assertFalse("the relay has been told all the same", you.keys.hasKeys())
+        you.home.run { you.home.gate.settleHere(ronduHere, auto, count = true) }
+        assertEquals("for this phone alone", 1_500L to 0L, you.balance(ronduHere) to rondu.balance(youThere))
     }
 
     @Test
@@ -235,7 +247,7 @@ abstract class EngineChecks {
         assertEquals(0, you.isAlone)
         you.records(sastiHere, 300)
         everyoneCatchesUp(you, sasti)
-        assertEquals(1, sasti.home.load().sides.values.single().changes.values.count { it.open })
+        assertEquals(-300L, sasti.home.load().sides.values.single().balanceMinor)
     }
 }
 

@@ -15,23 +15,24 @@ import com.kg.merapaisa.data.PersonWithBalance
 import com.kg.merapaisa.data.RETIRED_CLEARED
 import com.kg.merapaisa.data.RetiredUid
 import com.kg.merapaisa.data.Transaction
-import com.kg.merapaisa.sync.rules.Loose
+import com.kg.merapaisa.sync.rules.Aside
 import com.kg.merapaisa.sync.rules.Phone
 import com.kg.merapaisa.sync.rules.Side
 import com.kg.merapaisa.sync.rules.Surroundings
 import com.kg.merapaisa.sync.store.Book
-import com.kg.merapaisa.sync.store.ChangeLineRow
-import com.kg.merapaisa.sync.store.ChangeRow
+import com.kg.merapaisa.sync.store.AsideRow
 import com.kg.merapaisa.sync.store.ChannelRow
 import com.kg.merapaisa.sync.store.HistoryPartRow
 import com.kg.merapaisa.sync.store.LedgerKeeper
 import com.kg.merapaisa.sync.store.MarkRow
 import com.kg.merapaisa.sync.store.NOBODY
+import com.kg.merapaisa.sync.store.OfferRow
 import com.kg.merapaisa.sync.store.OutboxRow
 import com.kg.merapaisa.sync.store.SharedEntryRow
 import com.kg.merapaisa.sync.store.SyncDao
+import com.kg.merapaisa.sync.store.UndoneRow
 import com.kg.merapaisa.sync.store.ledgersOf
-import com.kg.merapaisa.sync.store.toRow
+import com.kg.merapaisa.sync.store.withLedger
 import kotlinx.coroutines.flow.Flow
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
@@ -47,7 +48,7 @@ data class Tables(
     val expenses: Map<Long, Expense> = emptyMap(),
     val shares: Map<Pair<Long, Long>, ExpenseShare> = emptyMap(),
     val sides: Map<String, Side> = emptyMap(),
-    val loose: Map<String, List<Loose>> = emptyMap(),
+    val aside: Map<String, Aside> = emptyMap(),
     /** What is kept of a connection beside what the rules know: its keys, and who it is with. */
     val channels: Map<String, ChannelRow> = emptyMap(),
     val last: Int = 0
@@ -133,7 +134,7 @@ class MemoryLedger(private val around: Surroundings? = null) : PersonDao {
             members = now.members.filter { it.personId != person.id }.toSet(),
             expenses = now.expenses - gone,
             shares = now.shares.filterValues { it.personId != person.id && it.expenseId !in gone },
-            loose = now.loose.mapValues { (_, lines) -> lines.filter { it.personId != person.id } }.filterValues { it.isNotEmpty() }
+            aside = now.aside.filterValues { it.personId != person.id }
         )
     }
     override suspend fun getPersonNow(personId: Long) = now.persons[personId]
@@ -209,6 +210,8 @@ private class MemoryGroups(private val ledger: MemoryLedger) : GroupDao {
     override suspend fun deleteSharesFor(expenseId: Long) { now = now.copy(shares = now.shares.filterValues { it.expenseId != expenseId }) }
     override suspend fun deleteShare(expenseId: Long, personId: Long) { now = now.copy(shares = now.shares - (expenseId to personId)) }
     override suspend fun expenseNow(expenseId: Long) = now.expenses[expenseId]
+    override suspend fun countExpenses(uid: String) = now.expenses.values.count { it.uid == uid }
+    override suspend fun deleteExpenseByUid(uid: String) = deleteExpenses(now.expenses.values.filter { it.uid == uid }.map { it.id })
     override suspend fun expensesNow(groupId: Long) = now.expenses.values.filter { it.groupId == groupId }
     override suspend fun sharesNow(groupId: Long) = now.shares.values.filter { now.expenses.getValue(it.expenseId).groupId == groupId }
     override suspend fun paidCountInGroup(groupId: Long, personId: Long) = expensesNow(groupId).count { it.paidByPersonId == personId }
@@ -264,19 +267,17 @@ private class MemoryBook(private val ledger: MemoryLedger) : Book {
         val entries = ledger.getAllTransactionsNow().groupBy { it.personId }
         val sides = now.sides.mapValues { (_, side) ->
             val person = side.personId.takeIf { it in now.persons } ?: NOBODY
-            val kinds = side.entries.values.filter { !it.deleted }.associate { it.localUid to it.kind }
             side.copy(
                 personId = person,
-                rows = entries[person].orEmpty().associate { it.uid to it.toRow(kinds[it.uid]) },
                 cleared = now.retired.values.filter { it.personId == person && it.reason == RETIRED_CLEARED }.map { it.uid }.toSet()
-            )
+            ).withLedger(entries[person].orEmpty())
         }
-        return Phone(sides, ledgersOf(entries.values.flatten(), sides.values.map { it.personId }.toSet()), now.loose)
+        return Phone(sides, ledgersOf(entries.values.flatten(), sides.values.map { it.personId }.toSet()), now.aside)
     }
 
     override suspend fun save(before: Phone, after: Phone) {
         keeper.save(before, after)
-        now = now.copy(sides = after.sides.mapValues { it.value.copy(rows = emptyMap(), cleared = emptySet()) }, loose = after.loose)
+        now = now.copy(sides = after.sides.mapValues { it.value.copy(rows = emptyMap(), cleared = emptySet()) }, aside = after.aside)
     }
 }
 
@@ -308,17 +309,20 @@ private class MemorySyncDao(private val ledger: MemoryLedger) : SyncDao {
     override suspend fun marks(): List<MarkRow> = unused()
     override suspend fun putMarks(marks: List<MarkRow>): Unit = unused()
     override suspend fun deleteMark(channelId: String, localUid: String): Unit = unused()
-    override suspend fun changes(): List<ChangeRow> = unused()
-    override suspend fun putChanges(changes: List<ChangeRow>): Unit = unused()
-    override suspend fun deleteChange(channelId: String, changeId: String): Unit = unused()
-    override suspend fun lines(): List<ChangeLineRow> = unused()
-    override suspend fun insertLines(lines: List<ChangeLineRow>): Unit = unused()
-    override suspend fun deleteLines(channelId: String, changeId: String): Unit = unused()
+    override suspend fun offers(): List<OfferRow> = unused()
+    override suspend fun putOffers(offers: List<OfferRow>): Unit = unused()
+    override suspend fun deleteOffer(channelId: String, offerId: String): Unit = unused()
+    override suspend fun undone(): List<UndoneRow> = unused()
+    override suspend fun putUndone(undone: List<UndoneRow>): Unit = unused()
+    override suspend fun deleteUndone(channelId: String, changeId: String): Unit = unused()
+    override suspend fun aside(): List<AsideRow> = unused()
+    override suspend fun putAside(halves: List<AsideRow>): Unit = unused()
+    override suspend fun deleteAside(turn: String): Unit = unused()
     override suspend fun history(): List<HistoryPartRow> = unused()
     override suspend fun putHistory(parts: List<HistoryPartRow>): Unit = unused()
     override suspend fun deleteHistory(channelId: String, mine: Boolean): Unit = unused()
     override suspend fun insertOutbox(messages: List<OutboxRow>): Unit = unused()
-    override suspend fun numberOutbox(envelopeId: String, number: Long, tally: String): Unit = unused()
+    override suspend fun changeOutbox(envelopeId: String, body: String, own: String, taken: Boolean, number: Long, tally: String): Unit = unused()
     override suspend fun deleteOutbox(envelopeId: String): Unit = unused()
 }
 

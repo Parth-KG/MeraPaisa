@@ -1,6 +1,5 @@
 package com.kg.merapaisa.sync.rules
 
-import com.kg.merapaisa.sync.wire.Cover
 import com.kg.merapaisa.sync.wire.HistoryEntry
 import com.kg.merapaisa.sync.wire.Kind
 import com.kg.merapaisa.sync.wire.Op
@@ -14,7 +13,22 @@ import com.kg.merapaisa.sync.wire.What
  * They read no database, no clock and no network, which is what lets a test run them thousands of
  * times over with phones that die at the worst moment. The app loads a state, applies a rule, and
  * stores what is different, all in one database transaction.
+ *
+ * A phone keeps what is agreed, which is what every message the relay has numbered made of it, and its
+ * own changes that have no number yet. What it shows is the one with the other on top, worked out again
+ * each time. So what someone records counts at once, and still gives way to whatever came first.
  */
+
+/** What a rule needs from outside: the time, and names for new things. */
+interface Surroundings {
+    val now: Long
+
+    /** For a change or a message. */
+    fun newId(): String
+
+    /** For an entry. */
+    fun newUid(): String
+}
 
 /** A line of one person's ledger, as `transactions` has it. Amounts are this phone's. */
 data class Row(
@@ -29,21 +43,6 @@ data class Row(
     val fromPeer: Boolean = false
 )
 
-/** An entry both phones count. */
-data class Shared(
-    val uid: String,
-    /** This phone's own row for it. Two people who had typed the same debt each keep their own. */
-    val localUid: String,
-    val version: Int,
-    val amountMinor: Long,
-    /** The words the other phone has for it. */
-    val note: String,
-    val kind: Kind,
-    /** For part of a move: whether this phone made the move, and so knows everyone in it. */
-    val hub: Boolean,
-    val deleted: Boolean = false
-)
-
 /** Why an entry that only this phone counts isn't offered to the other person by itself. */
 enum class Mark {
     /** They declined it. It can be offered again. */
@@ -56,90 +55,11 @@ enum class Mark {
     Closed
 }
 
-/** One entry that a change writes or deletes. */
-data class ChangeLine(
-    val uid: String,
-    /** This phone's row for it, where that has a uid of its own. */
-    val localUid: String = uid,
-    /** The version it changes, or 0 for something new. */
-    val base: Int = 0,
-    val remove: Boolean = false,
-    val amountMinor: Long = 0,
-    /** Null where the change leaves the time or the words alone. */
-    val timestamp: Long? = null,
-    val note: String? = null,
-    /** What the other person gets to read, which differs from [note] only in a move. */
-    val sentNote: String? = note,
-    val kind: Kind = Kind.Plain,
-    val moveId: String = "",
-    val byUpi: Boolean = false,
-    /** What Move to your ledger writes in the group at the same moment. The rules only carry it. */
-    val groupPayment: String = ""
-)
-
-enum class ChangeState(val open: Boolean) {
-    /** Not numbered by the relay yet, so the other phone may not have it. */
-    Unsent(true),
-
-    /** Waits on this phone for the yes of the person who started it. Only for a move. */
-    Later(true),
-    Waiting(true),
-
-    /** This yes is in, and someone else's is still needed. */
-    Approved(true),
-
-    /** This phone has the last word and has given it. The relay hasn't numbered it yet. */
-    Decided(true),
-
-    Applied(false),
-    Declined(false),
-    Withdrawn(false),
-
-    /** Someone else in it said no, or it turned out to be the same as another entry. */
-    Dropped(false),
-
-    /** Something else changed the same entry first, or the histories were compared again. */
-    Void(false),
-
-    /** The connection was removed while it waited. */
-    Cancelled(false)
-}
-
-/** Who has the last word. With [Nobody] it is the answer itself. */
-enum class Decider { Nobody, Me, Them }
-
-/** Something that counts once the other person approves it. */
-data class Change(
-    val id: String,
-    val what: What,
-    val mine: Boolean,
-    val lines: List<ChangeLine>,
-    val state: ChangeState = ChangeState.Unsent,
-    val decider: Decider = Decider.Nobody,
-    val others: Int = 0,
-    /** What a Reverse cancels. Version 0 is an entry only this phone counts. */
-    val covers: List<Cover> = emptyList(),
-    /**
-     * The entry that closes what a Reverse covers on this phone alone. Its amount is worked out when it
-     * is written, because a Settle up may have closed some of that by then.
-     */
-    val closing: ChangeLine? = null,
-    /** Its place in the relay's order, or 0. */
-    val seq: Long = 0,
-    val createdAt: Long = 0,
-    val endedAt: Long = 0
-) {
-    val open: Boolean get() = state.open
-
-    /** Open, and the relay has put it in order, so both phones know of it. */
-    val standing: Boolean get() = open && seq > 0
-}
-
 enum class Stage {
     /** Waiting for the other phone to show that it holds the key. */
     Pairing,
 
-    /** Both phones are comparing what they have. The ledger stands still for this person. */
+    /** Both phones are comparing what they have. Only new entries can be recorded. */
     Matching,
     Active,
 
@@ -155,13 +75,27 @@ enum class Stage {
 data class Outgoing(
     val envelopeId: String,
     val op: Op,
+    val own: Own = Own(),
+    /** What it does is in [Side.agreed] already, so it only has to be sent. */
+    val taken: Boolean = false,
     val urgent: Boolean = false,
     val number: Long = 0,
     val tally: Tally? = null
-)
+) {
+    /** It says something about the ledger, and not only about the connection. */
+    val aboutEntries: Boolean get() = op is Op.Change || op is Op.Answer
+}
+
+/** Something this person did that came to nothing, because somebody else was first. They are told of it. */
+data class Undone(val id: String, val what: What, val uid: String, val at: Long)
 
 /** What this phone said it has, while comparing. [localUids] runs beside the entries. */
-data class OwnHistory(val entries: List<HistoryEntry>, val localUids: List<String>, val cleared: List<String>)
+data class OwnHistory(
+    val entries: List<HistoryEntry>,
+    val localUids: List<String>,
+    val gone: List<String>,
+    val cleared: List<String>
+)
 
 /** One connection, as this phone sees it, with its person's ledger. */
 data class Side(
@@ -171,10 +105,11 @@ data class Side(
     /** This phone made the QR or link. It is the one that matches the two histories. */
     val inviter: Boolean,
     val stage: Stage = Stage.Pairing,
+    /** The ledger as this person sees it. What is [shown] is in it, and what only this phone counts. */
     val rows: Map<String, Row> = emptyMap(),
     /** Entries folded into an opening balance here, by uid. */
     val cleared: Set<String> = emptySet(),
-    val entries: Map<String, Shared> = emptyMap(),
+    val agreed: Agreed = Agreed(),
     /** By the uid of this phone's own row. */
     val marks: Map<String, Mark> = emptyMap(),
     /**
@@ -182,8 +117,8 @@ data class Side(
      * The other phone can have some other entry under that uid, which mustn't be taken for this row.
      */
     val names: Map<String, String> = emptyMap(),
-    val changes: Map<String, Change> = emptyMap(),
     val outbox: List<Outgoing> = emptyList(),
+    val undone: List<Undone> = emptyList(),
     /** The last message applied. */
     val cursor: Long = 0,
     /** How many messages each phone has written. [heard] is [UNKNOWN] after this phone missed some. */
@@ -193,6 +128,8 @@ data class Side(
     val start: Long = 0,
     val ownHistory: OwnHistory? = null,
     val peerHistory: Map<Int, Op.History> = emptyMap(),
+    /** Entries changed here that the other phone may not have heard of when the histories are compared. */
+    val fresh: Set<String> = emptySet(),
     /** What was counted after each recent message that changed it. */
     val tallies: List<Tally> = emptyList(),
     /** The two phones disagree, or a message is missing. */
@@ -210,17 +147,44 @@ data class Side(
     /** Removed here, and the relay hasn't heard yet. */
     val leaving: Boolean get() = outbox.any { it.op is Op.Leave }
 
-    /** What is recorded for this person waits for their yes. Otherwise it is written at once, as ever. */
+    /** What is recorded for this person goes to their phone too. */
     val connected: Boolean get() = !ended && !leaving
 
     val balanceMinor: Long get() = rows.values.sumOf { it.amountMinor }
+
+    /** What this phone has done and the relay hasn't numbered. */
+    val pending: List<Outgoing> get() = outbox.filter { it.aboutEntries && !it.taken }
+
+    /** What this phone shows: what is agreed, with its own changes on top. */
+    val shown: Agreed by lazy {
+        pending.fold(agreed) { agreed, out ->
+            when (val op = out.op) {
+                is Op.Change -> agreed.apply(op, By.Me, UNNUMBERED, out.own) ?: agreed
+                is Op.Answer -> agreed.answer(op, By.Me, UNNUMBERED)
+                else -> agreed
+            }
+        }
+    }
+
+    /** Rows that only this phone counts, for good or for now. */
+    val alone: Map<String, Row> get() = rows - shown.rows.keys
+
+    /**
+     * Of those, the ones the other person has been asked about and hasn't answered. One that was taken back
+     * is still among them until the relay has numbered that, because their yes may have come before it.
+     */
+    val offered: Set<String> get() =
+        (agreed.offers.values + shown.offers.values).filter { it.open && it.mine }.map { it.row.uid }.toSet()
+
+    /** A Settle up or a Reverse has closed it here, and nothing about it is left to settle. */
+    fun isClosed(localUid: String): Boolean = marks[localUid] == Mark.Closed || localUid in shown.closed
+
+    /** All that a Settle up or a Reverse closed here along with it, even where that doesn't count now. */
+    internal val everClosed: Set<String> get() = shown.entries.values.flatMap { it.closes.keys }.toSet()
 }
 
-/**
- * A line of a change that nobody else has to approve, and that still waits with the rest: half of a
- * move with someone who isn't connected, or whose phone never had that half.
- */
-data class Loose(val personId: Long, val line: ChangeLine)
+/** Half of a move with someone whose phone doesn't have it, taken out of the ledger while the move doesn't count. */
+data class Aside(val personId: Long, val row: Row)
 
 const val UNKNOWN = -1L
 
@@ -229,24 +193,10 @@ const val UNKNOWN = -1L
  */
 data class Phone(
     val sides: Map<String, Side> = emptyMap(),
-    /** The ledgers of people who aren't connected, as far as a waiting move touches them. */
+    /** The ledgers of people who aren't connected. */
     val ledgers: Map<Long, Map<String, Row>> = emptyMap(),
-    /** By the id of the change they belong to. */
-    val loose: Map<String, List<Loose>> = emptyMap()
+    /** By the turn of the move, as [Shared.turn] names it. */
+    val aside: Map<String, Aside> = emptyMap()
 ) {
     fun sideOf(personId: Long): Side? = sides.values.firstOrNull { it.personId == personId }
-
-    /**
-     * Rows of one person that can't be changed until something is answered, by uid: for someone who isn't
-     * connected too, when their entries are part of a Reverse or of a move that waits for another person.
-     */
-    fun heldRows(personId: Long): Set<String> {
-        val waiting = loose.values.flatten().map { it.line }
-        val moves = waiting.map { it.moveId }.filter { it.isNotEmpty() }.toSet()
-        val rows = (sideOf(personId)?.rows ?: ledgers[personId].orEmpty()).values
-        return sideOf(personId)?.heldRows().orEmpty() +
-            sides.values.flatMap { side -> side.changes.values.filter { it.open }.flatMap { it.covers } }.filter { it.version == 0 }.map { it.uid } +
-            waiting.map { it.localUid } +
-            rows.filter { it.moveId in moves }.map { it.uid }
-    }
 }

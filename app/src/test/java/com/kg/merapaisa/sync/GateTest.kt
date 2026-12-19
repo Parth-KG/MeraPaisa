@@ -64,7 +64,7 @@ class NobodyConnectedTest {
             { groups.run { rows.groups.insertGroup(Group(id = GOA, name = "Goa")) } },
             { rows.groups.addMembers(listOf(RONDU, SELF).map { GroupMember(GOA, it) }) },
             { groups.addExpense(GOA, "Hotel", 300, SELF, listOf(RONDU, SELF)) },
-            { groups.moveToLedger(GOA, "Goa", listOf(MoveLine(RONDU, 150, 150)))?.waiting },
+            { groups.moveToLedger(GOA, "Goa", listOf(MoveLine(RONDU, 150, 150)))?.entryUids?.size },
             { groups.moveToLedger(GOA, "Goa", listOf(MoveLine(RONDU, 150, 150))) },
             { people.deletePerson(rows.getPersonNow(RONDU)!!) }
         )

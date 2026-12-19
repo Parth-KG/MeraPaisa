@@ -1,313 +1,269 @@
 package com.kg.merapaisa.sync.rules
 
-import com.kg.merapaisa.sync.wire.Cover
 import com.kg.merapaisa.sync.wire.Kind
-import com.kg.merapaisa.sync.wire.MAX_COVERS
+import com.kg.merapaisa.sync.wire.Line
 import com.kg.merapaisa.sync.wire.MAX_IDS
-import com.kg.merapaisa.sync.wire.MAX_LINES
 import com.kg.merapaisa.sync.wire.Op
 import com.kg.merapaisa.sync.wire.What
-import com.kg.merapaisa.sync.wire.isSendable
 
-/** Why something can't be proposed right now. Each is a sentence on the screen. */
+/*
+ * What a phone does by itself or at a tap, for one connection. Whatever it does counts here at once and
+ * waits in the outbox, until the relay has given it its place among what the other phone does.
+ */
+
+/** Why something can't be done right now. Each is a sentence on the screen. */
 enum class Refusal {
     /** The two phones are still comparing what they have, so only new entries can be recorded. */
     Comparing,
 
-    /** Something else about the same entry is waiting for an answer. */
+    /** The other person has been asked to add this entry, and hasn't answered. */
     EntryWaits,
-    SettleUpWaits,
 
     /** Entries from the first connection aren't answered yet, and approving one later would undo this. */
     OffersWait,
 
+    /** It is disputed. Whoever made it can fix it or take it back. */
+    Disputed,
+
+    /** Half of a move. Only whoever made the move can change or delete it, and not its amount. */
+    HalfOfMove,
+
     /** More than a message can carry. */
     TooLong,
 
-    /** There is nothing for the other person to approve. */
+    /** There is nothing to do it to any more. */
     Nothing,
 
     /** It would rewrite this phone's side alone, so the connection has to go first. */
     NotWhileConnected
 }
 
-/** One connected person's part of a change. In a Reverse, the other half of a move is taken back. */
-data class Part(
-    val channelId: String,
-    val what: What,
-    val lines: List<ChangeLine>,
-    val covers: List<Cover> = emptyList(),
-    val closing: ChangeLine? = null
-)
-
-/** What happened to something proposed: the phone with it, or why not. */
-sealed interface Proposed {
-    data class Ok(val phone: Phone, val id: String) : Proposed
-    data class No(val channelId: String, val why: Refusal) : Proposed
+/** Does [step] to what both phones share, and brings the ledger up to it. What only this phone counts stays. */
+internal fun Side.changing(step: Side.() -> Side): Side {
+    val here = alone
+    val next = step().opened()
+    val both = next.shown.rows
+    // What is for both of them to say now isn't only here any more.
+    return next.copy(rows = here + both, marks = next.marks.without(both.keys), names = next.names.without(both.keys))
 }
 
 /**
- * Asks everyone in it to approve a change. With two people connected it counts for nobody until both
- * have said yes. [loose] needs nobody's, and waits with it.
+ * What a Settle up had closed here alone, and both phones have after all, isn't closed by it any more. It was
+ * disputed in between, and opened again what it had closed.
  */
-fun Phone.propose(parts: List<Part>, loose: List<Loose>, around: Surroundings): Proposed {
-    refusal(parts)?.let { return it }
-    val id = around.newId()
-    val asked = parts.fold(this) { phone, part ->
-        val side = phone.sides.getValue(part.channelId)
-        val change = Change(
-            id = id, what = part.what, mine = true, lines = part.lines, others = parts.size - 1,
-            covers = part.covers, closing = part.closing, createdAt = around.now
-        ).let { it.copy(decider = side.deciderOf(it.toOp(), mine = true)) }
-        val offered = if (part.what == What.Offer) part.lines.associate { it.localUid to it.uid } else emptyMap()
-        val kept = side.put(change).copy(names = side.names - offered.keys + offered.filter { (row, name) -> row != name })
-        // Before the histories are matched it waits here, and goes out right after.
-        phone.with(part.channelId, if (side.stage == Stage.Active) kept.send(change.toOp(), around, urgent = true) else kept)
-    }
-    return Proposed.Ok(if (loose.isEmpty()) asked else asked.copy(loose = asked.loose + (id to loose)), id)
-}
-
-private fun Phone.refusal(parts: List<Part>): Proposed.No? = parts.firstNotNullOfOrNull { part ->
-    val side = sides.getValue(part.channelId)
-    side.refusal(part, heldRows(side.personId))?.let { Proposed.No(part.channelId, it) }
-}
-
-private fun Side.refusal(part: Part, held: Set<String>): Refusal? {
-    val what = part.what
-    val puts = part.lines.filter { !it.remove }
-    return when {
-        part.lines.isEmpty() -> Refusal.Nothing
-        stage != Stage.Active && what != What.Add -> Refusal.Comparing
-        (part.lines.filter { it.base > 0 }.map { entries[it.uid]?.localUid ?: it.uid } +
-            part.covers.map { entries[it.uid]?.localUid ?: it.uid } +
-            (if (what == What.Offer) part.lines.map { it.localUid } else emptyList())).any { it in held } -> Refusal.EntryWaits
-        what == What.Settle && changes.values.any { it.open && it.what == What.Settle } -> Refusal.SettleUpWaits
-        what == What.Settle && changes.values.any { it.open && it.what == What.Offer } -> Refusal.OffersWait
-        what == What.Offer && part.lines.any { marks[it.localUid] == Mark.Closed || marks[it.localUid] == Mark.CountedThere } ->
-            Refusal.Nothing
-        part.lines.size > MAX_LINES || part.covers.size > MAX_COVERS -> Refusal.TooLong
-        puts.any { !isSendable(it.amountMinor, it.timestamp ?: 0, it.sentNote.orEmpty()) } -> Refusal.TooLong
-        else -> null
-    }
-}
-
-/**
- * Rows of this phone's ledger that can't be changed until something is answered, by uid. A row is held
- * from the moment a change to it is recorded here, whether or not it has been sent.
- */
-internal fun Side.heldRows(): Set<String> = changes.values.filter { it.open }.flatMap { c ->
-    c.touched().map { entries[it]?.localUid ?: it } +
-        c.covers.filter { it.version == 0 }.map { it.uid } +
-        (if (c.what == What.Offer || c.state == ChangeState.Decided) c.lines.map { it.localUid } else emptyList())
-}.toSet()
-
-// ---------------------------------------------------------------------------------------------
-// What a tap turns into
-// ---------------------------------------------------------------------------------------------
-
-internal fun Side.sharedFor(localUid: String): Shared? =
-    entries.values.firstOrNull { it.localUid == localUid && !it.deleted }
-
-/** An entry recorded here that the other phone doesn't have. */
-fun Row.asNewLine(sentNote: String = note, groupPayment: String = "") = ChangeLine(
-    uid = uid, amountMinor = amountMinor, timestamp = timestamp, note = note, sentNote = sentNote,
-    kind = kind, moveId = moveId, byUpi = byUpi, groupPayment = groupPayment
-)
-
-/** An edit to an entry both phones have. Only what changed is sent, so each keeps the rest as they wrote it. */
-fun Side.editLine(after: Row, sentNote: String? = null): ChangeLine? {
-    val before = rows[after.uid] ?: return null
-    val entry = sharedFor(after.uid) ?: return null
-    val note = after.note.takeIf { it != before.note }
-    return ChangeLine(
-        uid = entry.uid, localUid = after.uid, base = entry.version, amountMinor = after.amountMinor,
-        timestamp = after.timestamp.takeIf { it != before.timestamp }, note = note, sentNote = sentNote ?: note, kind = entry.kind
+internal fun Side.opened(): Side {
+    if (agreed.entries.values.all { it.closes.isEmpty() } && outbox.all { it.own.closes.isEmpty() }) return this
+    val both = shown.entries.values.map { it.localUid }.toSet()
+    fun Map<String, Long>.open() = filterKeys { it in both }
+    fun Row?.without(open: Map<String, Long>) = this?.copy(amountMinor = amountMinor + open.values.sum())
+    if (agreed.entries.values.all { it.closes.open().isEmpty() } && outbox.all { it.own.closes.open().isEmpty() }) return this
+    return copy(
+        agreed = agreed.copy(entries = agreed.entries.mapValues { (_, entry) ->
+            entry.closes.open().let { if (it.isEmpty()) entry else entry.copy(closing = entry.closing.without(it), closes = entry.closes - it.keys) }
+        }),
+        outbox = outbox.map { out ->
+            out.own.closes.open().let { if (it.isEmpty()) out else out.copy(own = out.own.copy(closing = out.own.closing.without(it), closes = out.own.closes - it.keys)) }
+        }
     )
 }
 
-fun Side.removeLine(localUid: String): ChangeLine? =
-    sharedFor(localUid)?.let { ChangeLine(uid = it.uid, localUid = localUid, base = it.version, remove = true, kind = it.kind) }
+private fun <T> Map<String, T>.without(uids: Set<String>): Map<String, T> = if (keys.none { it in uids }) this else this - uids
 
-/** Closes the balance both phones count. Null when it is even already, so there is nobody to ask. */
-fun Side.settlePart(closing: Row): Part? {
-    // A move that everyone has approved is in this phone's balance already, and on the other phone
-    // before this is: the word about it went out first.
-    val landed = changes.values.filter { it.state == ChangeState.Decided }.flatMap { it.lines }.sumOf { line ->
-        line.amountMinor - (entries[line.uid]?.takeIf { line.base > 0 }?.amountMinor ?: 0)
-    }
-    val sum = entries.values.filter { !it.deleted }.sumOf { it.amountMinor } + landed
-    return if (sum == 0L) null else Part(channelId, What.Settle, listOf(closing.copy(amountMinor = -sum).asNewLine()))
-}
+internal fun Side.send(op: Op, around: Surroundings, urgent: Boolean = false, own: Own = Own()): Side =
+    copy(outbox = outbox + Outgoing(around.newId(), op, own, urgent = urgent))
 
-/**
- * Reverses a stretch of history. The part both phones count is one opposite entry for the other person to
- * approve; the part only this phone counts is another, written here with the same yes.
- */
-fun Side.reversePart(reversed: List<Row>, closing: Row, ownUid: String): Part? {
-    val (both, here) = reversed.partition { sharedFor(it.uid) != null }
-    if (both.isEmpty()) return null
-    val rest = here.filter { marks[it.uid] != Mark.Closed }
-    return Part(
-        channelId = channelId,
-        what = What.Reverse,
-        lines = listOf(closing.copy(amountMinor = -both.sumOf { it.amountMinor }).asNewLine()),
-        covers = both.map { sharedFor(it.uid)!! }.map { Cover(it.uid, it.version) } + rest.map { Cover(it.uid, 0) },
-        closing = if (rest.isEmpty()) null else closing.copy(uid = ownUid, amountMinor = -rest.sumOf { it.amountMinor }).asNewLine()
-    )
-}
-
-/** "Ask Asha to add it": an entry they declined goes out again, under the name both phones know it by. */
-fun Side.offerPart(localUid: String, around: Surroundings): Part? {
-    val row = rows[localUid] ?: return null
-    if (sharedFor(localUid) != null) return null
-    // Both phones may use that name for something else by now.
-    val name = (names[localUid] ?: localUid).takeIf { it !in entries } ?: around.newUid()
-    return Part(channelId, What.Offer, listOf(row.asNewLine().copy(uid = name, localUid = localUid)))
-}
-
-// ---------------------------------------------------------------------------------------------
-// Answering, and taking back
-// ---------------------------------------------------------------------------------------------
-
-/** Changes this phone has an answer, a withdrawal or a last word on its way for. */
-fun Side.answersOnTheWay(): Set<String> = outbox.flatMap { out ->
-    when (val op = out.op) {
-        is Op.Answer -> op.yes + op.no + op.had
-        is Op.Withdraw -> listOf(op.id)
-        is Op.Decide -> listOf(op.id)
-        is Op.Same -> listOf(op.keep, op.drop)
-        else -> emptyList()
-    }
-}.toSet()
-
-/** What the other person is waiting for an answer to. */
-fun Side.toAnswer(): List<Change> {
-    val answered = answersOnTheWay()
-    return changes.values.filter { !it.mine && it.state == ChangeState.Waiting && it.id !in answered }
-}
-
-/**
- * Approve and Decline. [had] are declined because the same thing is recorded here already. A yes to
- * something that others have to agree to as well goes through [approveAndAsk], and is left out here.
- */
-fun Phone.answer(
-    channelId: String,
-    yes: Set<String>,
-    no: Set<String>,
+/** Something this person did, or that follows from what they did. Without a connection it is done here alone. */
+internal fun Side.act(
+    what: What,
+    lines: List<Line>,
     around: Surroundings,
-    had: Set<String> = emptySet()
-): Phone {
-    val side = sides[channelId] ?: return this
-    val alone = side.toAnswer().filter { it.decider != Decider.Me }.map { it.id }.toSet()
-    return sendAnswers(channelId, yes.filter { it in alone }, no, had, around)
-}
-
-private fun Phone.sendAnswers(
-    channelId: String,
-    yes: Collection<String>,
-    no: Set<String>,
-    had: Set<String>,
-    around: Surroundings
-): Phone {
-    val side = sides.getValue(channelId)
-    val open = side.toAnswer().map { it.id }.toSet()
-    val ids = listOf(yes, no - yes.toSet(), had - yes.toSet() - no).map { asked -> asked.filter { it in open } }
-    if (side.stage != Stage.Active || side.leaving || ids.all { it.isEmpty() }) return this
-    var sent: Side = side
-    // Few enough for one message, however many there are.
-    ids[0].chunked(MAX_IDS).forEach { sent = sent.send(Op.Answer(yes = it), around, urgent = true) }
-    ids[1].chunked(MAX_IDS).forEach { sent = sent.send(Op.Answer(no = it), around, urgent = true) }
-    ids[2].chunked(MAX_IDS).forEach { sent = sent.send(Op.Answer(had = it), around, urgent = true) }
-    return with(channelId, sent)
+    own: Own = Own(),
+    covers: List<String> = emptyList()
+): Side {
+    val op = Op.Change(around.newId(), what, cursor, lines, covers)
+    if (connected) return changing { send(op, around, urgent = true, own = own) }
+    return cut(around).changing { copy(agreed = agreed.apply(op, By.Me, UNNUMBERED, own) ?: agreed) }
 }
 
 /**
- * Approves something that touches a move this phone made, so others have to agree too. Their parts wait
- * until this yes is numbered: until then the person who asked could still take it back.
+ * Takes everything this phone has done into what is agreed, for when its order among the other phone's
+ * changes no longer matters. Nothing in the ledger changes by it.
  */
-fun Phone.approveAndAsk(
-    channelId: String,
-    id: String,
-    others: List<Part>,
-    loose: List<Loose>,
-    around: Surroundings
-): Proposed {
-    val change = sides[channelId]?.toAnswer()?.firstOrNull { it.id == id } ?: return Proposed.No(channelId, Refusal.Nothing)
-    if (sides.getValue(channelId).stage != Stage.Active) return Proposed.No(channelId, Refusal.Comparing)
-    refusal(others)?.let { return it }
-    val waiting = others.fold(this) { phone, part ->
-        phone.with(
-            part.channelId,
-            phone.sides.getValue(part.channelId).put(
-                Change(
-                    id = id, what = part.what, mine = true, lines = part.lines, state = ChangeState.Later,
-                    decider = Decider.Me, others = others.size, covers = part.covers, closing = part.closing, createdAt = around.now
-                )
-            )
+internal fun Side.cut(around: Surroundings): Side = pending.fold(this) { side, out ->
+    when (val op = out.op) {
+        is Op.Change -> when (val next = side.agreed.apply(op, By.Me, UNNUMBERED, out.own)) {
+            null -> side.tell(op, around)
+            else -> side.copy(agreed = next, fresh = side.fresh + side.unheard(op).filter { next.entries[it] != side.agreed.entries[it] })
+        }
+        is Op.Answer -> {
+            val next = side.agreed.answer(op, By.Me, UNNUMBERED)
+            // A yes to something they had taken back by then came to nothing, and says nothing of that entry.
+            side.copy(agreed = next, fresh = side.fresh + (next.entries.keys - side.agreed.entries.keys)).marking(side.agreed)
+        }
+        else -> side
+    }
+}.let { side -> side.copy(outbox = side.outbox.map { if (it.aboutEntries) it.copy(taken = true) else it }) }
+
+/**
+ * Of what [op] changed, the entries whose place in the history the other phone can't know by itself. That a
+ * move doesn't count shows there. That a deleted part of one counts again, which nobody there has said, doesn't.
+ */
+private fun Side.unheard(op: Op.Change): List<String> = when (op.what) {
+    What.Offer -> emptyList()
+    What.Count -> op.lines.filter { it is Line.Count && it.counts && agreed.entries[it.uid]?.now?.row == null }.map { it.uid }
+    else -> op.lines.map { it.uid }
+}
+
+/** Something this person did came to nothing. What the app does by itself isn't worth a word. */
+internal fun Side.tell(op: Op.Change, around: Surroundings): Side =
+    if (op.what == What.Count) this else tell(op.id, op.what, op.lines.first().uid, around)
+
+internal fun Side.tell(id: String, what: What, uid: String, around: Surroundings): Side =
+    copy(undone = undone.filter { it.id != id } + Undone(id, what, uid, around.now))
+
+/** The person has read it. */
+fun Side.heardOf(ids: Set<String>): Side = copy(undone = undone.filter { it.id !in ids })
+
+/** An entry that was offered and didn't come to count stays this phone's own, and isn't offered by itself again. */
+internal fun Side.marking(before: Agreed): Side {
+    val ended = agreed.offers.values.filter { offer ->
+        offer.mine && !offer.open && offer.state != OfferState.Approved && before.offers[offer.id]?.open != false
+    }
+    if (ended.isEmpty()) return this
+    // Where both had it with two amounts and theirs was approved, the row is the shared entry's now.
+    val shared = shown.entries.values.map { it.localUid }.toSet()
+    return copy(marks = marks + ended.map { it.row.uid }.filter { it in rows && it !in marks && it !in shared }.associateWith { Mark.Kept })
+}
+
+// ---------------------------------------------------------------------------------------------
+// What hasn't gone yet
+// ---------------------------------------------------------------------------------------------
+
+internal fun Outgoing.mentions(uid: String): Boolean = (op as? Op.Change)?.let { c -> uid in c.covers || c.lines.any { it.uid == uid } } == true
+
+/** The message that says [uid] is new, as long as it is still here and nothing else is about that entry. */
+internal fun Side.unsent(uid: String): Outgoing? =
+    outbox.filter { it.mentions(uid) }.singleOrNull()
+        ?.takeIf { it.number == 0L && !it.taken && (it.op as Op.Change).let { op -> op.what != What.Offer && op.lines.singleOrNull().let { line -> line is Line.Put && line.uid == uid } } }
+
+internal fun Side.without(out: Outgoing): Side = changing { copy(outbox = outbox - out) }
+
+/** Takes back the last thing said about [uid], when it was a [what] and hasn't gone. Null when it has. */
+private fun Side.unsaid(uid: String, what: What): Side? {
+    val last = outbox.lastOrNull { it.mentions(uid) } ?: return null
+    return if (last.number == 0L && !last.taken && (last.op as Op.Change).what == what) without(last) else null
+}
+
+// ---------------------------------------------------------------------------------------------
+// Rows that only this phone knows something about
+// ---------------------------------------------------------------------------------------------
+
+/** Changes this phone's own row for something both have, without a word to the other one. */
+internal fun Side.changeHere(uid: String, change: (Row) -> Row): Side = changing {
+    copy(
+        agreed = agreed.entries[uid]?.let { entry ->
+            val now = entry.now.copy(row = entry.now.row?.let(change))
+            agreed.copy(entries = agreed.entries + (uid to entry.copy(
+                now = now, before = entry.before?.let { it.copy(row = it.row?.let(change)) },
+                // A half whose other half is gone stands for itself from here on.
+                turn = if (now.row?.moveId?.isEmpty() == true) "" else entry.turn
+            )))
+            // Approved here a moment ago, and the relay hasn't numbered that.
+        } ?: agreed.copy(offers = agreed.offers.mapValues { (_, offer) -> if (offer.uid == uid && !offer.mine) offer.copy(row = change(offer.row)) else offer }),
+        outbox = outbox.map { out -> out.own.rows[uid]?.let { out.copy(own = out.own.copy(rows = out.own.rows + (uid to change(it)))) } ?: out }
+    )
+}
+
+/** Writes a row that nobody else has to hear of, or takes it out. */
+internal fun Side.writeHere(uid: String, row: Row?, around: Surroundings): Side {
+    if (uid !in shown.rows) return copy(
+        rows = if (row == null) rows - uid else rows + (uid to row),
+        agreed = if (row == null || uid !in offered) agreed
+        else agreed.copy(offers = agreed.offers.mapValues { (_, offer) -> if (offer.mine && offer.row.uid == uid) offer.copy(row = row) else offer }),
+        marks = if (row == null) marks - uid else marks,
+        names = if (row == null) names - uid else names
+    )
+    // The line that closed what only this phone counted. It goes with a Settle up, and it can be changed here.
+    if (shown.entries.values.any { it.closing?.uid == uid }) return changing {
+        copy(
+            agreed = agreed.copy(entries = agreed.entries.mapValues { (_, entry) -> if (entry.closing?.uid == uid) entry.copy(closing = row) else entry }),
+            outbox = outbox.map { if (it.own.closing?.uid == uid) it.copy(own = it.own.copy(closing = row)) else it }
         )
     }
-    val kept = if (loose.isEmpty()) waiting else waiting.copy(loose = waiting.loose + (id to loose))
-    return Proposed.Ok(kept.sendAnswers(channelId, setOf(id), emptySet(), emptySet(), around), id)
+    // The connection is being removed or gone, so this phone's ledger is nobody else's.
+    val here = cut(around)
+    val apart = here.copy(agreed = here.agreed.copy(entries = here.agreed.entries.filterValues { it.localUid != uid }))
+    return apart.copy(rows = if (row == null) apart.rows - uid else apart.rows + (uid to row))
 }
 
-/** "It's the same one": [keep] is theirs, [drop] is this phone's own, still waiting. */
-fun Phone.sayTheSame(channelId: String, keep: String, drop: String, around: Surroundings): Phone {
-    val side = sides[channelId] ?: return this
-    val theirs = side.toAnswer().firstOrNull { it.id == keep } ?: return this
-    val own = side.changes[drop]?.takeIf { it.mine && it.open && it.id !in side.answersOnTheWay() } ?: return this
-    if (side.stage != Stage.Active || side.leaving) return this
-    return with(
-        channelId,
-        if (side.stillHere(own)) {
-            // They never saw it, so this is a plain yes to theirs.
-            side.unsend(own).finish(own, ChangeState.Dropped, around)
-                .put(theirs.copy(lines = theirs.lines.map { it.copy(groupPayment = own.lines.first().groupPayment) }))
-                .send(Op.Answer(yes = listOf(theirs.id)), around, urgent = true)
-        } else {
-            side.send(Op.Same(keep, drop), around, urgent = true)
-        }
+/**
+ * What a Settle up closes on this phone alone, so that it really does end at zero here too: everything
+ * that isn't shared, or waiting to be. An earlier closing counts again in it, because what it closed may
+ * have been changed or deleted since.
+ */
+internal fun Side.closingAll(from: Agreed, like: Row, around: Surroundings): Own {
+    val offered = offered
+    val rest = alone.values.filter { it.uid !in offered }
+    val sum = rest.sumOf { it.amountMinor } + from.entries.values.sumOf { entry -> if (entry.counting == null) 0 else entry.closing?.amountMinor ?: 0 }
+    val closes = rest.filter { marks[it.uid] != Mark.Closed && it.uid !in from.closed }.associate { it.uid to it.amountMinor }
+    return Own(
+        closing = if (sum == 0L && closes.isEmpty()) null else like.copy(uid = around.newUid(), amountMinor = -sum, kind = Kind.Plain),
+        closes = closes
     )
 }
 
-/** Takes back something this phone proposed. Nobody hears of it if it was never sent. */
-fun Phone.withdraw(channelId: String, id: String, around: Surroundings): Phone {
-    val side = sides[channelId] ?: return this
-    val change = side.changes[id]?.takeIf { it.open } ?: return this
-    if (change.decider == Decider.Me) return drop(id, around).settleMoves(around)
-    if (!change.mine || id in side.answersOnTheWay()) return this
-    return with(
-        channelId,
-        when {
-            side.stillHere(change) -> side.unsend(change).finish(change, ChangeState.Withdrawn, around)
-            change.state == ChangeState.Unsent || change.state == ChangeState.Waiting -> side.send(Op.Withdraw(id), around, urgent = true)
-            else -> side
-        }
-    ).settleMoves(around)
+/** Closes rows that only this phone counts, with one opposite line of its own where there is something to oppose. */
+internal fun Side.closeHere(these: Collection<String>, closing: Row?): Side {
+    val closed = copy(marks = marks + these.associateWith { Mark.Closed })
+    if (closing == null || closing.amountMinor == 0L) return closed
+    return closed.copy(rows = closed.rows + (closing.uid to closing), marks = closed.marks + (closing.uid to Mark.Closed))
 }
 
-/** Remove connection. From here on this person's ledger is written to at once again. */
-fun Phone.remove(channelId: String, around: Surroundings): Phone {
-    val side = sides[channelId] ?: return this
-    if (side.ended || side.leaving) return this
-    // What was never sent isn't sent now. What may have been goes first, so it keeps its place.
-    val sent = side.copy(outbox = side.outbox.filter { it.number > 0 || (it.op as? Op.Decide)?.apply == true })
-    return with(channelId, sent.send(Op.Leave, around, urgent = true)).settleMoves(around)
+// ---------------------------------------------------------------------------------------------
+// Entries that a comparing left over
+// ---------------------------------------------------------------------------------------------
+
+/** What the other person is waiting for an answer to. */
+fun Side.toAnswer(): List<Offer> = shown.offers.values.filter { it.open && !it.mine }
+
+/** Approve and Decline. A no to this phone's own takes the offer back. */
+internal fun Side.answer(yes: Set<String>, no: Set<String>, around: Surroundings): Side {
+    val open = shown.offers.filterValues { it.open }
+    val (approved, declined) = open.values.filter { !it.mine && it.id in yes }.map { it.id } to open.keys.filter { it in no && it !in yes }
+    // Never sent, so nobody has to hear that it isn't offered after all.
+    val quiet = outbox.filter { out -> out.number == 0L && !out.taken && (out.op as? Op.Change)?.let { it.what == What.Offer && it.id in declined } == true }
+    var side = quiet.fold(this) { s, out -> s.without(out).copy(marks = s.marks + listOf(out.own.rows.values.single().uid).filter { it in s.rows }.associateWith { Mark.Kept }) }
+    side = side.makingRoom(approved, around)
+    approved.chunked(MAX_IDS).forEach { ids ->
+        // Where both had the entry with two amounts, theirs takes the place of this phone's row.
+        val replaced = ids.mapNotNull { id -> side.rows[side.agreed.offers[id]?.row?.uid]?.let { id to it } }.toMap()
+        side = side.changing { send(Op.Answer(yes = ids), around, urgent = true, own = Own(rows = replaced)) }
+    }
+    (declined - quiet.map { (it.op as Op.Change).id }.toSet()).chunked(MAX_IDS).forEach { ids ->
+        side = side.changing { send(Op.Answer(no = ids), around, urgent = true) }
+    }
+    return side
 }
 
-/** Entries this person recorded that were still waiting when the connection ended. They can keep them. */
-fun Side.leftWaiting(): List<Change> =
-    if (!ended) emptyList()
-    else changes.values.filter { it.mine && it.what == What.Add && it.state == ChangeState.Cancelled }.sortedBy { it.createdAt }
-
-/** Keeps [ids] of those on this phone alone, and lets the rest go. */
-fun Side.keepLeftWaiting(ids: Set<String>): Side {
-    val left = leftWaiting()
-    val kept = left.filter { it.id in ids }
-    return copy(
-        rows = kept.fold(rows) { rows, change -> rows.write(change.lines, fromPeer = false) },
-        changes = changes - left.map { it.id }.toSet()
-    )
+/**
+ * The name an offered entry would get here can stand for something else by now: another entry both have,
+ * or part of what a Settle up closed, which comes to zero only as it is.
+ */
+private fun Side.makingRoom(ids: List<String>, around: Surroundings): Side {
+    val taken = ids.mapNotNull { agreed.offers[it] }.filter { (_, _, _, row) ->
+        if (row.uid in rows) row.uid in shown.rows || isClosed(row.uid) else row.uid in everClosed
+    }
+    if (taken.isEmpty()) return this
+    return copy(agreed = agreed.copy(offers = agreed.offers + taken.map { it.id to it.copy(row = it.row.copy(uid = around.newUid())) }))
 }
+
+// ---------------------------------------------------------------------------------------------
+// Disputes
+// ---------------------------------------------------------------------------------------------
+
+/** Accepts what this person disputed, or takes the dispute back before anyone has heard of it. */
+internal fun Side.accept(entry: Shared, around: Surroundings): Side =
+    unsaid(entry.uid, What.Dispute) ?: act(What.Accept, listOf(Line.Accept(entry.uid)), around)
 
 // ---------------------------------------------------------------------------------------------
 // Comparing, and sending
@@ -317,16 +273,35 @@ fun Side.keepLeftWaiting(ids: Set<String>): Side {
 internal fun Side.missed(from: Long, around: Surroundings): Side {
     val here = copy(cursor = maxOf(cursor, from))
     if (ended) return here
-    // What was sent may have been among them, and the other phone may have acted on it. Sent again it
-    // would be taken for a repeat there and not here, so this phone starts afresh with the comparing.
-    return here.copy(heard = UNKNOWN, outbox = outbox.filter { it.number == 0L || it.op is Op.Leave }).lose(around)
+    // What was sent may have been among them, and the other phone may count it. Sent again it would be
+    // taken for a repeat there and not here, so this phone starts afresh with the comparing.
+    val cut = here.cut(around)
+    return cut.copy(heard = UNKNOWN, outbox = cut.outbox.filter { it.number == 0L || it.op is Op.Leave }).lose(around)
 }
 
-/** A backup replaced this person's ledger. */
+/** A backup replaced this person's ledger. What had been done here and not sent went with the old one. */
 fun Side.replaced(rows: Map<String, Row>, cleared: Set<String>, around: Surroundings): Side {
-    val here = copy(rows = rows, cleared = cleared, marks = marks.filterKeys { it in rows }, names = names.filterKeys { it in rows })
-    // The very first comparing hasn't happened yet, and it will read the ledger as it is then.
-    return if (ended || stage == Stage.Pairing) here else here.lose(around, again = true)
+    val known = marks.filterKeys { it in rows }
+    val named = names.filterKeys { it in rows }
+    if (ended || stage == Stage.Pairing) {
+        val left = agreed.copy(entries = agreed.entries.filterValues { it.localUid !in rows })
+        return copy(rows = rows + left.rows, cleared = cleared, marks = known, names = named, agreed = left)
+    }
+    // A disputed entry stays disputed, whatever the backup says of it.
+    val out = shown.entries.values.filter { it.dispute == Dispute.Entry || it.held == false && it.now.row != null }
+    val ledger = rows - out.flatMap { listOfNotNull(it.localUid, it.closing?.uid) }.toSet()
+    val entries = out + shown.entries.values.filter { it.counting != null && it.localUid in ledger }.map { entry ->
+        entry.copy(
+            now = entry.version.copy(row = ledger.getValue(entry.localUid).copy(kind = entry.kind)), before = null, dispute = Dispute.None, fixed = false,
+            closing = entry.closing?.let { if (it.amountMinor == 0L) it else ledger[it.uid] }, closes = entry.closes.filterKeys { it in ledger }
+        )
+    }
+    val restored = copy(
+        agreed = Agreed(entries.associateBy { it.uid }),
+        cleared = cleared, marks = known, names = named, fresh = emptySet(),
+        outbox = outbox.filter { !it.aboutEntries || it.number > 0 }.map { if (it.aboutEntries) it.copy(taken = true) else it }
+    )
+    return restored.copy(rows = ledger + restored.shown.rows).lose(around, again = true)
 }
 
 internal fun Side.lose(around: Surroundings, again: Boolean = false): Side =
@@ -346,14 +321,25 @@ fun Side.compareIfNeeded(around: Surroundings): Side =
     else if (around.now - comparedAt < COMPARE_EVERY_MS) this
     else askToCompare(around)
 
-/** Gives every message its number, in order, right before it is sent for the first time. */
+/**
+ * Gives every message its number, in order, right before it is sent for the first time. What was recorded
+ * while the histories are being compared waits without one, and goes out right after.
+ */
 fun Side.stamped(): Side {
-    if (outbox.all { it.number > 0 }) return this
+    if (outbox.none { it.number == 0L && canGo(it) }) return this
     var number = sent
-    val tally = if (stage == Stage.Active) tallyAt(cursor) else null
-    val numbered = outbox.map { if (it.number > 0) it else it.copy(number = ++number, tally = tally) }
+    // Someone who was deleted has nothing left here to count, and after a Leave nobody asks.
+    val tally = if (stage == Stage.Active && !leaving) tallyAt(cursor) else null
+    val numbered = outbox.map { if (it.number == 0L && canGo(it)) it.copy(number = ++number, tally = tally) else it }
     return copy(outbox = numbered, sent = number)
 }
+
+private fun Side.canGo(out: Outgoing): Boolean = stage == Stage.Active || !out.aboutEntries
+
+/** What has its number, and so is on its way to the relay. Something that waited for one can be older than what didn't. */
+val Side.toSend: List<Outgoing> get() = outbox.filter { it.number > 0 }.sortedBy { it.number }
+
+val Side.hasToSend: Boolean get() = outbox.any { it.number > 0 || canGo(it) }
 
 /** The phone holds the key and the other one is let in: the first message on a connection. */
 fun Side.greet(name: String, currency: String, around: Surroundings): Side = send(Op.Hello(name, currency), around)

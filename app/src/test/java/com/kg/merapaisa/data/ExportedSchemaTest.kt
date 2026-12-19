@@ -113,6 +113,21 @@ class ExportedSchemaTest {
         assertEquals(entriesTable(readSchema(13)), entriesTable(json))
     }
 
+    @Test
+    fun version15SchemaKeepsWhatIsDisputedOutOfTheEntries() {
+        val json = readSchema(15)
+        assertTrue("schema 15.json does not declare version 15", json.contains("\"version\": 15"))
+        assertTrue(
+            "schema 15 identity hash changed: regenerate and commit a new version instead",
+            json.contains("\"identityHash\": \"ffe64a090fe155a0857c95f4dab97784\"")
+        )
+        listOf("sync_changes", "sync_change_lines").forEach {
+            assertFalse("nothing waits for a yes any more", json.contains("\"tableName\": \"$it\""))
+        }
+        // Every balance is a sum over this table, so a disputed entry can only be outside it.
+        assertEquals(entriesTable(readSchema(14)), entriesTable(json))
+    }
+
     /** The SQL that makes `transactions`, as a schema file has it. */
     private fun entriesTable(schema: String): String =
         Regex("\"tableName\": \"transactions\",\\s*\"createSql\": \"(.*)\"").find(schema)!!.groupValues[1]

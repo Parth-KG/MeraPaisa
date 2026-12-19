@@ -11,9 +11,9 @@ import com.kg.merapaisa.data.RETIRED_DELETED
 import com.kg.merapaisa.data.Transaction
 import com.kg.merapaisa.data.evenShares
 import com.kg.merapaisa.repository.PersonRepository
+import com.kg.merapaisa.sync.rules.Agreed
 import com.kg.merapaisa.sync.rules.Arrived
-import com.kg.merapaisa.sync.rules.Change
-import com.kg.merapaisa.sync.rules.ChangeState
+import com.kg.merapaisa.sync.rules.By
 import com.kg.merapaisa.sync.rules.Mark
 import com.kg.merapaisa.sync.rules.Phone
 import com.kg.merapaisa.sync.rules.Refusal
@@ -22,13 +22,10 @@ import com.kg.merapaisa.sync.rules.Shared
 import com.kg.merapaisa.sync.rules.Side
 import com.kg.merapaisa.sync.rules.Stage
 import com.kg.merapaisa.sync.rules.Surroundings
-import com.kg.merapaisa.sync.rules.keepLeftWaiting
-import com.kg.merapaisa.sync.rules.leftWaiting
+import com.kg.merapaisa.sync.rules.Version
 import com.kg.merapaisa.sync.rules.receive
 import com.kg.merapaisa.sync.rules.remove
-import com.kg.merapaisa.sync.rules.sayTheSame
 import com.kg.merapaisa.sync.rules.stamped
-import com.kg.merapaisa.sync.wire.Cover
 import com.kg.merapaisa.sync.wire.Kind
 import com.kg.merapaisa.sync.wire.Line
 import com.kg.merapaisa.sync.wire.Message
@@ -43,7 +40,7 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * Every way the app writes to a ledger, for someone connected: what counts at once, and what waits.
+ * Every way the app writes to a ledger, for someone connected: what counts, and what their phone hears of it.
  *
  * This is one phone. Rondu and Sasti are connected with it and the friend isn't, and what their phones
  * would send is written out here. It runs over a ledger in memory, and over the real database on a device.
@@ -82,14 +79,14 @@ abstract class GateChecks {
     private val theirCount = HashMap<Long, Long>()
 
     /** Connected, with [both] on both phones and [here] on this one alone, which they declined. */
-    private fun connect(person: Long, both: List<Row> = emptyList(), here: List<Row> = emptyList()) {
+    private fun connect(person: Long, both: List<Row> = emptyList(), here: List<Row> = emptyList(), maker: By = By.Nobody) {
         val channel = channels.getValue(person)
         home.connect(Side(channel, person, inviter = true, rows = (both + here).associateBy { it.uid }))
         step { phone ->
             phone.with(
                 phone.sides.getValue(channel).copy(
                     stage = Stage.Active,
-                    entries = both.associate { it.uid to Shared(it.uid, it.uid, 1, it.amountMinor, it.note, it.kind, hub = false) },
+                    agreed = Agreed(both.associate { it.uid to Shared(it.uid, it.uid, it.kind, maker, Version(maker, 0, it)) }),
                     marks = here.associate { it.uid to Mark.Kept }
                 )
             )
@@ -115,30 +112,29 @@ abstract class GateChecks {
     private fun arrives(channel: String, what: Arrived) =
         step { it.receive(channel, it.sides.getValue(channel).cursor + 1, what, around) }
 
-    private fun theySayOnly(person: Long, op: Op) {
+    /** What this phone hears from [person], with their amounts, and whatever it then has to say to anyone. */
+    private fun theySay(person: Long, op: Op) {
         val number = (theirCount[person] ?: 0) + 1
         theirCount[person] = number
         arrives(channels.getValue(person), Arrived.Theirs(Message(number, null, op)))
-    }
-
-    private fun theySay(person: Long, op: Op) {
-        theySayOnly(person, op)
         channels.keys.filter { channels.getValue(it) in home.load().sides }.forEach { if (side(it).outbox.isNotEmpty()) send(it) }
     }
 
-    private fun sayYes(person: Long) {
+    /** Their phone has everything this one has sent. */
+    private fun they(person: Long, what: What, vararg lines: Line) {
         send(person)
-        theySay(person, Op.Answer(yes = waiting(person).map { it.id }))
+        theySay(person, Op.Change("x${++made}", what, side(person).cursor, lines.toList()))
     }
 
-    private fun sayNo(person: Long) {
-        send(person)
-        theySay(person, Op.Answer(no = waiting(person).map { it.id }))
-    }
+    private fun theyRecord(person: Long, uid: String, amount: Long, note: String = "Chai") = they(person, What.Add, Line.Put(uid, amount, clock, note))
+    private fun theyDispute(person: Long, uid: String, whole: Boolean = true) = they(person, What.Dispute, Line.Dispute(uid, whole))
+    private fun theyAccept(person: Long, uid: String) = they(person, What.Accept, Line.Accept(uid))
 
     private fun side(person: Long): Side = home.load().sides.getValue(channels.getValue(person))
-    private fun waiting(person: Long): List<Change> = side(person).changes.values.filter { it.open }
-    private fun onlyChange(person: Long): Change = waiting(person).single()
+
+    /** What waits to be sent to [person] about entries. */
+    private fun toSend(person: Long): List<Op.Change> = side(person).outbox.mapNotNull { it.op as? Op.Change }
+    private fun last(person: Long) = entries(person).last()
 
     // --- The ledger ------------------------------------------------------------------------------
 
@@ -158,84 +154,100 @@ abstract class GateChecks {
         return home.told
     }
 
-    private fun assertWaits(outcome: Outcome, vararg people: Long) {
-        assertTrue("$outcome", outcome is Outcome.Waits)
-        (outcome as Outcome.Waits).changes.forEach { id ->
-            assertTrue("nobody is asked about $id", people.any { p -> side(p).changes[id]?.open == true })
-        }
-        people.forEach { assertTrue("$it isn't asked", waiting(it).any { c -> c.id in outcome.changes }) }
-    }
-
     private fun assertRefused(why: Refusal, person: Long, act: suspend PersonRepository.() -> Unit) {
         val before = home.load()
         assertEquals(Outcome.Refused(person, why), does(act))
         assertEquals("nothing was to change", before, home.load())
     }
 
+    private fun assertDone(act: suspend PersonRepository.() -> Unit) = assertEquals(Outcome.Done, does(act))
+
     // --- Record and split ------------------------------------------------------------------------
 
     @Test
-    fun whatYouRecordWaitsAndCountsOnceTheyApprove() {
+    fun whatYouRecordCountsAtOnceAndGoesToThem() {
         connect(RONDU)
-        assertWaits(does { recordEntries(listOf(entry(RONDU, 500, "Dinner"))) }, RONDU)
-        assertEquals(emptyList<Transaction>(), entries(RONDU))
-        assertEquals(What.Add, onlyChange(RONDU).what)
-        sayYes(RONDU)
-        val landed = entries(RONDU).single()
+        assertDone { recordEntries(listOf(entry(RONDU, 500, "Dinner"))) }
+        val landed = last(RONDU)
         assertEquals(listOf(500L, "Dinner", clock, false), listOf(landed.amountMinor, landed.note, landed.timestamp, landed.fromShare))
+        assertEquals(listOf(Line.Put(landed.uid, 500, clock, "Dinner")), toSend(RONDU).single().lines)
+        send(RONDU)
+        assertTrue(side(RONDU).outbox.isEmpty())
+        assertEquals(500L, balance(RONDU))
     }
 
     @Test
-    fun anAmountTypedOnSomeonesRowWaitsAsWell() {
+    fun anAmountTypedOnSomeonesRowGoesToThemAsWell() {
         connect(RONDU)
-        assertWaits(does { recordAmount(RONDU, 300, "Auto") }, RONDU)
-        assertEquals(0L, balance(RONDU))
+        assertDone { recordAmount(RONDU, 300, "Auto") }
+        assertEquals(300L, balance(RONDU))
+        assertEquals(What.Add, toSend(RONDU).single().what)
     }
 
     @Test
-    fun aNoLeavesNothingBehind() {
-        connect(RONDU, both = listOf(row("a", 200)))
-        does { recordEntries(listOf(entry(RONDU, 500))) }
-        sayNo(RONDU)
-        assertEquals(listOf("a"), entries(RONDU).map { it.uid })
-        assertEquals(0, waiting(RONDU).size)
-    }
-
-    @Test
-    fun aSplitAsksEachConnectedPersonApartAndCountsAtOnceForTheRest() {
+    fun aSplitTellsEachConnectedPersonTheirPartAndADisputeTouchesOnlyThat() {
         connect(RONDU)
         connect(SASTI)
-        val outcome = does { recordEntries(listOf(entry(RONDU, 100), entry(SASTI, 100), entry(FRIEND, 100))) }
-        assertWaits(outcome, RONDU, SASTI)
-        assertEquals(2, (outcome as Outcome.Waits).changes.size)
-        assertEquals(listOf(0L, 0L, 100L), balances())
-        sayNo(RONDU)
-        sayYes(SASTI)
-        assertEquals(listOf(0L, 100L, 100L), balances())
+        assertDone { recordEntries(listOf(entry(RONDU, 100), entry(SASTI, 110), entry(FRIEND, 120))) }
+        assertEquals(listOf(100L, 110L, 120L), balances())
+        assertEquals(listOf(100L, 110L), listOf(RONDU, SASTI).map { (toSend(it).single().lines.single() as Line.Put).amountMinor })
+        theyDispute(RONDU, last(RONDU).uid)
+        assertEquals(listOf(0L, 110L, 120L), balances())
+    }
+
+    @Test
+    fun whatTheyRecordLandsHereAndIsYoursToDispute() {
+        connect(RONDU, both = listOf(row("a", 200)))
+        theyRecord(RONDU, "b", 900)
+        assertEquals(listOf("a" to false, "b" to true), entries(RONDU).map { it.uid to it.fromShare })
+        assertEquals(-700L, balance(RONDU))
+        assertEquals(Outcome.Done, home.run { home.gate.dispute(RONDU, "b", whole = true) })
+        assertEquals("only that one entry goes", listOf("a"), entries(RONDU).map { it.uid })
+        assertEquals(listOf(Line.Dispute("b", true)), toSend(RONDU).single().lines)
+        send(RONDU)
+        they(RONDU, What.Edit, Line.Edit("b", 300))
+        assertEquals("not before you accept it", 200L, balance(RONDU))
+        assertEquals(Outcome.Done, home.run { home.gate.accept(RONDU, "b") })
+        assertEquals(-100L, balance(RONDU))
+        assertEquals("and no link brings back what was never gone", emptyList<Any>(), home.run { home.people.getRetiredUidsNow(RONDU) })
     }
 
     // --- Edit and delete -------------------------------------------------------------------------
 
     @Test
-    fun anEntryYouBothHaveChangesOnlyWithTheirYes() {
+    fun anEntryYouBothHaveChangesAndGoesAtOnce() {
         connect(RONDU, both = listOf(row("a", 500)))
-        assertWaits(does { editTransaction(entries(RONDU).single().copy(amountMinor = 450, note = "Late lunch")) }, RONDU)
-        assertEquals(500L, balance(RONDU))
-        sayYes(RONDU)
+        assertDone { editTransaction(last(RONDU).copy(amountMinor = 450, note = "Late lunch")) }
         assertEquals(listOf(450L to "Late lunch"), entries(RONDU).map { it.amountMinor to it.note })
-        assertWaits(does { deleteTransaction(entries(RONDU).single()) }, RONDU)
-        assertEquals(450L, balance(RONDU))
-        sayYes(RONDU)
+        assertEquals(listOf(Line.Edit("a", 450, null, "Late lunch")), toSend(RONDU).single().lines)
+        send(RONDU)
+        assertDone { deleteTransaction(last(RONDU)) }
         assertEquals(emptyList<Transaction>(), entries(RONDU))
+        theyDispute(RONDU, "a", whole = false)
+        assertEquals("it still counts while they say it should", listOf(450L to "Late lunch"), entries(RONDU).map { it.amountMinor to it.note })
+        assertEquals(Outcome.Done, home.run { home.gate.withdraw(RONDU, "a") })
+        assertEquals(450L, balance(RONDU))
+    }
+
+    @Test
+    fun whatHasntGoneYetIsChangedBeforeAnybodySeesIt() {
+        connect(RONDU)
+        does { recordEntries(listOf(entry(RONDU, 500))) }
+        assertDone { editTransaction(last(RONDU).copy(amountMinor = 450)) }
+        assertEquals(450L, (toSend(RONDU).single().lines.single() as Line.Put).amountMinor)
+        assertDone { deleteTransaction(last(RONDU)) }
+        assertTrue(side(RONDU).outbox.isEmpty())
+        assertEquals(0L, balance(RONDU))
     }
 
     @Test
     fun anEntryOnlyYouHaveIsYoursToChange() {
         connect(RONDU, here = listOf(row("a", 500)))
-        assertEquals(Outcome.Done, does { editTransaction(entries(RONDU).single().copy(amountMinor = 450)) })
+        assertDone { editTransaction(last(RONDU).copy(amountMinor = 450)) }
         assertEquals(450L, balance(RONDU))
-        assertEquals(Outcome.Done, does { deleteTransaction(entries(RONDU).single()) })
+        assertDone { deleteTransaction(last(RONDU)) }
         assertEquals(0L, balance(RONDU))
+        assertTrue(side(RONDU).outbox.isEmpty())
         assertEquals(
             "a link sent later mustn't bring it back",
             listOf(RETIRED_DELETED), home.run { home.people.getRetiredUidsNow(RONDU) }.map { it.reason }
@@ -243,47 +255,57 @@ abstract class GateChecks {
     }
 
     @Test
-    fun anEntryThatWaitsForAnAnswerCantBeChangedMeanwhile() {
+    fun aDisputedChangeHasToBeSettledBeforeTheNextOne() {
         connect(RONDU, both = listOf(row("a", 500)))
-        val before = entries(RONDU).single()
-        does { editTransaction(before.copy(amountMinor = 450)) }
-        assertRefused(Refusal.EntryWaits, RONDU) { deleteTransaction(before) }
-        assertRefused(Refusal.EntryWaits, RONDU) { editTransaction(before.copy(note = "Other")) }
-        assertRefused(Refusal.EntryWaits, RONDU) { rollbackTo(RONDU, before.timestamp) }
+        does { editTransaction(last(RONDU).copy(amountMinor = 450)) }
+        theyDispute(RONDU, "a", whole = false)
+        val before = last(RONDU)
+        assertEquals("what was there before it counts", 500L, before.amountMinor)
+        assertRefused(Refusal.Disputed, RONDU) { deleteTransaction(before) }
+        assertRefused(Refusal.Disputed, RONDU) { editTransaction(before.copy(note = "Other")) }
+        assertEquals(Outcome.Done, home.run { home.gate.fix(RONDU, "a", row("a", 480)) })
+        assertEquals(500L, balance(RONDU))
+        theyAccept(RONDU, "a")
+        assertEquals(480L, balance(RONDU))
+        assertDone { editTransaction(last(RONDU).copy(note = "Other")) }
     }
 
     @Test
     fun whileTwoPhonesCompareOnlyNewEntriesCanBeRecorded() {
         connect(RONDU, both = listOf(row("a", 500)))
         step { it.with(it.sides.getValue("r").copy(stage = Stage.Matching)) }
-        val before = entries(RONDU).single()
+        val before = last(RONDU)
         assertRefused(Refusal.Comparing, RONDU) { editTransaction(before.copy(amountMinor = 450)) }
         assertRefused(Refusal.Comparing, RONDU) { deleteTransaction(before) }
         assertRefused(Refusal.Comparing, RONDU) { settle(RONDU) }
-        assertEquals(MoveDebtResult.NotNow(RONDU), home.run { home.ledger.moveDebt(RONDU, FRIEND, 100, youOwe = false) })
-        assertEquals(listOf(500L, 0L, 0L), balances())
-        assertWaits(does { recordEntries(listOf(entry(RONDU, 100))) }, RONDU)
-        assertTrue("it goes out once they have compared", side(RONDU).outbox.isEmpty())
+        assertRefused(Refusal.Comparing, RONDU) { rollbackTo(RONDU, before.timestamp) }
+        assertDone { recordEntries(listOf(entry(RONDU, 100))) }
+        assertTrue(home.run { home.ledger.moveDebt(RONDU, FRIEND, 50, youOwe = false) } is MoveDebtResult.Moved)
+        assertEquals("they count here meanwhile", listOf(550L, 0L, 50L), balances())
+        step { it.with(it.sides.getValue("r").stamped()) }
+        assertTrue("and go out once the two have compared", side(RONDU).outbox.all { it.number == 0L })
     }
 
     // --- Settle up, and Show QR ------------------------------------------------------------------
 
     @Test
-    fun settleUpAsksForWhatBothCountAndClosesTheRestWithIt() {
+    fun settleUpClosesWhatBothCountAndWhatOnlyYouDoWithIt() {
         connect(RONDU, both = listOf(row("a", 500)), here = listOf(row("b", 70)))
-        assertWaits(does { settle(RONDU) }, RONDU)
-        assertEquals(570L, balance(RONDU))
-        assertEquals(listOf(-500L), onlyChange(RONDU).lines.map { it.amountMinor })
-        assertRefused(Refusal.SettleUpWaits, RONDU) { settle(RONDU) }
-        sayYes(RONDU)
+        assertDone { settle(RONDU) }
         assertEquals(0L, balance(RONDU))
         assertEquals(listOf(-500L, -70L), entries(RONDU).takeLast(2).map { it.amountMinor }.sorted())
+        assertEquals(listOf(-500L), toSend(RONDU).flatMap { it.lines }.map { (it as Line.Put).amountMinor })
+        val uid = toSend(RONDU).single().lines.single().uid
+        assertDone { settle(RONDU) }
+        assertEquals("even is even", 1, toSend(RONDU).size)
+        theyDispute(RONDU, uid)
+        assertEquals("both lines go with a dispute", 570L, balance(RONDU))
     }
 
     @Test
-    fun settleUpAsksNobodyWhenBothPhonesAreEvenAlready() {
+    fun settleUpTellsNobodyWhenBothPhonesAreEvenAlready() {
         connect(RONDU, here = listOf(row("b", 70)))
-        assertEquals(Outcome.Done, does { settle(RONDU) })
+        assertDone { settle(RONDU) }
         assertEquals(0L, balance(RONDU))
         assertTrue(side(RONDU).outbox.isEmpty())
     }
@@ -291,69 +313,67 @@ abstract class GateChecks {
     @Test
     fun whatWasPaidThroughYourQRClosesTheBalanceAndOnlyYouSeeThatItWasByUPI() {
         connect(RONDU, both = listOf(row("a", 500)))
-        assertWaits(does { recordEntries(listOf(entry(RONDU, -500, "", byUpi = true))) }, RONDU)
-        assertEquals(What.Settle, onlyChange(RONDU).what)
-        assertFalse(side(RONDU).outbox.joinToString { it.op.toString() }.contains("upi", ignoreCase = true))
-        sayYes(RONDU)
+        assertDone { recordEntries(listOf(entry(RONDU, -500, "", byUpi = true))) }
+        assertEquals(What.Settle, toSend(RONDU).single().what)
+        assertFalse(encodesAnywhere("upi"))
         assertEquals(listOf(false, true), entries(RONDU).map { it.paidByUpi })
+        send(RONDU)
+        assertEquals("still, once the relay has it", listOf(false, true), entries(RONDU).map { it.paidByUpi })
         assertEquals(0L, balance(RONDU))
     }
+
+    private fun encodesAnywhere(word: String) = side(RONDU).outbox.any { word in com.kg.merapaisa.sync.wire.encodeMessage(Message(1, null, it.op)).toString(Charsets.UTF_8).lowercase() }
 
     @Test
     fun aPaymentThatIsntTheWholeBalanceAnyMoreIsRecordedAsWhatWasPaid() {
         connect(RONDU, both = listOf(row("a", 500), row("b", 200)))
-        assertWaits(does { recordEntries(listOf(entry(RONDU, -500, "", byUpi = true))) }, RONDU)
-        assertEquals(What.Add, onlyChange(RONDU).what)
-        sayYes(RONDU)
+        assertDone { recordEntries(listOf(entry(RONDU, -500, "", byUpi = true))) }
+        assertEquals(What.Add, toSend(RONDU).single().what)
         assertEquals(200L, balance(RONDU))
     }
 
     // --- Reverse ---------------------------------------------------------------------------------
 
     @Test
-    fun reverseIsOneQuestionAndSaysWhichEntriesItCovers() {
+    fun reverseIsOneEntryForThemAndSaysWhatItCovers() {
         connect(RONDU, both = listOf(row("a", 500, clock - 3 * DAY), row("b", 200, clock - 2 * DAY)), here = listOf(row("c", 30, clock - DAY)))
-        assertWaits(does { rollbackTo(RONDU, clock - 2 * DAY) }, RONDU)
-        val reverse = onlyChange(RONDU)
-        assertEquals(What.Reverse, reverse.what)
-        assertEquals(listOf(-200L), reverse.lines.map { it.amountMinor })
-        assertEquals(setOf(Cover("b", 1), Cover("c", 0)), reverse.covers.toSet())
-        assertEquals("they aren't told of an entry they never had", listOf(Cover("b", 1)), sent(RONDU).last().covers)
-        assertEquals(730L, balance(RONDU))
-        sayYes(RONDU)
+        assertDone { rollbackTo(RONDU, clock - 2 * DAY) }
         assertEquals(500L, balance(RONDU))
+        val reverse = toSend(RONDU).single()
+        assertEquals(What.Reverse, reverse.what)
+        assertEquals(listOf(-200L), reverse.lines.map { (it as Line.Put).amountMinor })
+        assertEquals("they aren't told of an entry they never had", listOf("b"), reverse.covers)
+        theyDispute(RONDU, reverse.lines.single().uid)
+        assertEquals(730L, balance(RONDU))
     }
-
-    private fun sent(person: Long) = side(person).outbox.mapNotNull { it.op as? Op.Change }
 
     @Test
     fun aReverseThatComesToNothingInAllStillClosesWhatOnlyYouHave() {
-        // ₹300 only here, and the rest of those days come to -₹300 between entries a Settle up closed.
+        // ₹200 only here, and the rest of those days come to -₹200 between entries a Settle up closed.
         connect(RONDU, both = listOf(row("a", 300), row("b", -300)), here = listOf(row("c", 200), row("d", -200)))
         step { it.with(it.sides.getValue("r").copy(marks = mapOf("c" to Mark.Kept, "d" to Mark.Closed))) }
-        assertEquals(Outcome.Done, does { rollbackTo(RONDU, clock - DAY) })
+        assertDone { rollbackTo(RONDU, clock - DAY) }
         assertEquals(-200L, balance(RONDU))
         assertEquals(Mark.Closed, side(RONDU).marks.getValue("c"))
     }
 
     // --- Moves -----------------------------------------------------------------------------------
 
-    private fun move(from: Long, to: Long, amount: Long, words: Map<Long, String> = emptyMap()): Outcome =
-        does { moveDebt(from, to, amount, youOwe = false, words = words) }
+    private fun move(from: Long, to: Long, amount: Long, words: Map<Long, String> = emptyMap()) =
+        assertDone { moveDebt(from, to, amount, youOwe = false, words = words) }
 
     @Test
-    fun aMoveCountsForNobodyUntilEveryoneInItHasApproved() {
+    fun aMoveCountsAtOnceForEveryoneInItAndOneDisputeStopsAllOfIt() {
         connect(RONDU, both = listOf(row("a", 500)))
         connect(SASTI)
-        val outcome = move(RONDU, SASTI, 100, mapOf(RONDU to "₹100 moved to someone else", SASTI to "₹100 moved from someone else"))
-        assertWaits(outcome, RONDU, SASTI)
-        assertEquals("one move is one change", 1, (outcome as Outcome.Waits).changes.size)
-        sayYes(RONDU)
-        assertEquals(listOf(500L, 0L, 0L), balances())
-        sayYes(SASTI)
+        move(RONDU, SASTI, 100)
         assertEquals(listOf(400L, 100L, 0L), balances())
-        assertEquals("Moved to Sasti", entries(RONDU).last().note)
-        assertEquals("the two halves are still one move here", entries(RONDU).last().moveId, entries(SASTI).last().moveId)
+        assertEquals("the two halves are one move here", last(RONDU).moveId, last(SASTI).moveId)
+        val half = last(SASTI).uid
+        theyDispute(SASTI, half)
+        assertEquals(listOf(500L, 0L, 0L), balances())
+        theyAccept(SASTI, half)
+        assertEquals(listOf(400L, 100L, 0L), balances())
     }
 
     @Test
@@ -361,64 +381,82 @@ abstract class GateChecks {
         connect(RONDU, both = listOf(row("a", 500)))
         connect(SASTI)
         move(RONDU, SASTI, 100, mapOf(RONDU to "Moved to someone else", SASTI to "Moved from someone else"))
-        assertFalse("Sasti" in side(RONDU).outbox.toString())
-        assertFalse("Rondu" in side(SASTI).outbox.toString())
-        sayYes(RONDU)
-        sayYes(SASTI)
-        does { takeBackMove(entries(RONDU).last()) }
-        assertFalse("Sasti" in side(RONDU).outbox.toString())
-        assertFalse("Rondu" in side(SASTI).outbox.toString())
-        assertEquals("Taken back: Moved to someone else", onlyChange(RONDU).lines.single().sentNote)
-        assertEquals("Move to Sasti taken back", onlyChange(RONDU).lines.single().note)
+        assertEquals("Moved to Sasti", last(RONDU).note)
+        assertFalse("Sasti" in toSend(RONDU).toString())
+        assertFalse("Rondu" in toSend(SASTI).toString())
+        listOf(RONDU, SASTI).forEach(::send)
+        assertDone { takeBackMove(last(RONDU)) }
+        assertFalse("Sasti" in toSend(RONDU).toString())
+        assertFalse("Rondu" in toSend(SASTI).toString())
+        assertEquals("Taken back: Moved to someone else", (toSend(RONDU).single().lines.single() as Line.Put).note)
+        assertEquals("Move to Sasti taken back", last(RONDU).note)
     }
 
     @Test
-    fun oneNoStopsAMoveForEveryoneTheOneWhoIsntConnectedToo() {
+    fun aDisputeTakesOutTheHalfOfTheOneWhoIsntConnectedToo() {
         connect(RONDU, both = listOf(row("a", 500)))
+        home.run { home.ledger.recordEntries(listOf(entry(FRIEND, 50))) }
         move(RONDU, FRIEND, 100)
-        assertEquals(listOf(500L, 0L, 0L), balances())
-        sayNo(RONDU)
-        assertEquals(listOf(500L, 0L, 0L), balances())
-        assertTrue(home.load().loose.isEmpty())
-        move(RONDU, FRIEND, 100)
-        sayYes(RONDU)
-        assertEquals(listOf(400L, 0L, 100L), balances())
+        val (half, other) = last(RONDU).uid to last(FRIEND)
+        theyDispute(RONDU, half)
+        assertEquals(listOf(500L, 0L, 50L), balances())
+        theyAccept(RONDU, half)
+        assertEquals(listOf(400L, 0L, 150L), balances())
+        assertEquals("as it was", other.copy(id = 0), last(FRIEND).copy(id = 0))
+        assertTrue(home.load().aside.isEmpty())
     }
 
     @Test
-    fun aMoveIsTakenBackPutBackAndDeletedWithTheSamePeoplesYes() {
+    fun aMoveIsTakenBackPutBackAndDeletedAtOnce() {
         connect(RONDU, both = listOf(row("a", 500)))
         move(RONDU, FRIEND, 100)
-        sayYes(RONDU)
 
-        assertWaits(does { assertTrue(takeBackMove(entries(FRIEND).single())) }, RONDU)
-        assertEquals(What.TakeBack, onlyChange(RONDU).what)
-        assertEquals(listOf(400L, 0L, 100L), balances())
-        sayYes(RONDU)
+        assertDone { assertTrue(takeBackMove(entries(FRIEND).single())) }
+        assertEquals(What.TakeBack, toSend(RONDU).last().what)
         assertEquals(listOf(500L, 0L, 0L), balances())
 
         clock += DAY
-        val takenBack = entries(FRIEND).last()
-        assertWaits(does { rollbackTo(FRIEND, takenBack.timestamp) }, RONDU)
-        assertEquals(What.PutBack, onlyChange(RONDU).what)
-        sayYes(RONDU)
+        send(RONDU)
+        val takenBack = last(FRIEND)
+        assertDone { rollbackTo(FRIEND, takenBack.timestamp) }
+        assertEquals(What.PutBack, toSend(RONDU).last().what)
         assertEquals(listOf(400L, 0L, 100L), balances())
 
-        assertWaits(does { deleteTransaction(entries(FRIEND).first()) }, RONDU)
-        assertEquals(listOf(400L, 0L, 100L), balances())
-        sayYes(RONDU)
+        send(RONDU)
+        assertDone { deleteTransaction(entries(FRIEND).first()) }
         assertEquals(listOf(500L, 0L, 0L), balances())
         assertEquals("nothing of it is left on either", listOf(1, 0), listOf(entries(RONDU).size, entries(FRIEND).size))
+        assertEquals("all three acts go from theirs", 3, toSend(RONDU).single().lines.size)
+        val first = toSend(RONDU).single().lines.first().uid
+        theyDispute(RONDU, first, whole = false)
+        assertEquals("and come back while they say it shouldn't have been deleted", listOf(400L, 0L, 100L), balances())
+        assertEquals(listOf(4, 3), listOf(entries(RONDU).size, entries(FRIEND).size))
+    }
+
+    @Test
+    fun whileAMoveIsDisputedNothingElseCanBeDoneWithIt() {
+        connect(RONDU, both = listOf(row("a", 500)))
+        move(RONDU, FRIEND, 100)
+        assertDone { takeBackMove(entries(FRIEND).single()) }
+        val (moved, takenBack) = entries(RONDU).filter { it.moveId.isNotEmpty() }
+        theyDispute(RONDU, takenBack.uid)
+        assertEquals(listOf(400L, 0L, 100L), balances())
+        assertRefused(Refusal.Disputed, RONDU) { takeBackMove(moved) }
+        assertRefused(Refusal.Disputed, RONDU) { deleteTransaction(moved) }
+        assertRefused(Refusal.Disputed, FRIEND) { clearTransactions(FRIEND) }
+        assertEquals(Outcome.Done, home.run { home.gate.withdraw(RONDU, takenBack.uid) })
+        assertEquals(listOf(400L, 0L, 100L), balances())
+        assertDone { takeBackMove(moved) }
+        assertEquals(listOf(500L, 0L, 0L), balances())
     }
 
     /** A move taken back, and then the other person in it deleted: two halves with no other half. */
     private fun leftOfAMove() {
         connect(RONDU, both = listOf(row("a", 500)))
         move(RONDU, FRIEND, 100)
-        sayYes(RONDU)
         clock += DAY
         does { takeBackMove(entries(FRIEND).single()) }
-        sayYes(RONDU)
+        send(RONDU)
         does { deletePerson(home.people.getPersonNow(FRIEND)!!) }
         assertEquals(2, entries(RONDU).count { it.moveId.isNotEmpty() })
     }
@@ -426,16 +464,14 @@ abstract class GateChecks {
     @Test
     fun whatIsLeftOfAMoveStopsPassingForOneWhenHalfOfItIsDeleted() {
         leftOfAMove()
-        assertWaits(does { deleteTransaction(entries(RONDU).first { it.moveId.isNotEmpty() }) }, RONDU)
-        sayYes(RONDU)
+        assertDone { deleteTransaction(entries(RONDU).first { it.moveId.isNotEmpty() }) }
         assertEquals(listOf("", ""), entries(RONDU).map { it.moveId })
     }
 
     @Test
     fun andWhenHalfOfItIsReversed() {
         leftOfAMove()
-        assertWaits(does { rollbackTo(RONDU, entries(RONDU).last().timestamp) }, RONDU)
-        sayYes(RONDU)
+        assertDone { rollbackTo(RONDU, last(RONDU).timestamp) }
         assertEquals(400L, balance(RONDU))
         assertTrue(entries(RONDU).all { it.moveId.isEmpty() })
     }
@@ -444,58 +480,34 @@ abstract class GateChecks {
     fun ofHalfAMoveOnlyTheNoteCanBeChanged() {
         connect(RONDU, both = listOf(row("a", 500)))
         move(RONDU, FRIEND, 100)
-        sayYes(RONDU)
-        val half = entries(RONDU).last()
-        does { editTransaction(half.copy(amountMinor = -900, note = "For the auto")) }
-        sayYes(RONDU)
-        assertEquals(-100L to "For the auto", entries(RONDU).last().let { it.amountMinor to it.note })
+        send(RONDU)
+        val half = last(RONDU)
+        assertDone { editTransaction(half.copy(amountMinor = -900, note = "For the auto")) }
+        assertEquals(-100L to "For the auto", last(RONDU).let { it.amountMinor to it.note })
+        assertEquals(listOf(Line.Edit(half.uid, -100, null, "For the auto")), toSend(RONDU).single().lines)
     }
 
     @Test
-    fun norOfTheHalfThatSomeoneElsesMoveLeftHere() {
-        connect(RONDU, both = listOf(row("a", 500).copy(kind = Kind.Move, fromPeer = true)))
+    fun andOfTheHalfThatSomeoneElsesMoveLeftHereOnlyYourOwnWords() {
+        connect(RONDU, both = listOf(row("a", 500).copy(kind = Kind.Move, fromPeer = true)), maker = By.Them)
         val half = entries(RONDU).single()
-        assertEquals("the amount stays theirs", Outcome.Done, does { editTransaction(half.copy(amountMinor = 900)) })
-        assertEquals(500L, balance(RONDU))
-        assertWaits(does { editTransaction(half.copy(amountMinor = 900, note = "For the auto")) }, RONDU)
-        assertEquals(500L, onlyChange(RONDU).lines.single().amountMinor)
+        assertRefused(Refusal.HalfOfMove, RONDU) { editTransaction(half.copy(amountMinor = 900)) }
+        assertRefused(Refusal.HalfOfMove, RONDU) { deleteTransaction(half) }
+        assertDone { editTransaction(half.copy(note = "For the auto")) }
+        assertEquals(500L to "For the auto", last(RONDU).let { it.amountMinor to it.note })
+        assertTrue("nobody else hears of it", side(RONDU).outbox.isEmpty())
     }
 
     @Test
     fun aNoteThatSaysMoreThanTheyWereToldStaysHere() {
         connect(RONDU, both = listOf(row("a", 500)))
         move(RONDU, FRIEND, 100, mapOf(RONDU to "Moved to someone else"))
-        sayYes(RONDU)
-        val half = entries(RONDU).last()
-        assertEquals("Moved to Friend", half.note)
-        assertEquals(Outcome.Done, does { editTransaction(half.copy(note = "Moved to Friend for the auto")) })
-        assertEquals("Moved to Friend for the auto", entries(RONDU).last().note)
-        assertTrue(side(RONDU).outbox.isEmpty())
-    }
-
-    @Test
-    fun aSecondMoveCanBeMadeWhileTheFirstOneWaits() {
-        connect(RONDU, both = listOf(row("a", 500)))
-        move(RONDU, FRIEND, 400)
-        assertWaits(move(RONDU, FRIEND, 300), RONDU)
-        sayYes(RONDU)
-        assertEquals("the amounts are what was typed", listOf(-200L, 0L, 700L), balances())
-    }
-
-    @Test
-    fun theirHalfOfAMoveYouMadeGoesWithTheOthersYesToo() {
-        connect(RONDU, both = listOf(row("a", 500)))
-        connect(SASTI)
-        move(RONDU, SASTI, 100)
-        sayYes(RONDU)
-        sayYes(SASTI)
-        val half = side(RONDU).entries.values.single { it.kind == Kind.Move }
-        theySay(RONDU, Op.Change("x1", What.Delete, listOf(Line.Remove(half.uid, half.version))))
-        assertEquals(Outcome.Done, home.run { home.gate.approve(RONDU, setOf("x1")) })
-        assertEquals(listOf(400L, 100L, 0L), balances())
         send(RONDU)
-        sayYes(SASTI)
-        assertEquals(listOf(500L, 0L, 0L), balances())
+        val half = last(RONDU)
+        assertEquals("Moved to Friend", half.note)
+        assertDone { editTransaction(half.copy(note = "Moved to Friend for the auto")) }
+        assertEquals("Moved to Friend for the auto", last(RONDU).note)
+        assertTrue(side(RONDU).outbox.isEmpty())
     }
 
     // --- Move to your ledger ---------------------------------------------------------------------
@@ -514,81 +526,46 @@ abstract class GateChecks {
     private fun paidInGoa() = home.run { home.groups.expensesNow(GOA) }.filter { it.isSettlement }.associate { it.paidByPersonId to it.amountMinor }
 
     @Test
-    fun theGroupIsPaidWhenTheEntryLandsNotBefore() {
+    fun theGroupIsPaidAndTheEntryCountsAtOnce() {
         connect(RONDU)
         goa()
         val receipt = moveGoa(RONDU, SASTI, FRIEND)!!
-        assertEquals(listOf(0L, 100L, 100L), balances())
-        assertEquals(mapOf(SASTI to 100L, FRIEND to 100L), paidInGoa())
-        assertEquals(listOf(2, 2, 1), listOf(receipt.expenseIds.size, receipt.entryUids.size, receipt.waiting.size))
-        assertNull("his part waits already, so it can't go twice", moveGoa(RONDU))
-        sayYes(RONDU)
         assertEquals(listOf(100L, 100L, 100L), balances())
-        assertEquals("From Goa", entries(RONDU).single().note)
+        assertEquals(mapOf(RONDU to 100L, SASTI to 100L, FRIEND to 100L), paidInGoa())
+        assertEquals(listOf(3, 3), listOf(receipt.expenseIds.size, receipt.entryUids.size))
+        assertEquals("From Goa", (toSend(RONDU).single().lines.single() as Line.Put).note)
+        assertNull("nothing is left to move", moveGoa(RONDU))
+    }
+
+    @Test
+    fun theDebtIsBackInTheGroupOnceADisputedEntryIsWithdrawn() {
+        connect(RONDU)
+        goa()
+        moveGoa(RONDU, SASTI, FRIEND)
+        val entry = last(RONDU).uid
+        theyDispute(RONDU, entry)
+        assertEquals("until then it is in neither", listOf(0L, 100L), listOf(balance(RONDU), paidInGoa()[RONDU]))
+        assertEquals(Outcome.Done, home.run { home.gate.withdraw(RONDU, entry) })
+        assertEquals(listOf(0L, null), listOf(balance(RONDU), paidInGoa()[RONDU]))
+        assertNotNull("and it can be moved again", moveGoa(RONDU))
         assertEquals(mapOf(RONDU to 100L, SASTI to 100L, FRIEND to 100L), paidInGoa())
     }
 
     @Test
-    fun afterANoTheDebtIsStillInTheGroup() {
-        connect(RONDU)
-        goa()
-        moveGoa(RONDU, SASTI, FRIEND)
-        sayNo(RONDU)
-        assertEquals(0L, balance(RONDU))
-        assertEquals(null, paidInGoa()[RONDU])
-        assertNotNull("and it can be moved again", moveGoa(RONDU))
-    }
-
-    @Test
-    fun undoTakesBackWhatCountsAndWithdrawsWhatWaits() {
-        connect(RONDU)
-        goa()
-        val receipt = moveGoa(RONDU, SASTI, FRIEND)!!
-        home.run { home.trips.undoMove(receipt) }
-        assertEquals(listOf(0L, 0L, 0L), balances())
-        assertEquals(emptyMap<Long, Long>(), paidInGoa())
-        assertEquals(0, waiting(RONDU).size)
-        assertTrue("it was never sent, so there is nothing to say", side(RONDU).outbox.isEmpty())
-    }
-
-    @Test
-    fun theGroupIsPaidWhenTheirOwnEntryTurnsOutToBeTheSameOne() {
-        for (known in listOf(false, true)) {
-            connect(if (known) SASTI else RONDU)
-            if (!known) goa()
-            val person = if (known) SASTI else RONDU
-            moveGoa(*(if (known) longArrayOf(SASTI, FRIEND) else longArrayOf(RONDU, SASTI, FRIEND)))
-            // Whether or not they have heard of this phone's entry by the time it is dropped for theirs.
-            if (known) send(person)
-            val mine = onlyChange(person).id
-            theySayOnly(person, Op.Change("x$person", What.Add, listOf(Line.Put("theirs", 0, -100, clock, "Goa hotel"))))
-            step { it.sayTheSame(channels.getValue(person), keep = "x$person", drop = mine, around) }
-            assertNull(paidInGoa()[person])
-            send(person)
-            assertEquals(listOf("Goa hotel" to 100L), entries(person).map { it.note to it.amountMinor })
-            assertEquals(100L, paidInGoa()[person])
-            if (!known) home.run { undoTheRest() }
+    fun undoTakesBackWhatWasMovedWhetherItHasGoneOrIsDisputed() {
+        for (way in 0..2) {
+            everyoneIsInTheLedger()
+            connect(RONDU)
+            goa()
+            val receipt = moveGoa(RONDU, SASTI, FRIEND)!!
+            if (way >= 1) send(RONDU)
+            if (way == 2) theyDispute(RONDU, last(RONDU).uid)
+            home.run { home.trips.undoMove(receipt) }
+            assertEquals("way $way", listOf(0L, 0L, 0L), balances())
+            assertEquals(emptyMap<Long, Long>(), paidInGoa())
+            assertEquals(listOf(emptyList(), listOf(What.Delete), listOf(What.Withdraw))[way], toSend(RONDU).map { it.what })
+            theirCount.clear()
         }
-    }
-
-    /** Puts Sasti's and the friend's part back in the group, for the second half of the test. */
-    private suspend fun undoTheRest() {
-        home.groups.deleteExpenses(home.groups.expensesNow(GOA).filter { it.isSettlement && it.paidByPersonId != RONDU }.map { it.id })
-        home.people.deleteTransactionsForPerson(SASTI)
-        home.people.deleteTransactionsForPerson(FRIEND)
-    }
-
-    @Test
-    fun theGroupIsPaidWhenYouKeepWhatWasWaitingAfterTheConnectionWent() {
-        connect(RONDU)
-        goa()
-        moveGoa(RONDU, SASTI, FRIEND)
-        send(RONDU)
-        step { it.remove("r", around) }
-        send(RONDU)
-        assertEquals(listOf(0L, null), listOf(balance(RONDU), paidInGoa()[RONDU]))
-        step { phone -> phone.with(phone.sides.getValue("r").let { s -> s.keepLeftWaiting(s.leftWaiting().map { it.id }.toSet()) }) }
-        assertEquals(listOf(100L, 100L), listOf(balance(RONDU), paidInGoa()[RONDU]))
     }
 
     // --- What is blocked, and what is local --------------------------------------------------------
@@ -604,61 +581,79 @@ abstract class GateChecks {
     }
 
     @Test
-    fun norForSomeoneWhoseHalfOfAMoveIsWaiting() {
+    fun norForSomeoneWhoseHalfOfAMoveIsDisputed() {
         connect(RONDU, both = listOf(row("a", 500)))
         home.run { home.ledger.recordEntries(listOf(entry(FRIEND, 50))) }
         move(RONDU, FRIEND, 100)
-        assertRefused(Refusal.NotWhileConnected, FRIEND) { clearTransactions(FRIEND) }
-        sayNo(RONDU)
-        assertEquals(Outcome.Done, does { clearTransactions(FRIEND) })
-        assertEquals("Opening balance", entries(FRIEND).single().note)
+        val half = last(RONDU).uid
+        theyDispute(RONDU, half)
+        assertRefused(Refusal.Disputed, FRIEND) { clearTransactions(FRIEND) }
+        theyAccept(RONDU, half)
+        assertDone { clearTransactions(FRIEND) }
+        assertEquals(listOf("Opening balance" to 150L), entries(FRIEND).map { it.note to it.amountMinor })
     }
 
     @Test
-    fun aNameIsOnlyYoursSoItChangesAtOnce() {
+    fun aNameIsOnlyYoursSoNobodyHearsOfIt() {
         connect(RONDU)
-        assertEquals(Outcome.Done, does { updatePerson(home.people.getPersonNow(RONDU)!!.copy(name = "Ronnie")) })
+        assertDone { updatePerson(home.people.getPersonNow(RONDU)!!.copy(name = "Ronnie")) }
         assertEquals("Ronnie", home.run { home.people.getPersonNow(RONDU)!! }.name)
         assertTrue(side(RONDU).outbox.isEmpty())
     }
 
-    // --- Deleting a person -------------------------------------------------------------------------
+    // --- Deleting a person, and removing a connection --------------------------------------------------
 
-    private fun delete(person: Long) = does { deletePerson(home.people.getPersonNow(person)!!) }
+    private fun delete(person: Long) = assertDone { deletePerson(home.people.getPersonNow(person)!!) }
 
     @Test
     fun deletingSomeoneEndsTheConnectionAndAsksNobody() {
         connect(RONDU, both = listOf(row("a", 500)))
         does { recordEntries(listOf(entry(RONDU, 100))) }
-        assertEquals(Outcome.Done, delete(RONDU))
-        assertEquals("what was never sent isn't sent now", listOf<Op>(Op.Leave), side(RONDU).outbox.map { it.op })
+        delete(RONDU)
+        assertEquals("what was recorded first still goes first", Op.Leave, side(RONDU).outbox.last().op)
         assertEquals(emptyList<Transaction>(), entries(RONDU))
         send(RONDU)
         assertEquals(Stage.Left, side(RONDU).stage)
     }
 
     @Test
-    fun aYesThatWasOnItsWayWhenTheyWereDeletedDoesntLandOnTheOtherPerson() {
+    fun whatArrivesForSomeoneWhoWasDeletedIsWrittenNowhere() {
         connect(RONDU, both = listOf(row("a", 500)))
         move(RONDU, FRIEND, 100)
         send(RONDU)
-        val id = onlyChange(RONDU).id
         delete(RONDU)
-        theySay(RONDU, Op.Answer(yes = listOf(id)))
-        assertEquals("half a move would be a debt from nowhere", listOf(0L, 0L, 0L), balances())
+        theySay(RONDU, Op.Change("late", What.Add, side(RONDU).cursor, listOf(Line.Put("b", 900, clock, "Chai"))))
+        assertEquals("and the friend's half stays, as it would without a connection", listOf(0L, 0L, 100L), balances())
         assertEquals(Stage.Left, side(RONDU).stage)
     }
 
     @Test
-    fun aMoveWaitingWithSomeoneWhoIsDeletedIsWithdrawnFromTheOthers() {
+    fun theOtherHalfOfAMoveCountsAgainWhenWhoeverDisputedItIsDeleted() {
         connect(RONDU, both = listOf(row("a", 500)))
         move(RONDU, FRIEND, 100)
-        send(RONDU)
-        delete(FRIEND)
-        assertEquals(listOf(Op.Withdraw(onlyChange(RONDU).id)), side(RONDU).outbox.map { it.op })
-        send(RONDU)
-        assertEquals(ChangeState.Withdrawn, side(RONDU).changes.values.single().state)
-        assertEquals(500L, balance(RONDU))
+        theyDispute(RONDU, last(RONDU).uid)
+        assertEquals(listOf(500L, 0L, 0L), balances())
+        delete(RONDU)
+        assertEquals(listOf(0L, 0L, 100L), balances())
+    }
+
+    @Test
+    fun whatIsStillDisputedAfterTheConnectionWentIsCountedOrDeletedHere() {
+        for (count in listOf(true, false)) {
+            everyoneIsInTheLedger()
+            connect(RONDU, both = listOf(row("a", 500)))
+            theyRecord(RONDU, "b", 900)
+            home.run { home.gate.dispute(RONDU, "b", whole = true) }
+            step { it.remove("r", around) }
+            send(RONDU)
+            assertEquals(Stage.Left, side(RONDU).stage)
+            assertEquals(500L, balance(RONDU))
+            assertRefused(Refusal.Disputed, RONDU) { clearTransactions(RONDU) }
+            assertEquals(Outcome.Done, home.run { home.gate.settleHere(RONDU, "b", count) })
+            assertEquals(if (count) -400L else 500L, balance(RONDU))
+            assertDone { clearTransactions(RONDU) }
+            theirCount.clear()
+        }
     }
 
     @Test

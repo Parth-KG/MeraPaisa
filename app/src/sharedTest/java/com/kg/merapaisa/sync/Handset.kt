@@ -9,6 +9,7 @@ import com.kg.merapaisa.sync.relay.RelayClient
 import com.kg.merapaisa.sync.rules.Side
 import com.kg.merapaisa.sync.rules.Surroundings
 import com.kg.merapaisa.sync.rules.greet
+import com.kg.merapaisa.sync.rules.toAnswer
 import com.kg.merapaisa.sync.rules.with
 import com.kg.merapaisa.sync.store.ChannelRow
 import com.kg.merapaisa.sync.store.SyncDao
@@ -41,7 +42,7 @@ class Handset(val name: String, val home: Home, val dao: SyncDao, private val ne
 
     fun side(personId: Long): Side = home.load().sideOf(personId)!!
 
-    fun approveAll(personId: Long) = home.run { home.gate.approve(personId, side(personId).changes.values.filter { !it.mine && it.open }.map { it.id }.toSet()) }
+    fun approveAll(personId: Long) = home.run { home.gate.approve(personId, side(personId).toAnswer().map { it.id }.toSet()) }
 
     override fun toString() = name
 }

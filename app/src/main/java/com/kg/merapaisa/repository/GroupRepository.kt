@@ -31,7 +31,7 @@ class GroupRepository(
     private val groupDao: GroupDao,
     private val personDao: PersonDao,
     private val notifier: LedgerChangeNotifier = LedgerChangeNotifier.None,
-    /** Move to your ledger goes through this: for someone connected, both sides of it wait for their yes. */
+    /** Move to your ledger goes through this: for someone connected, both sides of it stop counting while they dispute it. */
     private val gate: Gate? = null
 ) {
 
@@ -222,10 +222,10 @@ class GroupRepository(
      */
     suspend fun moveToLedger(groupId: Long, groupName: String, lines: List<MoveLine>): MoveReceipt? {
         val selfId = self().id
-        val move: suspend (Set<Long>) -> MoveReceipt? = { waiting ->
-            groupDao.moveToLedger(groupId, selfId, lines, "From ${groupName.trim()}", System.currentTimeMillis(), waiting)
+        val move: suspend () -> MoveReceipt? = {
+            groupDao.moveToLedger(groupId, selfId, lines, "From ${groupName.trim()}", System.currentTimeMillis())
         }
-        val receipt = if (gate == null) move(emptySet()) else gate.moveToLedger(groupId, lines, move)
+        val receipt = if (gate == null) move() else gate.moveToLedger(groupId, lines, move)
         if (receipt != null) notifier.onLedgerChanged()
         return receipt
     }

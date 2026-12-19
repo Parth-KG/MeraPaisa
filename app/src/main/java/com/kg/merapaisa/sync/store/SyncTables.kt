@@ -9,7 +9,7 @@ import com.kg.merapaisa.data.Person
 /*
  * What this phone keeps about the people it is connected with. Every table here is empty until the
  * first connection, and none of them is ever added up: a balance is the sum of `transactions`, and
- * something still waiting for a yes is here instead, where no total can reach it.
+ * a disputed entry is here instead, where no total can reach it.
  *
  * What the words mean is in `sync/rules`.
  */
@@ -47,6 +47,11 @@ data class ChannelRow(
     val tallies: String = "",
     val wantsCompare: Boolean = false,
     val comparedAt: Long = 0,
+    /** The last message in which each person settled or undid a stretch of the history. */
+    val squaredByMe: Long = 0,
+    val squaredByThem: Long = 0,
+    /** Entries changed here that the other phone may not have heard of when the two compare, as JSON. */
+    val fresh: String = "",
     /** A message came that only a later version of the app can read, so everything after it waits. */
     val newer: Boolean = false,
     val notify: Boolean = true,
@@ -54,7 +59,7 @@ data class ChannelRow(
     val lastHeardAt: Long = 0
 )
 
-/** One entry both phones count, as they agreed it. */
+/** One entry both phones have, after the last message about it. Deleted ones stay, to be disputed. */
 @Entity(
     tableName = "sync_entries",
     primaryKeys = ["channelId", "uid"],
@@ -66,15 +71,73 @@ data class SharedEntryRow(
     val uid: String,
     /** The uid of this phone's own row for it, which differs where two people had typed the same debt. */
     val localUid: String,
-    val version: Int,
-    val amountMinor: Long,
-    /** The words the other phone has. This phone's row may say more, as both halves of a move do. */
-    val note: String,
     val kind: String,
-    /** For half of a move: whether this phone has the other half, and so gathers everyone's yes. */
-    val hub: Boolean,
-    /** Kept after a delete, so a late message about it isn't taken for something new. */
-    val deleted: Boolean
+    /** Who recorded it. */
+    val maker: String,
+    /** What it is, and what it was before the last change, each as JSON. */
+    val version: String,
+    val before: String,
+    val dispute: String,
+    /** Changed by its maker since it was disputed, and waiting to be accepted. */
+    val fixed: Boolean,
+    /** For half of a move: whether it counts, as the phone that made the move says. Null until it does. */
+    val held: Boolean?,
+    val touchedByMe: Long,
+    val touchedByThem: Long,
+    /** For half of a move made here: which turn of it this is. The other half has the same. */
+    val turn: String,
+    /** The line that closed what only this phone counts, beside a Settle up or a Reverse, and what it closed. */
+    val closing: String,
+    val closes: String,
+    /** What Move to your ledger wrote in the group, as JSON. */
+    val payment: String
+)
+
+/** An entry that a comparing left over, or that was offered again, until the other person answers. */
+@Entity(
+    tableName = "sync_offers",
+    primaryKeys = ["channelId", "offerId"],
+    foreignKeys = [ForeignKey(ChannelRow::class, ["channelId"], ["channelId"], onDelete = ForeignKey.CASCADE)]
+)
+data class OfferRow(
+    val channelId: String,
+    val offerId: String,
+    val mine: Boolean,
+    /** What both phones call the entry. */
+    val uid: String,
+    /** This phone's row for it, as JSON. */
+    val row: String,
+    val words: String,
+    val state: String,
+    val seq: Long
+)
+
+/** Something this person did that came to nothing, because the other one was first. Kept until they have read it. */
+@Entity(
+    tableName = "sync_undone",
+    primaryKeys = ["channelId", "changeId"],
+    foreignKeys = [ForeignKey(ChannelRow::class, ["channelId"], ["channelId"], onDelete = ForeignKey.CASCADE)]
+)
+data class UndoneRow(
+    val channelId: String,
+    val changeId: String,
+    val what: String,
+    val uid: String,
+    val at: Long
+)
+
+/** Half of a move with someone whose phone doesn't have it, out of the ledger while the other half is disputed. */
+@Entity(
+    tableName = "sync_aside",
+    indices = [Index("personId")],
+    foreignKeys = [ForeignKey(Person::class, ["id"], ["personId"], onDelete = ForeignKey.CASCADE)]
+)
+data class AsideRow(
+    @PrimaryKey
+    val turn: String,
+    val personId: Long,
+    /** The row, as JSON. */
+    val row: String
 )
 
 /**
@@ -93,64 +156,6 @@ data class MarkRow(
     val mark: String,
     /** What both phones call it, where that isn't its own uid. Otherwise empty. */
     val name: String
-)
-
-/** A change waiting for a yes, or how it ended, for one connection. A move has one row for each. */
-@Entity(
-    tableName = "sync_changes",
-    primaryKeys = ["changeId", "channelId"],
-    indices = [Index("channelId")],
-    foreignKeys = [ForeignKey(ChannelRow::class, ["channelId"], ["channelId"], onDelete = ForeignKey.CASCADE)]
-)
-data class ChangeRow(
-    val changeId: String,
-    val channelId: String,
-    val what: String,
-    val mine: Boolean,
-    val state: String,
-    /** Whose phone has the last word once everyone has answered. Empty when the answer is the last word. */
-    val decider: String,
-    /** How many more people have to say yes. */
-    val others: Int,
-    /** The entries a Reverse cancels, and the version of each, as JSON. */
-    val covers: String,
-    /** Its place in the relay's order, or 0 until the relay has numbered it. */
-    val seq: Long,
-    val createdAt: Long,
-    val endedAt: Long = 0
-)
-
-/** One entry a change would write or delete. Lines with no channel are for this phone alone. */
-@Entity(
-    tableName = "sync_change_lines",
-    primaryKeys = ["changeId", "channelId", "line"],
-    indices = [Index("personId")],
-    foreignKeys = [ForeignKey(Person::class, ["id"], ["personId"], onDelete = ForeignKey.CASCADE)]
-)
-data class ChangeLineRow(
-    val changeId: String,
-    /** Empty for someone who isn't connected, whose half of a move waits with the rest. */
-    val channelId: String,
-    val line: Int,
-    val personId: Long?,
-    /** What both phones call it, and the uid of this phone's own row for it. */
-    val uid: String,
-    val localUid: String,
-    val baseVersion: Int,
-    val remove: Boolean,
-    /** Closes what only this phone counts, beside a Reverse. The other phone never hears of it. */
-    val closing: Boolean = false,
-    val amountMinor: Long,
-    /** Null where the change leaves the time or the words alone. */
-    val timestamp: Long?,
-    /** This phone's words, and the words the other phone gets. They differ only for a move. */
-    val note: String?,
-    val sentNote: String?,
-    val kind: String,
-    val moveId: String = "",
-    val paidByUpi: Boolean = false,
-    /** What Move to your ledger writes in the group once it is approved, as JSON. */
-    val groupPayment: String = ""
 )
 
 /** A history sent or received in parts, while two phones compare what they have. */
@@ -181,6 +186,10 @@ data class OutboxRow(
     val channelId: String,
     val envelopeId: String,
     val body: String,
+    /** What only this phone knows about it, as JSON: its own rows for the entries in it, and what goes with them. */
+    val own: String = "",
+    /** What it does is in [SharedEntryRow] already, so it only has to be sent. */
+    val taken: Boolean = false,
     /** Something the other person should hear about now. */
     val urgent: Boolean,
     /** Its number and what was counted then, given before it is first sent and kept for every try. */

@@ -123,12 +123,19 @@ class MatchingTest {
 
     @Test
     fun `it looks like the same only when both are new, plain and near`() {
-        val mine = ChangeLine("a", amountMinor = 500, timestamp = noon)
-        assertTrue(looksLikeTheSame(mine, mine.copy(uid = "b", timestamp = noon + 2 * hour)))
-        assertFalse(looksLikeTheSame(mine, mine.copy(amountMinor = -500)))
-        assertFalse(looksLikeTheSame(mine, mine.copy(timestamp = noon + 49 * hour)))
-        assertFalse(looksLikeTheSame(mine, mine.copy(kind = Kind.Move)))
-        assertFalse(looksLikeTheSame(mine, mine.copy(base = 1)))
-        assertFalse(looksLikeTheSame(mine, mine.copy(remove = true)))
+        fun shared(by: By, amount: Long = 500, at: Long = noon, kind: Kind = Kind.Plain, dispute: Dispute = Dispute.None): Shared {
+            val row = Row("$by", amount, at, "", kind)
+            return Shared("$by", "$by", kind, by, Version(by, 1, row), dispute = dispute)
+        }
+        fun same(mine: Shared, theirs: Shared) = Side("c", 1, inviter = true, agreed = Agreed(listOf(mine, theirs).associateBy { it.uid })).sameAs(theirs) != null
+
+        val mine = shared(By.Me)
+        assertTrue(same(mine, shared(By.Them, at = noon + 2 * hour)))
+        assertFalse(same(mine, shared(By.Them, amount = -500)))
+        assertFalse(same(mine, shared(By.Them, at = noon + 49 * hour)))
+        assertFalse(same(mine, shared(By.Them, kind = Kind.Move)))
+        assertFalse(same(mine, shared(By.Nobody)))
+        assertFalse(same(mine, shared(By.Them, dispute = Dispute.Entry)))
+        assertFalse(same(shared(By.Me, dispute = Dispute.Entry), shared(By.Them)))
     }
 }

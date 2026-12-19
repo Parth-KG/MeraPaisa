@@ -48,23 +48,32 @@ interface SyncDao {
     @Query("DELETE FROM sync_marks WHERE channelId = :channelId AND localUid = :localUid")
     suspend fun deleteMark(channelId: String, localUid: String)
 
-    @Query("SELECT * FROM sync_changes ORDER BY createdAt ASC, seq ASC, rowid ASC")
-    suspend fun changes(): List<ChangeRow>
+    @Query("SELECT * FROM sync_offers ORDER BY seq ASC, rowid ASC")
+    suspend fun offers(): List<OfferRow>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun putChanges(changes: List<ChangeRow>)
+    suspend fun putOffers(offers: List<OfferRow>)
 
-    @Query("DELETE FROM sync_changes WHERE channelId = :channelId AND changeId = :changeId")
-    suspend fun deleteChange(channelId: String, changeId: String)
+    @Query("DELETE FROM sync_offers WHERE channelId = :channelId AND offerId = :offerId")
+    suspend fun deleteOffer(channelId: String, offerId: String)
 
-    @Query("SELECT * FROM sync_change_lines ORDER BY changeId ASC, channelId ASC, line ASC")
-    suspend fun lines(): List<ChangeLineRow>
+    @Query("SELECT * FROM sync_undone ORDER BY at ASC, rowid ASC")
+    suspend fun undone(): List<UndoneRow>
 
-    @Insert
-    suspend fun insertLines(lines: List<ChangeLineRow>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putUndone(undone: List<UndoneRow>)
 
-    @Query("DELETE FROM sync_change_lines WHERE channelId = :channelId AND changeId = :changeId")
-    suspend fun deleteLines(channelId: String, changeId: String)
+    @Query("DELETE FROM sync_undone WHERE channelId = :channelId AND changeId = :changeId")
+    suspend fun deleteUndone(channelId: String, changeId: String)
+
+    @Query("SELECT * FROM sync_aside")
+    suspend fun aside(): List<AsideRow>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putAside(halves: List<AsideRow>)
+
+    @Query("DELETE FROM sync_aside WHERE turn = :turn")
+    suspend fun deleteAside(turn: String)
 
     @Query("SELECT * FROM sync_history ORDER BY channelId ASC, part ASC")
     suspend fun history(): List<HistoryPartRow>
@@ -88,8 +97,8 @@ interface SyncDao {
     @Insert
     suspend fun insertOutbox(messages: List<OutboxRow>)
 
-    @Query("UPDATE sync_outbox SET number = :number, tally = :tally WHERE envelopeId = :envelopeId")
-    suspend fun numberOutbox(envelopeId: String, number: Long, tally: String)
+    @Query("UPDATE sync_outbox SET body = :body, own = :own, taken = :taken, number = :number, tally = :tally WHERE envelopeId = :envelopeId")
+    suspend fun changeOutbox(envelopeId: String, body: String, own: String, taken: Boolean, number: Long, tally: String)
 
     @Query("DELETE FROM sync_outbox WHERE envelopeId = :envelopeId")
     suspend fun deleteOutbox(envelopeId: String)

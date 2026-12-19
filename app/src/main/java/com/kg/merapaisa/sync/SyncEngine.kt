@@ -16,9 +16,10 @@ import com.kg.merapaisa.sync.rules.Side
 import com.kg.merapaisa.sync.rules.Surroundings
 import com.kg.merapaisa.sync.rules.caughtUp
 import com.kg.merapaisa.sync.rules.compareIfNeeded
-import com.kg.merapaisa.sync.rules.leftWaiting
+import com.kg.merapaisa.sync.rules.hasToSend
 import com.kg.merapaisa.sync.rules.receive
 import com.kg.merapaisa.sync.rules.stamped
+import com.kg.merapaisa.sync.rules.toSend
 import com.kg.merapaisa.sync.rules.updated
 import com.kg.merapaisa.sync.rules.waitForUpdate
 import com.kg.merapaisa.sync.rules.with
@@ -135,7 +136,7 @@ class SyncEngine(
             val answer = relay.sync(open.associateWith { phone.sides.getValue(it).cursor })
             stuck += take(answer, boxes)
             leaveTheEnded()
-            val waiting = dao.outbox().map { it.channelId }.any { it in boxes && it !in full && it !in stuck }
+            val waiting = book.transaction { book.load() }.sides.values.any { it.hasToSend && it.channelId in boxes && it.channelId !in full && it.channelId !in stuck }
             if (!answer.more && !waiting) return
         }
     }
@@ -170,7 +171,7 @@ class SyncEngine(
     private fun Device.batches(side: Side, box: ChannelBox): List<List<Posting>> {
         val batches = ArrayList<MutableList<Posting>>()
         var size = 0
-        for (out in side.outbox) {
+        for (out in side.toSend) {
             val sealed = box.seal(encodeMessage(Message(out.number, out.tally, out.op)), keys)
                 ?: error("${out.op::class.simpleName} is longer than the rules allow")
             if (batches.isEmpty() || batches.last().size == MAX_MESSAGES || size + sealed.length > MAX_POST_CHARS) {
@@ -234,11 +235,11 @@ class SyncEngine(
         }
     }
 
-    /** The relay has nothing more for this connection, so its key goes. What its owner is still to be asked stays. */
+    /** The relay has nothing more for this connection, so its key goes. An entry that is still disputed stays. */
     private suspend fun over(id: String) = book.transaction {
         val row = dao.channel(id) ?: return@transaction
         val side = book.load().sides.getValue(id)
-        if (side.endedHere && side.leftWaiting().isEmpty()) dao.deleteChannel(id) else dao.updateChannel(row.copy(wrappedKey = ""))
+        if (side.endedHere && side.agreed.entries.isEmpty() && side.undone.isEmpty()) dao.deleteChannel(id) else dao.updateChannel(row.copy(wrappedKey = ""))
     }
 
     private suspend fun change(rule: (Phone) -> Phone): Phone {

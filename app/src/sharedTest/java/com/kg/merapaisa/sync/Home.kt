@@ -46,7 +46,7 @@ class Home(
 
     fun load(): Phone = run { book.transaction { book.load() } }
 
-    /** Every entry as it would be after [step] if nobody had to approve anything. None of it is kept. */
+    /** Every entry as it would be after [step] if nobody were connected. None of it is kept. */
     fun without(step: suspend PersonRepository.() -> Unit): List<Transaction> = run {
         try {
             book.transaction {
@@ -89,12 +89,12 @@ class CheckedBook(private val kept: Book) : Book by kept {
     }
 
     private fun firstDifference(wanted: Phone, stored: Phone): String {
-        if (wanted.loose != stored.loose) return "loose ${wanted.loose}\nis ${stored.loose}"
+        if (wanted.aside != stored.aside) return "aside ${wanted.aside}\nis ${stored.aside}"
         for ((person, rows) in wanted.ledgers) if (stored.ledgers[person] != rows) return "ledger $person $rows\nis ${stored.ledgers[person]}"
         for ((id, side) in wanted.sides) {
             val now = stored.sides[id] ?: return "$id is gone"
             if (side.rows != now.rows) return "rows of $id ${side.rows.values - now.rows.values.toSet()}\nis ${now.rows.values - side.rows.values.toSet()}"
-            if (side.changes != now.changes) return "changes of $id ${side.changes.values - now.changes.values.toSet()}\nis ${now.changes.values - side.changes.values.toSet()}"
+            if (side.agreed != now.agreed) return "agreed on $id ${side.agreed.entries.values - now.agreed.entries.values.toSet()}\nis ${now.agreed.entries.values - side.agreed.entries.values.toSet()}"
             if (side != now) return "$side\nis $now"
         }
         for ((person, rows) in stored.ledgers) if (rows != wanted.ledgers[person]) {
@@ -105,14 +105,14 @@ class CheckedBook(private val kept: Book) : Book by kept {
 }
 
 /**
- * What kind of entry a row is, is stored with the entries both phones count and nowhere else. For any other
+ * What kind of entry a row is, is stored with the entries both phones have and nowhere else. For any other
  * row it shows by itself.
  */
 private fun Phone.asStored(): Phone {
     fun Row.plainly() = copy(kind = if (moveId.isNotEmpty()) Kind.Move else if (uid.startsWith(OPENING_UID_PREFIX)) Kind.Opening else Kind.Plain)
     return copy(
         sides = sides.mapValues { (_, side) ->
-            val shared = side.entries.values.filter { !it.deleted }.associate { it.localUid to it.kind }
+            val shared = side.shown.rows.mapValues { it.value.kind }
             // Nothing is written for someone who has been deleted, whatever still arrives for them.
             if (side.personId == NOBODY) side.copy(rows = emptyMap())
             else side.copy(rows = side.rows.mapValues { (uid, row) -> shared[uid]?.let { row.copy(kind = it) } ?: row.plainly() })

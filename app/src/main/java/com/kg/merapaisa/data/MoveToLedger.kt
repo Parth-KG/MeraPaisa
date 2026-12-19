@@ -32,9 +32,7 @@ fun moveLinesFor(transfers: List<Transfer>, selfId: Long): Map<Long, Long> {
 data class MoveReceipt(
     val groupId: Long,
     val expenseIds: List<Long>,
-    val entryUids: List<String>,
-    /** What waits for someone's yes, the group's side of it too. Undo withdraws it. */
-    val waiting: List<String> = emptyList()
+    val entryUids: List<String>
 ) {
     val people: Int get() = entryUids.size
 }

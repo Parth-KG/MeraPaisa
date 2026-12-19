@@ -8,11 +8,14 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.kg.merapaisa.data.AppDatabase
 import com.kg.merapaisa.data.Person
 import com.kg.merapaisa.data.Transaction
+import com.kg.merapaisa.sync.rules.Agreed
+import com.kg.merapaisa.sync.rules.By
 import com.kg.merapaisa.sync.rules.Phone
 import com.kg.merapaisa.sync.rules.Shared
 import com.kg.merapaisa.sync.rules.Side
 import com.kg.merapaisa.sync.rules.Simulator
 import com.kg.merapaisa.sync.rules.Stage
+import com.kg.merapaisa.sync.rules.Version
 import com.kg.merapaisa.sync.store.Book
 import com.kg.merapaisa.sync.store.SyncStore
 import com.kg.merapaisa.sync.store.toRow
@@ -54,9 +57,10 @@ class SyncStoreTest {
             }
         }
         if (runs < 10) return
-        val never = listOf("died halfway", "counted Add", "counted Offer", "counted Move", "asked Settle", "asked Reverse", "waits in the group", "refused EntryWaits")
-            .filter { it !in seen }
-        assertTrue("never came up: $never, in ${seen.toSortedMap()}", never.isEmpty())
+        val expected = listOf("died halfway", "records", "settles up", "reverses", "moves", "moved from the group") +
+            listOf("disputes an entry", "disputes a change", "disputes a move", "accepts", "withdraws", "refused Disputed")
+        val missing = expected.filter { it !in seen }
+        assertTrue("never came up: $missing, in ${seen.toSortedMap()}", missing.isEmpty())
     }
 
     @Test
@@ -114,10 +118,8 @@ class SyncStoreTest {
                 home.book.transaction {
                     val phone = home.book.load()
                     val side = phone.sides.getValue("r")
-                    home.book.save(
-                        phone,
-                        phone.copy(sides = mapOf("r" to side.copy(stage = Stage.Active, entries = mapOf("a" to Shared("a", "a", 1, 500, "Lunch", Kind.Plain, hub = false)))))
-                    )
+                    val theirs = Shared("a", "a", Kind.Plain, By.Them, Version(By.Them, 0, both))
+                    home.book.save(phone, phone.copy(sides = mapOf("r" to side.copy(stage = Stage.Active, agreed = Agreed(mapOf("a" to theirs))))))
                 }
             }
 
@@ -126,7 +128,8 @@ class SyncStoreTest {
                 { home.ledger.recordEntries(listOf(1L, 2L).map { Transaction(personId = it, amountMinor = 100, note = "Split") }) },
                 { home.ledger.moveDebt(1, 2, 100, youOwe = false) },
                 { home.ledger.settle(1) },
-                { home.gate.withdraw(home.book.transaction { home.book.load() }.sides.getValue("r").changes.keys) },
+                { home.gate.dispute(1, "a", whole = true) },
+                { home.gate.accept(1, "a") },
                 { home.ledger.deletePerson(home.people.getPersonNow(1)!!) }
             )
             steps.forEachIndexed { i, step ->

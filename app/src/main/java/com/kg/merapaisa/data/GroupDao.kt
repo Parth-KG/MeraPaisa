@@ -293,6 +293,12 @@ interface GroupDao {
     @Query("DELETE FROM expenses WHERE id IN (:expenseIds)")
     suspend fun deleteExpenses(expenseIds: List<Long>)
 
+    @Query("SELECT COUNT(*) FROM expenses WHERE uid = :uid")
+    suspend fun countExpenses(uid: String): Int
+
+    @Query("DELETE FROM expenses WHERE uid = :uid")
+    suspend fun deleteExpenseByUid(uid: String)
+
     @Query("DELETE FROM transactions WHERE uid IN (:uids)")
     suspend fun deleteLedgerEntries(uids: List<String>)
 
@@ -304,8 +310,7 @@ interface GroupDao {
      * The lines are worked out again here, from Settle up's plan as it stands ([moveLinesFor]), and
      * must still be the ones the confirm sheet showed; if the group or its switch changed meanwhile,
      * nothing is written and null comes back, so a stale sheet can never move a figure that is no
-     * longer true. [waiting] are people whose part of this group was moved already and hasn't been
-     * approved yet, so moving it again would count it twice.
+     * longer true.
      */
     @androidx.room.Transaction
     suspend fun moveToLedger(
@@ -313,11 +318,10 @@ interface GroupDao {
         selfId: Long,
         lines: List<MoveLine>,
         note: String,
-        now: Long,
-        waiting: Set<Long> = emptySet()
+        now: Long
     ): MoveReceipt? {
         val plan = settlePlan(memberIdsNow(groupId), expensesNow(groupId), sharesNow(groupId), simplify = simplifyNow(groupId) != false)
-        val current = moveLinesFor(plan.transfers, selfId) - waiting
+        val current = moveLinesFor(plan.transfers, selfId)
         if (lines.isEmpty() || current != lines.associate { it.personId to it.groupAmountMinor }) return null
         val expenseIds = lines.map { line ->
             val (row, share) = cancellingPayment(groupId, selfId, line, now)

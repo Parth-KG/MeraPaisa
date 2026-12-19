@@ -686,7 +686,7 @@ class MigrationTest {
             assertEquals(1L, db.longOf("SELECT COUNT(*) FROM expense_groups WHERE id = 7 AND name = 'Goa' AND simplifyDebts = 0"))
             assertEquals(1L, db.longOf("SELECT COUNT(*) FROM expenses WHERE id = 5 AND isSettlement = 1 AND amountMinor = 500"))
             assertEquals(1_500L, db.longOf("SELECT SUM(shareMinor) FROM expense_shares"))
-            SYNC_TABLES.forEach { assertEquals(it, 0L, db.longOf("SELECT COUNT(*) FROM $it")) }
+            V14_SYNC_TABLES.forEach { assertEquals(it, 0L, db.longOf("SELECT COUNT(*) FROM $it")) }
         }
     }
 
@@ -743,6 +743,104 @@ class MigrationTest {
         }
     }
 
+    /** What two connected phones share is kept differently. The ledger has no part in it, and neither has an open QR. */
+    @Test
+    fun migrate14To15_makesTheConnectionTablesAgainAndTouchesNothingElse() {
+        helper.createDatabase(TEST_DB, 14).use { db ->
+            db.insertV14Person(id = 1, name = "You", currency = "INR", isSelf = 1)
+            db.insertV14Person(id = 2, name = "Rondu", currency = "INR")
+            db.insertV14Person(id = 3, name = "Sasti", currency = "INR")
+            db.insertV12Transaction(2, 62_400, 1_000, "Dinner", "din")
+            db.insertV12Transaction(2, -10_000, 2_000, "Moved to Sasti", "m1")
+            db.insertV12Transaction(3, 10_000, 2_000, "Moved from Rondu", "m2")
+            db.execSQL("UPDATE transactions SET moveId = 'm1' WHERE uid IN ('m1', 'm2')")
+            db.execSQL("UPDATE transactions SET paidByUpi = 1 WHERE uid = 'din'")
+            db.execSQL("INSERT INTO retired_uids (personId, uid, reason, retiredAt) VALUES (2, 'old', 'deleted', 500)")
+            db.execSQL("INSERT INTO expense_groups (id, name, currency, createdAt, archived, simplifyDebts, uid) VALUES (7, 'Goa', 'INR', 100, 0, 0, 'g7')")
+            db.execSQL("INSERT INTO group_members (groupId, personId) VALUES (7, 1), (7, 2)")
+            db.execSQL("INSERT INTO expenses (id, groupId, description, amountMinor, paidByPersonId, timestamp, isSettlement, uid) VALUES (4, 7, 'Fuel', 1000, 1, 300, 0, 'e4')")
+            db.execSQL("INSERT INTO expense_shares (expenseId, personId, shareMinor) VALUES (4, 1, 500), (4, 2, 500)")
+            db.insertV14Channel("ch1", personId = 2)
+            db.execSQL("INSERT INTO sync_marks (channelId, localUid, mark, name) VALUES ('ch1', 'din', 'kept', '')")
+            db.execSQL(
+                "INSERT INTO sync_invites (inviteId, mine, personId, kind, state, channelId, wrappedSecret, peer, createdAt, expiresAt) " +
+                    "VALUES ('i', 1, 3, 'qr', 'made', '', 'x', '', 1, 2)"
+            )
+        }
+
+        helper.runMigrationsAndValidate(TEST_DB, 15, true, MIGRATION_14_15).use { db ->
+            assertEquals(52_400L, db.derivedBalance(2))
+            assertEquals(10_000L, db.derivedBalance(3))
+            assertEquals(1L, db.longOf("SELECT COUNT(*) FROM transactions WHERE uid = 'din' AND paidByUpi = 1 AND moveId = ''"))
+            assertEquals(2L, db.longOf("SELECT COUNT(*) FROM transactions WHERE moveId = 'm1'"))
+            assertEquals(3L, db.longOf("SELECT COUNT(*) FROM persons WHERE uid = 'p' || id"))
+            assertEquals(1L, db.longOf("SELECT COUNT(*) FROM retired_uids WHERE uid = 'old'"))
+            assertEquals(1L, db.longOf("SELECT COUNT(*) FROM expense_groups WHERE uid = 'g7' AND name = 'Goa'"))
+            assertEquals(1L, db.longOf("SELECT COUNT(*) FROM expenses WHERE uid = 'e4' AND amountMinor = 1000"))
+            assertEquals(1_000L, db.longOf("SELECT SUM(shareMinor) FROM expense_shares"))
+            SYNC_TABLES.forEach { assertEquals(it, 0L, db.longOf("SELECT COUNT(*) FROM $it")) }
+            assertEquals(1L, db.longOf("SELECT COUNT(*) FROM sync_invites WHERE inviteId = 'i' AND personId = 3"))
+            assertEquals("none of the old ones is left", 0L,
+                db.longOf("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('sync_changes', 'sync_change_lines')"))
+        }
+    }
+
+    /** As [migrate13To14_deletingAPersonFreesTheirConnection], for the tables as they are now. */
+    @Test
+    fun migrate14To15_whatGoesWithAPersonAndWhatWithAConnection() {
+        helper.createDatabase(TEST_DB, 14).use { db ->
+            db.insertV14Person(id = 1, name = "You", currency = "INR", isSelf = 1)
+            db.insertV14Person(id = 2, name = "Asha", currency = "INR")
+            db.insertV14Person(id = 3, name = "Bilal", currency = "INR")
+        }
+
+        val ofChannel = listOf("sync_entries", "sync_offers", "sync_undone", "sync_marks", "sync_history", "sync_outbox")
+        helper.runMigrationsAndValidate(TEST_DB, 15, true, MIGRATION_14_15).use { db ->
+            db.execSQL("PRAGMA foreign_keys = ON")
+            listOf("ch1" to 2, "ch2" to 3).forEach { (channel, person) ->
+                db.execSQL(
+                    "INSERT INTO sync_channels (channelId, personId, personUid, inviter, stage, peerDeviceId, peerSignKey, peerName, " +
+                        "currency, wrappedKey, cursorSeq, startSeq, sentCount, peerCount, tallies, wantsCompare, comparedAt, " +
+                        "squaredByMe, squaredByThem, fresh, newer, notify, createdAt, lastHeardAt) VALUES ('$channel', $person, " +
+                        "'p$person', 1, 'Active', 'd', 'k', 'n', 'INR', 'w', 0, 0, 0, 0, '', 0, 0, 0, 0, '', 0, 1, 1, 0)"
+                )
+                db.execSQL(
+                    "INSERT INTO sync_entries (channelId, uid, localUid, kind, maker, version, before, dispute, fixed, held, " +
+                        "touchedByMe, touchedByThem, turn, closing, closes, payment) " +
+                        "VALUES ('$channel', 'u', 'u', 'Plain', 'Me', '{}', '', 'None', 0, NULL, 1, 0, '', '', '', '')"
+                )
+                db.execSQL("INSERT INTO sync_offers (channelId, offerId, mine, uid, row, words, state, seq) VALUES ('$channel', 'o', 1, 'u', '{}', '', 'Open', 3)")
+                db.execSQL("INSERT INTO sync_undone (channelId, changeId, what, uid, at) VALUES ('$channel', 'c', 'Edit', 'u', 5)")
+                db.execSQL("INSERT INTO sync_marks (channelId, localUid, mark, name) VALUES ('$channel', 'u', 'Kept', '')")
+                db.execSQL("INSERT INTO sync_history (channelId, mine, part, parts, startSeq, body) VALUES ('$channel', 1, 1, 1, 1, '{}')")
+                db.execSQL(
+                    "INSERT INTO sync_outbox (channelId, envelopeId, body, own, taken, urgent, number, tally, attempts, createdAt) " +
+                        "VALUES ('$channel', 'env-$channel', '{}', '', 0, 0, 1, '', 0, 1)"
+                )
+                db.execSQL("INSERT INTO sync_aside (turn, personId, row) VALUES ('t$person', $person, '{}')")
+            }
+
+            db.execSQL("DELETE FROM persons WHERE id = 2")
+            assertEquals("the connection stays, with nobody on it", 1L,
+                db.longOf("SELECT COUNT(*) FROM sync_channels WHERE channelId = 'ch1' AND personId IS NULL AND personUid = 'p2'"))
+            assertEquals("their half of a disputed move goes", 1L, db.longOf("SELECT COUNT(*) FROM sync_aside"))
+            ofChannel.forEach { assertEquals("$it stays with the connection", 2L, db.longOf("SELECT COUNT(*) FROM $it")) }
+
+            db.execSQL("DELETE FROM sync_channels WHERE channelId = 'ch1'")
+            ofChannel.forEach { assertEquals("$it goes with it", 1L, db.longOf("SELECT COUNT(*) FROM $it WHERE channelId = 'ch2'")) }
+            ofChannel.forEach { assertEquals(it, 1L, db.longOf("SELECT COUNT(*) FROM $it")) }
+            assertEquals("and no person", 2L, db.longOf("SELECT COUNT(*) FROM persons"))
+        }
+    }
+
+    @Test
+    fun migrate14To15_anEmptyLedger() {
+        helper.createDatabase(TEST_DB, 14).use { }
+        helper.runMigrationsAndValidate(TEST_DB, 15, true, MIGRATION_14_15).use { db ->
+            assertEquals(0L, db.longOf("SELECT COUNT(*) FROM persons"))
+        }
+    }
+
     // -----------------------------------------------------------------------------------------
     // The whole chain, which is what a real upgrade actually runs
     // -----------------------------------------------------------------------------------------
@@ -770,9 +868,9 @@ class MigrationTest {
         }
 
         helper.runMigrationsAndValidate(
-            TEST_DB, 14, true,
+            TEST_DB, 15, true,
             MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
-            MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14
+            MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15
         ).use { db ->
             // The money survives, in minor units, with the paise intact.
             assertEquals("Asha's balance must survive six migrations", 25_050L, db.derivedBalance(1))
@@ -819,9 +917,9 @@ class MigrationTest {
         helper.createDatabase(TEST_DB, 3).use { }
 
         helper.runMigrationsAndValidate(
-            TEST_DB, 14, true,
+            TEST_DB, 15, true,
             MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
-            MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14
+            MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15
         ).use { db ->
             assertEquals(0L, db.longOf("SELECT COUNT(*) FROM transactions"))
             // Exactly one person, and it is the row that is you: migration 5 -> 6 creates it, and
@@ -899,6 +997,13 @@ class MigrationTest {
         execSQL(
             "INSERT INTO persons (id, name, pfpType, pfpValue, pfpColor, sortOrder, currency, isSelf, lastSharedAt) " +
                 "VALUES ($id, '$name', 'initials', '${name.take(2)}', '#4CAF50', 0, '$currency', $isSelf, 0)"
+        )
+
+    /** A person in the v14 shape, who has a lasting id. */
+    private fun SupportSQLiteDatabase.insertV14Person(id: Long, name: String, currency: String, isSelf: Int = 0) =
+        execSQL(
+            "INSERT INTO persons (id, name, pfpType, pfpValue, pfpColor, sortOrder, currency, isSelf, lastSharedAt, uid) " +
+                "VALUES ($id, '$name', 'initials', '${name.take(2)}', '#4CAF50', 0, '$currency', $isSelf, 0, 'p$id')"
         )
 
     /** A connection in the v14 shape. */
@@ -979,8 +1084,12 @@ class MigrationTest {
     private companion object {
         const val TEST_DB = "migration-test"
 
-        val SYNC_TABLES = listOf(
+        val V14_SYNC_TABLES = listOf(
             "sync_channels", "sync_entries", "sync_marks", "sync_changes", "sync_change_lines", "sync_history", "sync_outbox", "sync_invites"
+        )
+
+        val SYNC_TABLES = listOf(
+            "sync_channels", "sync_entries", "sync_offers", "sync_undone", "sync_aside", "sync_marks", "sync_history", "sync_outbox"
         )
     }
 }

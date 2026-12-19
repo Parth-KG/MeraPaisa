@@ -484,3 +484,78 @@ val MIGRATION_13_14 = object : Migration(13, 14) {
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_invites_personId` ON `sync_invites` (`personId`)")
     }
 }
+
+/**
+ * Anything a connected person does counts at once and can be disputed, where it used to wait for a yes.
+ * So what the two phones share is kept differently. Nobody could connect before this, which leaves
+ * every one of these tables empty, and they are made again instead of being changed.
+ */
+val MIGRATION_14_15 = object : Migration(14, 15) {
+
+    override fun migrate(db: SupportSQLiteDatabase) {
+        // The ones that point at sync_channels go before it.
+        listOf("sync_change_lines", "sync_changes", "sync_entries", "sync_marks", "sync_history", "sync_outbox", "sync_channels")
+            .forEach { db.execSQL("DROP TABLE IF EXISTS `$it`") }
+
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sync_channels` (" +
+                "`channelId` TEXT NOT NULL, `personId` INTEGER, `personUid` TEXT NOT NULL, " +
+                "`inviter` INTEGER NOT NULL, `stage` TEXT NOT NULL, `peerDeviceId` TEXT NOT NULL, " +
+                "`peerSignKey` TEXT NOT NULL, `peerName` TEXT NOT NULL, `currency` TEXT NOT NULL, " +
+                "`wrappedKey` TEXT NOT NULL, `cursorSeq` INTEGER NOT NULL, `startSeq` INTEGER NOT NULL, " +
+                "`sentCount` INTEGER NOT NULL, `peerCount` INTEGER NOT NULL, `tallies` TEXT NOT NULL, " +
+                "`wantsCompare` INTEGER NOT NULL, `comparedAt` INTEGER NOT NULL, " +
+                "`squaredByMe` INTEGER NOT NULL, `squaredByThem` INTEGER NOT NULL, `fresh` TEXT NOT NULL, " +
+                "`newer` INTEGER NOT NULL, `notify` INTEGER NOT NULL, " +
+                "`createdAt` INTEGER NOT NULL, `lastHeardAt` INTEGER NOT NULL, PRIMARY KEY(`channelId`), " +
+                "FOREIGN KEY(`personId`) REFERENCES `persons`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL)"
+        )
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_sync_channels_personId` ON `sync_channels` (`personId`)")
+        val ofChannel = "FOREIGN KEY(`channelId`) REFERENCES `sync_channels`(`channelId`) ON UPDATE NO ACTION ON DELETE CASCADE"
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sync_entries` (" +
+                "`channelId` TEXT NOT NULL, `uid` TEXT NOT NULL, `localUid` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+                "`maker` TEXT NOT NULL, `version` TEXT NOT NULL, `before` TEXT NOT NULL, `dispute` TEXT NOT NULL, " +
+                "`fixed` INTEGER NOT NULL, `held` INTEGER, `touchedByMe` INTEGER NOT NULL, `touchedByThem` INTEGER NOT NULL, " +
+                "`turn` TEXT NOT NULL, `closing` TEXT NOT NULL, `closes` TEXT NOT NULL, `payment` TEXT NOT NULL, " +
+                "PRIMARY KEY(`channelId`, `uid`), $ofChannel)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sync_offers` (" +
+                "`channelId` TEXT NOT NULL, `offerId` TEXT NOT NULL, `mine` INTEGER NOT NULL, `uid` TEXT NOT NULL, " +
+                "`row` TEXT NOT NULL, `words` TEXT NOT NULL, `state` TEXT NOT NULL, `seq` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`channelId`, `offerId`), $ofChannel)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sync_undone` (" +
+                "`channelId` TEXT NOT NULL, `changeId` TEXT NOT NULL, `what` TEXT NOT NULL, `uid` TEXT NOT NULL, " +
+                "`at` INTEGER NOT NULL, PRIMARY KEY(`channelId`, `changeId`), $ofChannel)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sync_aside` (" +
+                "`turn` TEXT NOT NULL, `personId` INTEGER NOT NULL, `row` TEXT NOT NULL, PRIMARY KEY(`turn`), " +
+                "FOREIGN KEY(`personId`) REFERENCES `persons`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_aside_personId` ON `sync_aside` (`personId`)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sync_marks` (" +
+                "`channelId` TEXT NOT NULL, `localUid` TEXT NOT NULL, `mark` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                "PRIMARY KEY(`channelId`, `localUid`), $ofChannel)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sync_history` (" +
+                "`channelId` TEXT NOT NULL, `mine` INTEGER NOT NULL, `part` INTEGER NOT NULL, " +
+                "`parts` INTEGER NOT NULL, `startSeq` INTEGER NOT NULL, `body` TEXT NOT NULL, " +
+                "PRIMARY KEY(`channelId`, `mine`, `part`), $ofChannel)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sync_outbox` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `channelId` TEXT NOT NULL, " +
+                "`envelopeId` TEXT NOT NULL, `body` TEXT NOT NULL, `own` TEXT NOT NULL, `taken` INTEGER NOT NULL, " +
+                "`urgent` INTEGER NOT NULL, `number` INTEGER NOT NULL, `tally` TEXT NOT NULL, " +
+                "`attempts` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, $ofChannel)"
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_outbox_channelId` ON `sync_outbox` (`channelId`)")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_sync_outbox_envelopeId` ON `sync_outbox` (`envelopeId`)")
+    }
+}

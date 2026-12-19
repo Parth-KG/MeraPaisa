@@ -13,9 +13,10 @@ import com.kg.merapaisa.data.jsonObject
 import com.kg.merapaisa.data.newEntryUid
 import com.kg.merapaisa.data.parseJson
 import com.kg.merapaisa.data.writeCompactJson
-import com.kg.merapaisa.sync.rules.ChangeState
+import com.kg.merapaisa.sync.rules.Dispute
 import com.kg.merapaisa.sync.rules.Phone
 import com.kg.merapaisa.sync.rules.Row
+import com.kg.merapaisa.sync.rules.Side
 import com.kg.merapaisa.sync.wire.Kind
 
 /**
@@ -71,31 +72,36 @@ class LedgerKeeper(private val people: PersonDao, private val groups: GroupDao) 
                 left.forEach { people.deleteTransaction(it.id) }
                 people.updateTransactions(changed.mapNotNull { row -> stored[row.uid]?.let { row.toTransaction(personId, it.id) } })
             }
-            if (new.isNotEmpty()) people.insertTransactions(new.map { it.toTransaction(personId) })
+            if (new.isNotEmpty()) {
+                // One that stopped counting and counts again was retired when it went.
+                val back = people.getRetiredUidsNow(personId).filter { it.reason == RETIRED_DELETED }.map { it.uid }.intersect(new.map { it.uid }.toSet())
+                if (back.isNotEmpty()) people.unretireUids(personId, back.toList())
+                people.insertTransactions(new.map { it.toTransaction(personId) })
+            }
         }
         payGroups(before, after)
     }
 
     private fun Phone.byPerson(): Map<Long, Map<String, Row>> = ledgers + sides.values.associate { it.personId to it.rows }
 
-    /** What Move to your ledger writes in the group, in the same step as its entry lands here, however it does. */
+    /**
+     * What Move to your ledger wrote in the group goes with its entry. When that is disputed and then taken
+     * back, the payment goes too, so the debt is in the group again instead of nowhere.
+     */
     private suspend fun payGroups(before: Phone, after: Phone) {
         for (side in after.sides.values.filter { it.personId != NOBODY }) {
-            val old = before.sides[side.channelId] ?: continue
-            (old.changes.values + side.changes.values)
-                .filter { old.changes[it.id]?.state?.counts != true }
-                .flatMap { it.lines }
-                .filter { it.groupPayment.isNotEmpty() && it.localUid !in old.rows && it.localUid in side.rows }
-                .distinctBy { it.localUid }
-                .mapNotNull { GroupPayment.read(it.groupPayment) }
+            val was = before.sides[side.channelId]?.shown?.entries.orEmpty().filterValues { it.payment.isNotEmpty() }
+            val now = side.shown.entries.filterValues { it.payment.isNotEmpty() }
+            (was - now.keys).values.filter { it.dispute == Dispute.Entry && it.localUid !in side.rows }
+                .mapNotNull { GroupPayment.read(it.payment) }
+                .forEach { groups.deleteExpenseByUid(it.expense.uid) }
+            (now - was.keys).values.mapNotNull { GroupPayment.read(it.payment) }
                 // Nothing is left to pay where the group, or someone's place in it, has gone meanwhile.
-                .filter { groups.currencyNow(it.expense.groupId) != null }
+                .filter { groups.countExpenses(it.expense.uid) == 0 && groups.currencyNow(it.expense.groupId) != null }
                 .forEach { groups.recordPayment(it.expense, it.toPersonId) }
         }
     }
 }
-
-private val ChangeState.counts: Boolean get() = this == ChangeState.Applied || this == ChangeState.Decided
 
 fun Row.toTransaction(personId: Long, id: Int = 0) = Transaction(
     id = id, personId = personId, amountMinor = amountMinor, timestamp = timestamp, note = note, uid = uid,
@@ -113,7 +119,7 @@ fun Transaction.toRow(shared: Kind? = null) = Row(
     moveId = moveId, byUpi = paidByUpi, fromPeer = fromShare
 )
 
-/** The payment that cancels one pair in a group, kept with the entry it belongs to until that is approved. */
+/** The payment that cancels one pair in a group, kept with the entry it belongs to. */
 data class GroupPayment(val expense: Expense, val toPersonId: Long) {
 
     fun write(): String = writeCompactJson(
@@ -147,3 +153,10 @@ data class GroupPayment(val expense: Expense, val toPersonId: Long) {
 internal fun ledgersOf(transactions: List<Transaction>, connected: Set<Long>): Map<Long, Map<String, Row>> =
     transactions.filter { it.personId !in connected }.groupBy { it.personId }
         .mapValues { (_, theirs) -> theirs.associate { it.uid to it.toRow() } }
+
+/**
+ * The connection with the ledger under it. What an entry is doesn't always show by itself: the other
+ * person's half of a move looks like any other.
+ */
+internal fun Side.withLedger(entries: List<Transaction>): Side =
+    shown.rows.let { shown -> copy(rows = entries.associate { it.uid to it.toRow(shown[it.uid]?.kind) }) }

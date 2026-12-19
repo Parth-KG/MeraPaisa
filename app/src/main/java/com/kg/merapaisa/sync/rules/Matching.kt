@@ -3,6 +3,7 @@ package com.kg.merapaisa.sync.rules
 import com.kg.merapaisa.sync.wire.HistoryEntry
 import com.kg.merapaisa.sync.wire.Kind
 import com.kg.merapaisa.sync.wire.Op
+import com.kg.merapaisa.sync.wire.Standing
 import kotlin.math.abs
 
 /** Two entries typed this far apart can still be the same dinner. */
@@ -28,7 +29,9 @@ internal fun matchHistories(
     inviter: List<HistoryEntry>,
     joiner: List<HistoryEntry>,
     clearedByInviter: Set<String>,
-    clearedByJoiner: Set<String>
+    clearedByJoiner: Set<String>,
+    goneByInviter: Set<String> = emptySet(),
+    goneByJoiner: Set<String> = emptySet()
 ): Op.Pairs {
     val same = mutableListOf<Pair<Int, Int>>()
     val takenA = HashSet<Int>()
@@ -38,10 +41,16 @@ internal fun matchHistories(
     val differA = HashSet<Int>()
     val differB = HashSet<Int>()
 
+    // Deleted on one phone a moment ago, so it is nothing to the other either.
+    val goneA = inviter.indices.filter { inviter[it].goneBy(goneByJoiner) }.toHashSet()
+    val goneB = joiner.indices.filter { joiner[it].goneBy(goneByInviter) }.toHashSet()
+
     val joinerByUid = joiner.withIndex().associateBy { it.value.uid }
     inviter.forEachIndexed { i, a ->
         val (j, b) = joinerByUid[a.uid]?.takeIf { it.index !in takenB } ?: return@forEachIndexed
-        if (a.amountMinor == b.amountMinor) {
+        if (i in goneA || j in goneB) return@forEachIndexed
+        // Changed or disputed on one of them since they last agreed. Nobody has to be asked about that.
+        if (a.amountMinor == b.amountMinor || a.fresh || b.fresh || a.standing.disputed || b.standing.disputed) {
             same += i to j
             takenA += i
             takenB += j
@@ -52,14 +61,17 @@ internal fun matchHistories(
     }
 
     // An entry the other phone folded into an opening balance is counted there already.
-    val keepA = inviter.indices.filter { it !in takenA && (inviter[it].kept || inviter[it].uid in clearedByJoiner) }.toHashSet()
-    val keepB = joiner.indices.filter { it !in takenB && (joiner[it].kept || joiner[it].uid in clearedByInviter) }.toHashSet()
+    val keepA = inviter.indices.filter { it !in takenA && it !in goneA && (inviter[it].kept || inviter[it].uid in clearedByJoiner) }.toHashSet()
+    val keepB = joiner.indices.filter { it !in takenB && it !in goneB && (joiner[it].kept || joiner[it].uid in clearedByInviter) }.toHashSet()
 
     fun free(entries: List<HistoryEntry>, vararg not: Set<Int>) =
-        entries.indices.filter { i -> entries[i].kind == Kind.Plain && not.none { i in it } }
+        entries.indices.filter { i ->
+            // What is new since the last time counts as it is, and isn't taken for something of theirs.
+            entries[i].kind == Kind.Plain && !entries[i].fresh && entries[i].standing == Standing.Counts && not.none { i in it }
+        }
 
     // In order of time, so that only what was typed near an entry is ever looked at.
-    val freeB = free(joiner, takenB, differB, keepB).groupBy { joiner[it].amountMinor }
+    val freeB = free(joiner, takenB, differB, keepB, goneB).groupBy { joiner[it].amountMinor }
         .mapValues { (_, them) -> them.sortedBy { joiner[it].timestamp } }
     fun near(a: HistoryEntry): List<Int> {
         val them = freeB[a.amountMinor] ?: return emptyList()
@@ -70,7 +82,7 @@ internal fun matchHistories(
     val known = HashMap<String, Set<String>>()
     fun wordsOf(note: String) = known.getOrPut(note) { words(note) }
     class Candidate(val i: Int, val j: Int, val apart: Long, val words: Int)
-    free(inviter, takenA, differA, keepA)
+    free(inviter, takenA, differA, keepA, goneA)
         .flatMap { i ->
             near(inviter[i])
                 .map { j -> j to abs(inviter[i].timestamp - joiner[j].timestamp) }
@@ -97,11 +109,15 @@ private fun words(text: String): Set<String> =
     text.lowercase().split(Regex("[^\\p{L}\\p{M}\\p{N}]+")).filter { it.isNotEmpty() }.toSet()
 
 /**
- * Whether two waiting entries look like the same thing typed twice, once on each phone. [theirs] is
- * already turned round. It only decides whether "It's the same one" is offered.
+ * This person's own entry that looks like the same thing as [theirs], typed once on each phone. It only
+ * decides whether "It's the same one" is offered.
  */
-fun looksLikeTheSame(mine: ChangeLine, theirs: ChangeLine): Boolean =
-    !mine.remove && !theirs.remove && mine.base == 0 && theirs.base == 0 &&
-        mine.kind == Kind.Plain && theirs.kind == Kind.Plain &&
-        mine.amountMinor == theirs.amountMinor &&
-        abs((mine.timestamp ?: 0) - (theirs.timestamp ?: 0)) <= SAME_WITHIN_MS
+fun Side.sameAs(theirs: Shared): Shared? {
+    val row = theirs.counting?.takeIf { theirs.kind == Kind.Plain && theirs.maker == By.Them } ?: return null
+    return shown.entries.values
+        // A Settle up that closed something on this phone alone isn't only what they have.
+        .filter { it.kind == Kind.Plain && it.maker == By.Me && !it.open && it.closes.isEmpty() && it.closing == null && it.counting?.amountMinor == row.amountMinor }
+        .map { it to abs(it.counting!!.timestamp - row.timestamp) }
+        .filter { it.second <= SAME_WITHIN_MS }
+        .minByOrNull { it.second }?.first
+}

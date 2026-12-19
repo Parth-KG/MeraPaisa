@@ -21,9 +21,11 @@ import com.kg.merapaisa.sync.wire.Kind
 import com.kg.merapaisa.sync.wire.Message
 import com.kg.merapaisa.sync.wire.Op
 import com.kg.merapaisa.sync.wire.Reading
+import com.kg.merapaisa.sync.wire.Standing
 import com.kg.merapaisa.sync.wire.What
 import com.kg.merapaisa.sync.wire.decodeMessage
 import com.kg.merapaisa.sync.wire.encodeMessage
+import com.kg.merapaisa.sync.store.GroupPayment
 import kotlin.random.Random
 
 /**
@@ -33,9 +35,13 @@ import kotlin.random.Random
  * Every tap goes the way it does in the app: through the repositories, the gate and the rules into a
  * ledger, which [home] makes, and back out of it before the next step.
  *
- * What it checks comes from the taps, from what the app did with the same tap before anyone could
- * connect, and from the order the relay gave the messages. It never asks the rules whether they were
- * right. Everything follows from [seed], so a failure can be run again.
+ * What it checks:
+ * - a tap leaves the ledger as it would have before anyone could connect, at once, or changes nothing;
+ * - a message changes only the entries it is about;
+ * - both phones have the same of every message, and it is what [Reference] makes of it;
+ * - nothing that is disputed counts, and a move counts for everyone in it or for nobody.
+ *
+ * Everything follows from [seed], so a failure can be run again.
  *
  * With [trouble] the relay also forgets what nobody fetched for 30 days, ledgers are replaced by old
  * backups, and people ask to compare again.
@@ -61,8 +67,11 @@ class Simulator(
         var phone = Phone()
         var moved: MoveReceipt? = null
 
-        /** What its owner has changed, by connection, of the entries that a Settle up closed here alone. */
-        val reopened = HashMap<String, Long>()
+        /** Moves made here, by the turn, with the two people in them and the row that is each one's half. */
+        val turns = HashMap<String, Map<Long, String>>()
+
+        /** What it was told had come to nothing. */
+        val told = HashSet<String>()
         var online = true
         val answers = ArrayList<FakeRelay.Answer>()
         val toldRelay = HashSet<String>()
@@ -88,25 +97,23 @@ class Simulator(
     // What people did, written down apart from the rules
     // ---------------------------------------------------------------------------------------------
 
-    /** One line of a change as its writer saw it, or the other person did. The amount is as you see it. */
-    private data class Wish(val channel: String, val uid: String, val remove: Boolean, val amount: Long)
-
-    private val asked = HashMap<Wish, MutableSet<String>>()
-    private val agreed = HashMap<Wish, MutableSet<String>>()
-
-    /** Everyone in a change that takes more than one yes, and who has said it. */
-    private val everyone = HashMap<String, Set<String>>()
-    private val saidYes = HashMap<String, MutableSet<String>>()
-
-    /** Amounts each person has ever had in their ledger, which is all that can be offered. */
-    private val had = HashSet<Triple<String, String, Long>>()
-
     /** What the relay numbered, kept even after it forgets. */
     private val log = HashMap<String, MutableMap<Long, Pair<String, Op>>>()
+
+    /** Changes that the relay got a second time, after it had forgotten the first. They do nothing then. */
+    private val repeats = HashSet<Pair<String, Long>>()
+
+    /** Connections on which something went missing, or a ledger was replaced. */
     private val lost = HashSet<String>()
 
-    private fun wish(h: Handset, channel: String, line: ChangeLine) =
-        Wish(channel, line.uid, line.remove, if (line.remove) 0 else if (h === you) line.amountMinor else -line.amountMinor)
+    /** What both phones have after each message, from whichever was there first. */
+    private class Both(val looks: Map<String, Look>, val offers: Map<String, List<Any>>, val squared: Pair<Long, Long>)
+
+    private val after = HashMap<String, HashMap<Long, Both>>()
+    private val reference = HashMap<String, Pair<Long, Reference>>()
+
+    /** Changes that came to nothing, by connection and who made them. */
+    private val void = HashSet<Triple<String, String, String>>()
 
     private fun fail(why: String, cause: Throwable? = null): Nothing = throw AssertionError(
         "Simulator(seed = $seed, trouble = $trouble): $why\n" + story.takeLast(STORY_LINES).joinToString("\n"), cause
@@ -118,8 +125,8 @@ class Simulator(
     // One step of one phone, all of it or none, as a database transaction is
     // ---------------------------------------------------------------------------------------------
 
-    private fun change(h: Handset, why: String, direct: Set<String> = emptySet(), step: (Phone) -> Phone) =
-        write(h, why, { _, _ -> direct }) {
+    private fun change(h: Handset, why: String, about: (Phone, Phone) -> Set<String>? = { _, _ -> emptySet() }, step: (Phone) -> Phone) =
+        write(h, why, about) {
             book.transaction {
                 val before = book.load()
                 val after = step(before)
@@ -127,9 +134,9 @@ class Simulator(
             }
         }
 
-    private fun write(h: Handset, why: String, direct: (Phone, Phone) -> Set<String>, act: suspend Home.() -> Unit) {
+    /** [about] is which rows this may change, or null for a tap whose effect is checked by itself. */
+    private fun write(h: Handset, why: String, about: (Phone, Phone) -> Set<String>?, act: suspend Home.() -> Unit) {
         val before = h.phone
-        val paid = if (h === you) paidInGroup() else emptyMap()
         h.home.book.dies = random.nextInt(DIES_ONE_IN) == 0
         try {
             h.home.run { h.home.act() }
@@ -145,161 +152,184 @@ class Simulator(
         }
         val after = h.home.load()
         if (after == before) return
-        story += "$h: $why"
+        story += "$h: $why" + if (STORY_LINES > FEW) whatChanged(before, after) else ""
         h.phone = after
-        checkStep(h, before, after, direct(before, after))
-        if (h === you) checkGroup(before, after, paid)
+        about(before, after)?.let { checkRows(h, before, after, it) }
+        checkStep(h, before, after)
+        if (h === you) checkGroup(before, after)
     }
 
-    /** What each person has paid you in the group by moving it to the ledger. What you paid them is below zero. */
-    private fun paidInGroup(): Map<Long, Long> = you.home.run {
-        val to = you.home.groups.sharesNow(GROUP).associate { it.expenseId to it.personId }
-        you.home.groups.expensesNow(GROUP).filter { it.isSettlement }.groupBy({ if (it.paidByPersonId == SELF) to.getValue(it.id) else it.paidByPersonId }) {
-            if (it.paidByPersonId == SELF) -it.amountMinor else it.amountMinor
-        }.mapValues { it.value.sum() }
-    }
-
-    /** What leaves the group is in the ledger in the same step, and the other way round. */
-    private fun checkGroup(before: Phone, after: Phone, paid: Map<Long, Long>) {
-        val now = paidInGroup()
-        // Someone deleted takes their payments along, as before.
-        for (person in setOf(RONDU, SASTI, FRIEND).filter { it in you.home.run { you.home.groups.memberIdsNow(GROUP) } }) {
-            val old = before.ledger(person)
-            // Their own entry lands instead where it was the same one, and the group is paid with that. One that
-            // an old backup took away and they offer back was paid for the first time it came.
-            val counted = before.sideOf(person)?.changes?.values.orEmpty().filter { wasDone(it.state) }.map { it.id }.toSet()
-            val instead = after.sideOf(person)?.changes?.values.orEmpty().filter { it.id !in counted }.flatMap { it.lines }.filter { it.groupPayment.isNotEmpty() }.map { it.localUid }.toSet()
-            val came = after.ledger(person).values.filter { it.uid !in old && (it.uid in instead || (it.note == FROM_GROUP && !it.fromPeer)) }.sumOf { it.amountMinor }
-            val went = (now[person] ?: 0) - (paid[person] ?: 0)
-            if (came != went && !undoing) fail("the group says that $went was moved for $person, and the ledger says $came")
-        }
-    }
-
-    private var undoing = false
+    /** For reading a run again: the rows that came and went with a step, by person. */
+    private fun whatChanged(before: Phone, after: Phone): String = (before.people + after.people).joinToString("") { person ->
+        val was = before.ledger(person)
+        val now = after.ledger(person)
+        val parts = (was.keys - now.keys).map { "-$it" } + (now.keys - was.keys).map { "+$it" } + was.keys.filter { it in now && now[it] != was[it] }.map { "~$it" }
+        if (parts.isEmpty()) "" else " {$person: ${parts.joinToString(" ")}}"
+    } + (before.aside.keys - after.aside.keys).joinToString("") { " {aside -$it}" } + (after.aside.keys - before.aside.keys).joinToString("") { " {aside +$it ${after.aside[it]?.row?.uid}}" }
 
     private fun Phone.ledger(person: Long): Map<String, Row> = sideOf(person)?.rows ?: ledgers[person].orEmpty()
 
-    private fun wasDone(state: ChangeState?) = state == ChangeState.Applied || state == ChangeState.Decided
+    private val Phone.people: Set<Long> get() = sides.values.map { it.personId }.toSet() + ledgers.keys
 
-    /** Nothing reaches a ledger without a yes from everyone in it, line by line. */
-    private fun checkStep(h: Handset, before: Phone, after: Phone, direct: Set<String>) {
-        val doneNow = HashSet<String>()
-        for ((channel, new) in after.sides) {
-            val old = before.sides.getValue(channel)
-            if (new.stage == Stage.Lost && old.stage != Stage.Lost) lost += channel
-            val done = new.changes.values.filter { wasDone(it.state) && !wasDone(old.changes[it.id]?.state) }
-            doneNow += done.map { it.id }
-            done.forEach { checkConsent(h, channel, it) }
+    /** Rows that go with these entries: their own, what closed along with them, and all the halves of a move made here. */
+    private fun Phone.rowsOf(channel: String, uids: Collection<String>): Set<String> {
+        val side = sides[channel] ?: return emptySet()
+        return uids.flatMap { uid ->
+            val entries = listOfNotNull(side.agreed.entries[uid], side.shown.entries[uid])
+            val offers = (side.agreed.offers.values + side.shown.offers.values).filter { it.uid == uid || it.id == uid }
+            val moves = (entries.filter { it.hub && it.turn.isNotEmpty() }.map { moveOf(it.turn) } + offers.filter { it.mine }.map { it.row.moveId }.filter { it.isNotEmpty() }).toSet()
+            // What a Settle up had closed here isn't closed any more once both have it.
+            val here = (entries.map { it.localUid } + offers.map { it.row.uid }).toSet()
+            val opens = (side.agreed.entries.values + side.shown.entries.values).filter { it.closes.keys.any { uid -> uid in here } }.mapNotNull { it.closing?.uid }
+            opens + entries.flatMap { listOfNotNull(it.localUid, it.closing?.uid) } +
+                offers.map { it.row.uid } +
+                people.flatMap { ledger(it).values }.filter { it.moveId in moves }.map { it.uid } +
+                aside.filterKeys { moveOf(it) in moves }.values.map { it.row.uid } +
+                sides.values.flatMap { s -> s.shown.entries.values.filter { it.turn.isNotEmpty() && moveOf(it.turn) in moves }.map { it.localUid } }
+        }.toSet()
+    }
 
-            val allowed = HashMap<String, ChangeLine>()
-            done.flatMap { c -> c.lines.map { if (it.base > 0) it.copy(localUid = old.entries.getValue(it.uid).localUid) else it } }
-                .forEach { allowed[it.localUid] = it }
-            looseLines(before, after, new.personId).forEach { allowed[it.localUid] = it }
-            for (uid in old.rows.keys + new.rows.keys) {
-                val was = old.rows[uid]
-                val now = new.rows[uid]
-                if (was == now || uid in direct) continue
-                if (was != null && now != null && now.isStill(was)) continue
-                val line = allowed[uid]
-                val closes = was == null && new.marks[uid] == Mark.Closed && done.any { it.what == What.Settle || it.closing != null }
-                if (closes) continue
-                if (line == null) fail("$h's ledger changed with nobody asking: $was became $now")
-                if (line.remove != (now == null) || (now != null && now.amountMinor != line.amountMinor)) {
-                    // A delete or an edit of something removed by hand after the connection ended.
-                    if (!(was == null && now == null)) fail("$h: $line was agreed, and $was became $now")
-                }
-            }
-            if (done.any { it.what == What.Settle } || (settling == new.personId && old.marks != new.marks)) h.reopened -= channel
-            if (done.any { it.what == What.Settle }) {
-                val left = new.onlyHere().filter { new.marks[it.uid] != Mark.Closed }
-                if (left.isNotEmpty()) fail("$h settled up, and $left is still open")
-            }
-            for (uid in direct) if (old.marks[uid] == Mark.Closed && old.rows[uid] != new.rows[uid]) {
-                h.reopened[channel] = (h.reopened[channel] ?: 0) + (new.rows[uid]?.amountMinor ?: 0) - (old.rows[uid]?.amountMinor ?: 0)
-            }
-            new.rows.values.forEach { had += Triple(channel, h.name, it.amountMinor) }
-            checkSide(h, channel, new)
-            checkMaker(h, channel, new)
-        }
-        for (person in before.ledgers.keys + after.ledgers.keys) {
-            val was = before.ledgers[person].orEmpty()
-            val now = after.ledgers[person].orEmpty()
-            val allowed = looseLines(before, after, person).map { it.localUid }.toSet() + direct
+    private fun about(channel: String, uids: (Phone) -> Collection<String>): (Phone, Phone) -> Set<String> =
+        { before, after -> uids(before).let { before.rowsOf(channel, it) + after.rowsOf(channel, it) } + uids(after).let { before.rowsOf(channel, it) + after.rowsOf(channel, it) } }
+
+    private fun checkRows(h: Handset, before: Phone, after: Phone, allowed: Set<String>) {
+        for (person in before.people + after.people) {
+            val was = before.ledger(person)
+            val now = after.ledger(person)
             val changed = (was.keys + now.keys).filter { was[it] != now[it] && it !in allowed && was[it]?.let { old -> now[it]?.isStill(old) } != true }
-            if (changed.isNotEmpty()) fail("$h's ledger for $person changed with nobody asking: $changed")
+            if (changed.isNotEmpty()) fail("$h's ledger for $person changed with nobody saying so: ${changed.map { was[it] to now[it] }}")
         }
-        for (id in doneNow) {
-            val parts = after.sides.values.mapNotNull { it.changes[id] }
-            if (id in after.loose) fail("$h: $id counts, and some of it was left waiting")
-            if (parts.any { it.decider == Decider.Me } && parts.any { !wasDone(it.state) }) fail("$h: $id counts for some and not for others")
-        }
-        val onlyMoves = doneNow.isNotEmpty() && doneNow.all { id ->
-            val parts = after.sides.values.mapNotNull { it.changes[id] }
-            // A Reverse takes the ordinary entries of its days with it.
-            id !in reversed && parts.all { it.what in setOf(What.Move, What.TakeBack) } && (parts.size > 1 || id in before.loose)
-        }
-        if (onlyMoves && total(before) != total(after)) fail("$h: a move changed the total from ${total(before)} to ${total(after)}")
     }
 
     /**
      * Half of a move whose other half is gone stops being one, which is nobody else's business. What kind of
-     * entry it is, is only stored for those that both phones count.
+     * entry it is, is only stored for those that both phones have.
      */
     private fun Row.isStill(old: Row) = this == old.copy(moveId = moveId.takeIf { it.isEmpty() } ?: old.moveId, kind = kind)
 
-    /** Only the phone that made a move has both halves, and only it may answer for the other one. */
-    private fun checkMaker(h: Handset, channel: String, side: Side) {
-        val taken = side.entries.values.firstOrNull { !it.deleted && !it.hub && side.rows[it.localUid]?.moveId?.isNotEmpty() == true } ?: return
-        fail("$h made $taken, and $channel takes it for the other phone's")
+    private fun checkStep(h: Handset, before: Phone, after: Phone) {
+        for ((channel, new) in after.sides) {
+            val old = before.sides.getValue(channel)
+            if (new.stage == Stage.Lost && old.stage != Stage.Lost) lost += channel
+            h.told += new.undone.map { it.id }
+            checkSide(h, channel, new)
+            // Once the connection is being removed, whatever is done here is for this ledger alone.
+            if (new.stage == Stage.Active && new.connected && new.cursor != old.cursor) compareWithOther(h, channel, new)
+        }
+        checkTurns(h, after)
     }
 
-    private fun Side.closedMinor() = marks.filterValues { it == Mark.Closed }.keys.sumOf { rows[it]?.amountMinor ?: 0 }
-
-    private fun looseLines(before: Phone, after: Phone, person: Long): List<ChangeLine> =
-        before.loose.filter { it.key !in after.loose }.values.flatten().filter { it.personId == person }.map { it.line }
-
-    private fun total(phone: Phone) =
-        phone.sides.values.sumOf { it.balanceMinor } + phone.ledgers.values.sumOf { l -> l.values.sumOf { it.amountMinor } }
-
-    private fun checkConsent(h: Handset, channel: String, change: Change) {
-        val them = other(h, channel)
-        val (asker, answerer) = if (change.mine) h to them else them to h
-        for (line in change.lines) {
-            val wish = wish(h, channel, line)
-            // Recorded by the one and approved by the other, whichever of them is asking now.
-            val already = answerer.name in asked[wish].orEmpty() && asker.name in agreed[wish].orEmpty()
-            if (answerer.name !in agreed[wish].orEmpty() && !already) fail("$h counts $change, which $answerer never approved: $wish")
-            val theirs = if (asker === you) wish.amount else -wish.amount
-            val owned = change.what == What.Offer && Triple(channel, asker.name, theirs) in had
-            if (!owned && asker.name !in asked[wish].orEmpty()) fail("$h counts $change, which $asker never asked for: $wish")
-        }
-        everyone[change.id]?.let { all ->
-            val missing = all - saidYes[change.id].orEmpty()
-            if (missing.isNotEmpty()) fail("$h counts $change before $missing said yes")
-        }
-        count("counted ${change.what}")
-    }
-
+    /** Nothing that is disputed counts, and what does is in the ledger as both have it. */
     private fun checkSide(h: Handset, channel: String, side: Side) {
-        if (!side.connected) return
-        if (side.stage == Stage.Active) {
-            if (side.wantsCompare && channel !in lost) fail("$h thinks that the two phones disagree on $channel")
-            val ahead = side.changes.values.filter { it.state == ChangeState.Decided }.flatMap { c -> c.lines.map { it.uid } }.toSet()
-            val live = side.entries.values.filter { !it.deleted && it.uid !in ahead }
-            live.forEach { entry ->
-                val row = side.rows[entry.localUid] ?: fail("$h has no row for $entry")
-                if (row.amountMinor != entry.amountMinor) fail("$h has $row for $entry")
-                if (entry.localUid in side.marks) fail("$h marks $entry as only here")
+        val counting = side.shown.entries.values.filter { it.counting != null }
+        for (entry in side.shown.entries.values) {
+            val row = side.rows[entry.localUid]
+            val wanted = when {
+                entry.dispute == Dispute.Entry || entry.held == false -> null
+                entry.dispute == Dispute.Change -> entry.before?.row
+                entry.held == true -> entry.now.row ?: entry.before?.row
+                else -> entry.now.row
             }
-            if (live.map { it.localUid }.toSet().size != live.size) fail("$h counts a row for two entries")
+            // Another entry of the same name can be this phone's own.
+            if (row != wanted && side.personId > 0 && !(wanted == null && counting.any { it.localUid == entry.localUid })) fail("$h has $row for $entry")
+            val closing = entry.closing
+            if (closing != null && closing.amountMinor != 0L && (side.rows[closing.uid] != null) != (wanted != null) && side.personId > 0) fail("$h has ${side.rows[closing.uid]} closing for $entry")
+            if (entry.dispute == Dispute.Entry && entry.maker == By.Nobody) fail("$h has nobody to settle $entry with")
         }
-        // A Settle up and a Reverse leave nothing of what they close, on this phone alone either. Its owner can
-        // still change one of those entries, and that counts until the next Settle up.
-        val closed = side.closedMinor()
-        if (closed != (h.reopened[channel] ?: 0L) && channel !in lost) fail("$h closed what is only here, and $closed is left of it")
+        if (counting.map { it.localUid }.toSet().size != counting.size) fail("$h counts a row for two entries")
+        val closed = counting.map { it.localUid }.filter { side.isClosed(it) }
+        if (closed.isNotEmpty() && side.personId > 0) fail("$h has closed $closed here, and the other person counts it")
+        if (!side.connected || side.personId < 0) return
+        if (side.stage == Stage.Active && side.wantsCompare && channel !in lost) fail("$h thinks that the two phones disagree on $channel, at ${side.tallies}, having heard ${side.heard}")
         val stray = side.marks.keys - side.rows.keys
         if (stray.isNotEmpty()) fail("$h marks rows that are gone: $stray")
+        val both = counting.map { it.localUid }.filter { it in side.marks }
+        if (both.isNotEmpty()) fail("$h marks $both as only here")
     }
+
+    /** On the phone that made a move, its two halves come to nothing together, whoever has disputed it. */
+    private fun checkTurns(h: Handset, phone: Phone) {
+        if (h.turns.isEmpty()) return
+        val broken = phone.sides.values.filter { it.channelId in lost || it.personId < 0 }.map { it.personId }.toSet()
+        h.turns.entries.removeAll { (turn, people) ->
+            if (people.keys.any { it in broken || it !in phone.people }) return@removeAll false
+            val halves = people.mapNotNull { (person, uid) -> phone.ledger(person)[uid] }
+            // Without its link a half stands for itself, as it always did.
+            if (halves.any { it.moveId.isEmpty() }) return@removeAll true
+            if (halves.sumOf { it.amountMinor } != 0L) fail(
+                "$h has only $halves of the move $turn between $people: " + phone.people.associateWith { p -> phone.ledger(p).values.filter { it.moveId == moveOf(turn) } } +
+                    " and ${phone.aside} and " + phone.sides.values.map { s -> s.shown.entries.values.filter { it.turn.startsWith(moveOf(turn) + "@") } }
+            )
+            false
+        }
+    }
+
+    private fun looks(h: Handset, side: Side): Map<String, Look> {
+        val channel = side.channelId
+        fun name(by: By) = when (by) { By.Me -> h.name; By.Them -> other(h, channel).name; By.Nobody -> null }
+        fun seen(row: Row?) = row?.amountMinor?.let { if (h === you) it else -it }
+        return side.agreed.entries.mapValues { (_, e) ->
+            Look(name(e.maker), seen(e.counting), seen(e.now.row), when (e.dispute) { Dispute.None -> ""; Dispute.Change -> "change"; Dispute.Entry -> "whole" }, e.fixed, e.held)
+        }
+    }
+
+    /** After the same message both phones have the same, and it is what the second reading of the rules says. */
+    private fun compareWithOther(h: Handset, channel: String, side: Side) {
+        val seq = side.cursor
+        val squared = side.agreed.squaredByMe to side.agreed.squaredByThem
+        val mine = Both(
+            looks(h, side),
+            side.agreed.offers.mapValues { (_, o) -> listOf(o.uid, o.mine == (h === you), if (h === you) o.row.amountMinor else -o.row.amountMinor, o.state) },
+            if (h === you) squared else squared.second to squared.first
+        )
+        val theirs = after.getOrPut(channel) { HashMap() }.putIfAbsent(seq, mine)
+        if (theirs != null) {
+            count("both the same")
+            if (theirs.looks != mine.looks) fail("$channel after $seq: $h has ${mine.looks.entries - theirs.looks.entries} and the other ${theirs.looks.entries - mine.looks.entries}")
+            if (theirs.offers != mine.offers) fail("$channel after $seq: $h has offers ${mine.offers.entries - theirs.offers.entries} and the other ${theirs.offers.entries - mine.offers.entries}")
+            if (theirs.squared != mine.squared) fail("$channel after $seq: $h last squared ${mine.squared} and the other ${theirs.squared}")
+            return
+        }
+        val messages = log.getValue(channel)
+        val last = messages.getValue(seq)
+        if (last.second is Op.Pairs) {
+            val open = side.agreed.offers.values.filter { it.open }
+            reference[channel] = seq to Reference(
+                you.name, other(you, channel).name, mine.looks, side.agreed.entries.values.filter { it.kind == Kind.Move }.map { it.uid }.toSet(),
+                open.associate { it.id to (it.uid to if (h === you) it.row.amountMinor else -it.row.amountMinor) },
+                open.associate { it.id to if (it.mine) h.name else other(h, channel).name }
+            ).also { r -> r.movesOffered += open.filter { it.row.kind == Kind.Move }.map { it.uid } }
+            return
+        }
+        val (from, read) = reference[channel] ?: return
+        // Where the other phone was first to get past this message, the reading has been there.
+        if (seq <= from) return
+        for (n in from + 1..seq) {
+            if (channel to n in repeats) continue
+            val (who, op) = messages.getValue(n)
+            if (!read.read(n, who, op) && op is Op.Change && op.what != What.Count) void += Triple(channel, who, op.id)
+        }
+        reference[channel] = seq to read
+        val wanted = read.looks()
+        if (wanted != mine.looks) fail("$channel after $seq: $h has ${mine.looks.entries - wanted.entries}, and it should be ${wanted.entries - mine.looks.entries}")
+    }
+
+    /** The group's side of Move to your ledger: paid there for as long as its entry hasn't been taken back. */
+    private fun checkGroup(before: Phone, after: Phone) {
+        val paid = you.home.run { you.home.groups.expensesNow(GROUP) }.map { it.uid }.toSet()
+        fun Side.payments() = shown.entries.values.filter { it.payment.isNotEmpty() }.associate { it.localUid to (it to GroupPayment.read(it.payment)!!.expense.uid) }
+        for ((channel, side) in after.sides) {
+            if (side.personId < 0 || side.personId !in you.home.run { you.home.groups.memberIdsNow(GROUP) }) continue
+            val now = side.payments()
+            now.filterKeys { it !in paidByHand }.forEach { (uid, e) -> if (e.second !in paid) fail("the group isn't paid for $uid, ${e.first}") }
+            before.sides.getValue(channel).payments().filterKeys { it !in now && it !in side.rows }.values
+                .filter { it.first.dispute == Dispute.Entry && it.second in paid }
+                .forEach { fail("the group is still paid for ${it.first}, which was taken back") }
+        }
+    }
+
+    /** Entries whose payment went by undoing the move. */
+    private val paidByHand = HashSet<String>()
 
     // ---------------------------------------------------------------------------------------------
     // The network
@@ -308,7 +338,7 @@ class Simulator(
     private fun post(h: Handset, channel: String, atMost: Int) {
         // The numbers are stored before anything is sent, so a phone that dies sends the same again.
         change(h, "numbers its messages on $channel") { it.with(channel, it.sides.getValue(channel).compareIfNeeded(around).stamped()) }
-        val batch = h.phone.sides.getValue(channel).outbox.take(atMost)
+        val batch = h.phone.sides.getValue(channel).toSend.take(atMost)
         if (batch.isEmpty() || channel in h.toldRelay) return
         val numbers = try {
             relay.post(h.name, channel, batch.map {
@@ -324,8 +354,10 @@ class Simulator(
         }
         batch.forEach { out ->
             val place = log.getOrPut(channel) { sortedMapOf() }
+            val id = (out.op as? Op.Change)?.id
+            if (id != null && place.any { (seq, said) -> seq < numbers.getValue(out.envelopeId) && (said.second as? Op.Change)?.id == id }) repeats += channel to numbers.getValue(out.envelopeId)
             if (place.put(numbers.getValue(out.envelopeId), h.name to out.op) == null) {
-                story += "relay: $channel ${numbers[out.envelopeId]} from $h: ${out.op}"
+                story += "relay: $channel ${numbers[out.envelopeId]} from $h: ${out.op}${out.tally?.let { " $it" }.orEmpty()} number ${out.number}"
             }
         }
     }
@@ -354,7 +386,7 @@ class Simulator(
                     val reading = decodeMessage(body.toByteArray())
                     Arrived.Theirs((reading as? Reading.Ok ?: fail("$h can't read $body")).message)
                 } ?: Arrived.Own(envelope.id)
-                change(h, "applies $channel ${envelope.seq}") { it.receive(channel, envelope.seq, arrived, around) }
+                change(h, "applies $channel ${envelope.seq}", aboutMessage(h, channel, envelope.seq)) { it.receive(channel, envelope.seq, arrived, around) }
             }
             if (left-- == 0) return
             if (!answer.more || (got.envelopes.lastOrNull()?.seq == got.last)) {
@@ -369,6 +401,30 @@ class Simulator(
             h.toldRelay += channel
         }
         tellRelay(h)
+    }
+
+    /** Which rows a message may change: those it names, and those of anything this phone did that it got ahead of. */
+    private fun aboutMessage(h: Handset, channel: String, seq: Long): (Phone, Phone) -> Set<String> {
+        val op = log.getValue(channel).getValue(seq).second
+        val named: List<String> = when (op) {
+            is Op.Change -> op.lines.map { it.uid } + op.id
+            is Op.Answer -> op.yes + op.no
+            is Op.Pairs -> log.getValue(channel).values.map { it.second }.filterIsInstance<Op.History>().filter { it.start == op.start }
+                .flatMap { part -> part.entries.filter { it.fresh || it.standing != Standing.Counts }.map { it.uid } + part.gone }
+            // A comparing, and the end of a connection, change nothing by themselves.
+            else -> return { _, _ -> emptySet() }
+        }
+        val pending = h.phone.sides.getValue(channel).pending.flatMap { out ->
+            when (val own = out.op) {
+                is Op.Change -> own.lines.map { it.uid }
+                is Op.Answer -> own.yes
+                else -> emptyList()
+            }
+        }
+        val gone = if (op !is Op.Pairs) emptySet() else h.phone.sides.getValue(channel).ownHistory?.let { own ->
+            own.localUids.filterIndexed { i, _ -> own.entries[i].uid in named }.toSet()
+        }.orEmpty()
+        return { before, after -> about(channel) { named + pending }(before, after) + gone }
     }
 
     private fun tellRelay(h: Handset) {
@@ -402,102 +458,82 @@ class Simulator(
     // ---------------------------------------------------------------------------------------------
 
     /** Someone does something to their ledger, as the screens do it. */
-    private fun does(h: Handset, what: String, tell: String, act: suspend PersonRepository.() -> Unit) {
+    private fun does(h: Handset, what: String, tell: String, act: suspend PersonRepository.() -> Unit): Boolean {
         val wanted = h.home.without(act)
         val before = h.phone
         h.home.told = Outcome.Done
-        settling = h.phone.sides.values.map { it.personId }.firstOrNull { tell == "with $it" && what == "settles up" || what == "is paid" && tell.startsWith("by $it ") }
-        write(h, "$what $tell", { old, new -> alone(what, old, new) }) { ledger.act() }
-        settling = null
+        // Where the halves no longer match, the ledger has always let go of one without the other.
+        val single = h.turns.filterValues { halves ->
+            halves.values.count { uid -> wanted.any { it.uid == uid } } == 1 && halves.all { (person, uid) -> uid in before.ledger(person) }
+        }
+        h.turns -= single.keys
+        write(h, "$what $tell", { _, _ -> null }) { ledger.act() }
+        val told = h.home.told
+        if (told is Outcome.Refused) {
+            h.turns += single
+            if (h.phone != before) fail("$h was told ${told.why}, and something changed")
+            count("refused ${told.why}")
+            return false
+        }
+        if (h.phone != before) count(what)
+        checkEffect(h, what, before, h.phone, wanted)
+        noteTurns(h, before)
+        return true
+    }
+
+    /** Something said about an entry, which is nobody's business but that entry's. */
+    private fun says(h: Handset, what: String, channel: String, uids: Collection<String>, act: suspend Home.() -> Unit): Boolean {
+        val before = h.phone
+        h.home.told = Outcome.Done
+        write(h, "$what $uids on $channel", about(channel) { uids }, act)
         val told = h.home.told
         if (told is Outcome.Refused) {
             if (h.phone != before) fail("$h was told ${told.why}, and something changed")
             count("refused ${told.why}")
-            return
+            return false
         }
-        noteNew(h, before)
-        if (what == "reverses") reversed += h.phone.sides.values.flatMap { it.changes.keys } - before.sides.values.flatMap { it.changes.keys }.toSet()
-        checkEffect(h, what, before, h.phone, wanted)
+        if (h.phone != before) count(what)
+        return true
     }
 
-    private fun noteNew(h: Handset, before: Phone) {
-        val known = before.sides.values.flatMap { it.changes.keys }.toSet()
-        h.phone.sides.values.flatMap { side -> side.changes.values.filter { it.mine && it.id !in known }.map { side to it } }
-            .groupBy { it.second.id }.forEach { (id, parts) ->
-                parts.forEach { (side, change) -> change.lines.forEach { asked.getOrPut(wish(h, side.channelId, it)) { HashSet() } += h.name } }
-                if (parts.size > 1) everyone[id] = parts.map { other(h, it.first.channelId).name }.toSet()
-                count("asked ${parts.first().second.what}")
-            }
-    }
-
-    /** What a tap may write at once: nothing that the other phone has too, and nothing new that it should have. */
-    private fun alone(what: String, before: Phone, after: Phone): Set<String> {
-        val waits = after.sides.values.any { s -> s.changes.values.any { it.mine && before.sides.getValue(s.channelId).changes[it.id] == null } }
-        val people = (after.sides.values.map { it.personId } + after.ledgers.keys + before.ledgers.keys).distinct()
-        return people.flatMap { person ->
-            val old = before.ledger(person)
-            val new = after.ledger(person)
-            val side = before.sideOf(person)?.takeIf { it.connected }
-            val changed = (old.keys + new.keys).filter { old[it] != new[it] }
-            when {
-                // A split is for each person apart. Anything else counts all at once.
-                waits && what != "records" -> emptyList()
-                side == null -> changed
-                what == "records" || what == "moves" -> emptyList()
-                else -> changed.filter { uid ->
-                    val shared = side.entries.values.firstOrNull { it.localUid == uid && !it.deleted }
-                    when {
-                        uid !in old -> after.sideOf(person)!!.marks[uid] != null
-                        shared == null -> uid !in before.heldRows(person)
-                        // Their words for it are others already, so mine are nobody else's business.
-                        else -> shared.kind == Kind.Move && shared.note != old.getValue(uid).note && new[uid]?.copy(note = old.getValue(uid).note) == old[uid]
-                    }
-                }
-            }
-        }.toSet()
-    }
-
-    /** Once everyone has said yes, each balance is what the same tap made it before anyone could connect. */
+    /** The ledger is at once what the same tap made it before anyone could connect. */
     private fun checkEffect(h: Handset, what: String, before: Phone, after: Phone, wanted: List<Transaction>) {
-        val known = before.sides.values.flatMap { it.changes.keys }.toSet()
-        for (person in before.sides.values.map { it.personId } + before.ledgers.keys + after.ledgers.keys) {
+        val should = wanted.groupBy { it.personId }
+        for (person in before.people + after.people) {
             val old = before.ledger(person)
             val new = after.ledger(person)
-            fun effect(line: ChangeLine, uid: String) = if (line.remove) -new.getValue(uid).amountMinor
-            else line.amountMinor - (if (line.base > 0) new.getValue(uid).amountMinor else 0)
-            val side = after.sideOf(person)
-            val waiting = side?.changes?.values.orEmpty().filter { it.id !in known }.sumOf { change ->
-                change.lines.sumOf { effect(it, side!!.entries[it.uid]?.localUid ?: it.localUid) } + when {
-                    change.closing != null -> change.closing!!.amountMinor
-                    change.what == What.Settle -> -side!!.onlyHere().sumOf { it.amountMinor }
-                    else -> 0
-                }
-            } + after.loose.filterKeys { it !in before.loose }.values.flatten().filter { it.personId == person }.sumOf { effect(it.line, it.line.localUid) }
-            val comes = new.values.sumOf { it.amountMinor } + waiting
-            var should = wanted.filter { it.personId == person }.sumOf { it.amountMinor }
+            // What a Settle up closed here alone was one entry with it before, and goes with it.
+            val closed = old.keys.filter { uid -> uid !in new && should[person].orEmpty().none { it.uid == uid } }
+                .mapNotNull { before.sideOf(person)?.shown?.byRow(it)?.closing?.uid }
+            val theirs = should[person].orEmpty().filter { it.uid !in closed }.associateBy { it.uid }
+            for (uid in old.keys) {
+                val row = new[uid]
+                val want = theirs[uid]
+                if (row?.amountMinor != want?.amountMinor || row?.note != want?.note || row?.timestamp != want?.timestamp) fail("$h $what, and $row should be $want")
+            }
+            var sum = theirs.values.sumOf { it.amountMinor }
             // What a Settle up closed here stays closed, so a Reverse leaves it out.
-            if (what == "reverses" && person == reversing?.first) should += old.values
-                .filter { it.timestamp >= reversing!!.second && before.sideOf(person)?.marks?.get(it.uid) == Mark.Closed && it.moveId.isEmpty() }.sumOf { it.amountMinor }
-            if (comes != should) fail("$h $what, and $person comes to $comes instead of $should: ${new.values} and ${side?.copy(rows = emptyMap())} and ${after.loose}")
+            val side = before.sideOf(person)
+            if ((what == "reverses" || what == "puts back") && person == reversing?.first && side?.connected == true && side.stage != Stage.Pairing) {
+                val closings = side.shown.entries.values.mapNotNull { it.closing?.uid }
+                // Except for what it took back as part of a move.
+                val turned = theirs.values.filter { it.uid !in old }.map { it.moveId }.filter { it.isNotEmpty() }
+                sum += old.values.filter { it.timestamp >= reversing!!.second && it.moveId !in turned && (side.isClosed(it.uid) || it.uid in closings) }.sumOf { it.amountMinor }
+            }
+            val comes = new.values.sumOf { it.amountMinor }
+            if (comes != sum) fail("$h $what, and $person comes to $comes instead of $sum: ${new.values}, marked ${side?.marks}, closing ${side?.shown?.entries?.values?.filter { it.closing != null || it.closes.isNotEmpty() }?.map { listOf(it.uid, it.counting?.amountMinor, it.closing?.uid, it.closing?.amountMinor, it.closes) }}, before ${old.values}")
         }
+    }
+
+    /** Both halves of every turn of a move made just now. */
+    private fun noteTurns(h: Handset, before: Phone) {
+        val new = h.phone.people.flatMap { person ->
+            h.phone.ledger(person).values.filter { it.moveId.isNotEmpty() && it.uid !in before.ledger(person) }.map { it.turn() to (person to it.uid) }
+        }
+        new.groupBy({ it.first }, { it.second }).filterValues { it.size == 2 }.forEach { (turn, halves) -> h.turns[turn] = halves.toMap() }
     }
 
     private var reversing: Pair<Long, Long>? = null
-
-    /** The changes that a Reverse asked for. */
-    private val reversed = HashSet<String>()
-    private var settling: Long? = null
-
-    private fun ask(h: Handset, why: String, parts: List<Part>) {
-        val before = h.phone
-        change(h, "$why: $parts") { phone ->
-            when (val result = phone.propose(parts, emptyList(), around)) {
-                is Proposed.No -> phone.also { count("refused ${result.why}") }
-                is Proposed.Ok -> result.phone
-            }
-        }
-        noteNew(h, before)
-    }
 
     private fun newRow(amount: Long, kind: Kind = Kind.Plain, moveId: String = "") = Row(
         around.newUid(), amount, around.now - random.nextLong(3 * DAY), NOTES.random(random), kind, moveId
@@ -505,16 +541,14 @@ class Simulator(
 
     private fun amount() = listOf(100L, 200L, 300L, -100L, -200L, -300L).random(random)
 
-    /** An entry as a history shows it. Mostly one that nothing is waiting for. */
+    /** An entry as a history shows it. */
     private fun entry(h: Handset, person: Long, which: (Row) -> Boolean = { true }): Transaction? {
-        val held = h.phone.heldRows(person)
-        val rows = h.phone.ledger(person).values.filter(which)
-        val row = (if (random.nextInt(6) > 0) rows.filter { it.uid !in held } else rows).randomOrNull(random) ?: return null
+        val row = h.phone.ledger(person).values.filter(which).randomOrNull(random) ?: return null
         return h.home.run { h.home.people.getTransactionsForPersonNow(person).first { it.uid == row.uid } }
     }
 
     private fun Phone.hasHalf(person: Long, row: Row): Boolean =
-        sideOf(person)?.entries?.values?.any { it.localUid == row.uid && !it.deleted && it.kind == Kind.Move && !it.hub } == true
+        sideOf(person)?.shown?.byRow(row.uid)?.let { it.kind == Kind.Move && !it.hub } == true
 
     private fun tap(h: Handset) {
         val side = h.phone.sides.values.filter { it.connected }.randomOrNull(random) ?: return afterwards(h)
@@ -523,51 +557,76 @@ class Simulator(
         val person = if (random.nextInt(12) == 0) FRIEND else side.personId
         // A move that counts is rare enough, so it doesn't stay alone for long.
         if (random.nextInt(6) == 0 && h.phone.sides.values.any { s -> s.personId > 0 && s.rows.values.any { it.moveId.isNotEmpty() } }) return takeBack(h)
-        when (random.nextInt(if (trouble) 36 else 33)) {
-            in 0..4 -> newRow(amount()).let { row -> does(h, "records", "$row for $person") { recordEntries(listOf(row.entry(person))) } }
-            7 -> (h.phone.sides.values.filter { it.connected }.map { it.personId } + FRIEND).map { newRow(amount()).entry(it) }
+        when (random.nextInt(if (trouble) 38 else 35)) {
+            in 0..3 -> newRow(amount()).let { row -> does(h, "records", "$row for $person") { recordEntries(listOf(row.entry(person))) } }
+            4 -> (h.phone.sides.values.filter { it.connected }.map { it.personId } + FRIEND).map { newRow(amount()).entry(it) }
                 .let { rows -> does(h, "records", "a split $rows") { recordEntries(rows) } }
-            8, 9 -> entry(h, person)?.let { entry ->
-                val half = h.phone.hasHalf(person, h.phone.ledger(person).getValue(entry.uid))
-                val after = if (half || random.nextBoolean()) entry.copy(note = NOTES.random(random)) else entry.copy(amountMinor = amount())
+            in 5..7 -> entry(h, person)?.let { entry ->
+                val after = if (random.nextInt(3) == 0) entry.copy(note = NOTES.random(random)) else entry.copy(amountMinor = amount())
                 does(h, "edits", "$entry to $after") { editTransaction(after) }
             }
-            10, 11 -> entry(h, person) { random.nextBoolean() || it.kind == Kind.Move }?.let { delete(h, it) }
-            5 -> does(h, "settles up", "with $person") { settle(person) }
-            // Their half of a move you made, which takes everyone's yes to delete.
-            12 -> entry(h, person) { h.phone.hasHalf(person, it) }?.let { delete(h, it) } ?: does(h, "settles up", "with $person") { settle(person) }
+            in 8..10 -> entry(h, person) { random.nextBoolean() || it.kind == Kind.Move }?.let { delete(h, it) }
+            11, 12 -> does(h, "settles up", "with $person") { settle(person) }
             13 -> h.phone.ledger(person).values.randomOrNull(random)?.let { from ->
                 reversing = person to from.timestamp
                 does(h, "reverses", "with $person from ${from.uid}") { rollbackTo(person, from.timestamp) }
             }
             in 14..16 -> move(h)
-            6, 17 -> takeBack(h)
-            18 -> side.marks.filterValues { it == Mark.Kept }.keys.randomOrNull(random)?.let { uid ->
-                side.offerPart(uid, around)?.let { ask(h, "offers again", listOf(it)) }
-            }
+            17 -> takeBack(h)
+            18 -> (side.alone.keys - side.offered).randomOrNull(random)?.let { uid -> says(h, "offers again", channel, listOf(side.names[uid] ?: uid)) { gate.offer(side.personId, uid) } }
             19 -> h.phone.ledger(person).values.sumOf { it.amountMinor }.takeIf { it > 0 }?.let { owed ->
                 val paid = if (random.nextInt(4) > 0) owed else 100L
                 val row = newRow(-paid).entry(person).copy(paidByUpi = true)
                 does(h, "is paid", "by $person through the QR, $paid") { recordEntries(listOf(row)) }
             }
-            in 20..26 -> answer(h, side)
-            27 -> sameOne(h, side)
-            28, 29 -> side.changes.values.filter { it.open && (it.mine || it.decider == Decider.Me) }.randomOrNull(random)?.let { c ->
-                write(h, "withdraws ${c.id}", { _, _ -> emptySet() }) { gate.withdraw(setOf(c.id)) }
-            }
-            30 -> if (random.nextInt(25) == 0) leave(h, side)
-            31 -> if (h === you) moveFromGroup()
-            32 -> if (h === you) undoFromGroup()
-            33 -> if (random.nextInt(4) == 0) change(h, "compares $channel again") { it.with(channel, it.sides.getValue(channel).askToCompare(around)) }
-            34 -> if (random.nextInt(8) == 0) {
+            20, 21 -> answer(h, side)
+            22 -> sameOne(h, side)
+            in 23..26 -> dispute(h, side)
+            in 27..30 -> settleDispute(h, side)
+            31 -> if (random.nextInt(25) == 0) leave(h, side)
+            32 -> if (h === you) moveFromGroup()
+            33 -> if (h === you) undoFromGroup()
+            34 -> afterwards(h)
+            35 -> if (random.nextInt(4) == 0) change(h, "compares $channel again") { it.with(channel, it.sides.getValue(channel).askToCompare(around)) }
+            36 -> if (random.nextInt(8) == 0) {
                 relay.now += 31 * DAY
                 relay.cleanup()
                 story += "relay: a month goes by"
             }
-            35 -> if (random.nextInt(8) == 0 && side.stage != Stage.Pairing) {
+            37 -> if (random.nextInt(8) == 0 && side.stage != Stage.Pairing) {
                 val old = h.oldLedgers.getValue(channel)
-                change(h, "restores $channel", (old.keys + side.rows.keys)) { it.with(channel, it.sides.getValue(channel).replaced(old, side.cleared, around)) }
+                lost += channel
+                write(h, "restores $channel", { _, _ -> null }) {
+                    book.transaction {
+                        val before = book.load()
+                        book.save(before, before.with(channel, before.sides.getValue(channel).replaced(old, side.cleared, around)).settleMoves(around))
+                    }
+                }
                 count("restored")
+            }
+        }
+    }
+
+    private fun dispute(h: Handset, side: Side) {
+        val theirs = side.shown.entries.values.filter { !it.open && it.maker != By.Me || it.now.by == By.Them }
+        val entry = (theirs.filter { it.kind == Kind.Move }.takeIf { random.nextInt(3) == 0 && it.isNotEmpty() } ?: theirs).randomOrNull(random) ?: return
+        val whole = random.nextBoolean()
+        if (says(h, if (entry.kind == Kind.Move) "disputes a move" else if (whole) "disputes an entry" else "disputes a change", side.channelId, listOf(entry.uid)) { gate.dispute(side.personId, entry.uid, whole) }) {
+            if (whole && h.phone.sides.getValue(side.channelId).shown.entries[entry.uid]?.counting != null && entry.now.row != null) fail("$h disputed $entry, and it still counts")
+        }
+    }
+
+    /** Accepts, fixes or takes back something that is disputed. */
+    private fun settleDispute(h: Handset, side: Side, always: Boolean = false) {
+        val entry = side.shown.entries.values.filter { it.dispute != Dispute.None }.randomOrNull(random) ?: return
+        val uid = entry.uid
+        val channel = side.channelId
+        when {
+            entry.fixer != By.Me -> if (always || entry.fixed || random.nextInt(3) == 0) says(h, "accepts", channel, listOf(uid)) { gate.accept(side.personId, uid) }
+            always || random.nextBoolean() || entry.now.row == null -> says(h, "withdraws", channel, listOf(uid)) { gate.withdraw(side.personId, uid) }
+            else -> entry.now.row!!.let { row ->
+                val to = if (entry.kind == Kind.Move && random.nextInt(4) > 0) row.copy(note = NOTES.random(random)) else row.copy(amountMinor = amount())
+                says(h, "fixes", channel, listOf(uid)) { gate.fix(side.personId, uid, to) }
             }
         }
     }
@@ -587,7 +646,14 @@ class Simulator(
         }
         val person = h.home.run { h.home.people.getPersonNow(side.personId)!! }
         val gone = h.phone.ledger(person.id).keys
-        write(h, "deletes ${person.name}", { _, _ -> gone }) { ledger.deletePerson(person) }
+        val theirs = h.phone.rowsOf(side.channelId, side.shown.entries.keys)
+        val before = h.phone
+        write(h, "deletes ${person.name}", { _, _ -> gone + theirs }) { ledger.deletePerson(person) }
+        // Whatever they disputed, the other half of a move with them counts as it did without a connection.
+        val turns = side.shown.entries.values.filter { it.hub && it.now.row != null }.map { it.turn }
+        before.aside.filter { (turn, half) -> turn in turns && half.personId != person.id }.forEach { (_, half) ->
+            if (h.phone.ledger(half.personId)[half.row.uid] == null) fail("$h deleted ${person.name}, and $half is gone")
+        }
         count("deleted a person")
     }
 
@@ -611,9 +677,9 @@ class Simulator(
         val entry = people.shuffled(random).firstNotNullOfOrNull { p -> entry(h, p) { it.moveId.isNotEmpty() } } ?: return
         val person = entry.personId
         val turns = h.phone.ledger(person).values.filter { it.moveId == entry.moveId }.sortedBy { it.timestamp }
-        if (turns.size % 2 == 1) return does(h, "takes back", "$entry") { takeBackMove(entry) }
+        if (turns.size % 2 == 1) { does(h, "takes back", "$entry") { takeBackMove(entry) }; return }
         reversing = person to turns.last().timestamp
-        does(h, "reverses", "with $person from ${turns.last().uid}, which took a move back") { rollbackTo(person, turns.last().timestamp) }
+        does(h, "puts back", "with $person from ${turns.last().uid}, which took a move back") { rollbackTo(person, turns.last().timestamp) }
     }
 
     private fun moveFromGroup() {
@@ -625,106 +691,66 @@ class Simulator(
         val expense = Expense(groupId = GROUP, description = "Hotel", amountMinor = amount, paidByPersonId = payer, timestamp = around.now)
         you.home.run { groups.recordExpense(expense, evenShares(amount, people)) }
         val plan = you.home.run { settlePlan(people, groups.expensesNow(GROUP), groups.sharesNow(GROUP), simplify = groups.simplifyNow(GROUP) != false) }
-        val waiting = you.phone.waitingGroupPayments().map { it.first }.toSet()
-        val all = moveLinesFor(plan.transfers, SELF)
-        // The sheet leaves out whoever is being waited for. If it didn't, nothing could be moved.
-        val stale = waiting.isNotEmpty() && random.nextInt(8) == 0
-        val lines = (if (stale) all else all - waiting).map { (person, owed) -> MoveLine(person, owed, owed) }
+        val lines = moveLinesFor(plan.transfers, SELF).map { (person, owed) -> MoveLine(person, owed, owed) }
         if (lines.isEmpty()) return
         val before = you.phone
         var receipt: MoveReceipt? = null
-        write(you, "moves the group to the ledger: $lines, with $waiting waiting", { old, new -> alone("records", old, new) }) {
-            receipt = trips.moveToLedger(GROUP, "Goa", lines)
-        }
-        if (stale && all.keys.any { it in waiting }) {
-            if (receipt != null) fail("$receipt moved what waits already")
-            return
-        }
+        write(you, "moves the group to the ledger: $lines", { _, _ -> null }) { receipt = trips.moveToLedger(GROUP, "Goa", lines) }
         val moved = receipt ?: fail("the group wouldn't move $lines")
-        noteNew(you, before)
-        val wanted = you.home.without { } + lines.filter { l -> before.sideOf(l.personId)?.connected == true }
-            .map { Transaction(personId = it.personId, amountMinor = it.ledgerAmountMinor) }
-        checkEffect(you, "moves the group", before, you.phone, wanted)
+        for (person in before.people + you.phone.people) {
+            val came = you.phone.ledger(person).values.sumOf { it.amountMinor } - before.ledger(person).values.sumOf { it.amountMinor }
+            val should = lines.filter { it.personId == person }.sumOf { it.ledgerAmountMinor }
+            if (came != should) fail("the group moved $should to $person, and $came came")
+        }
         you.moved = moved
         count("moved from the group")
-        if (moved.waiting.isNotEmpty()) count("waits in the group")
     }
 
     private fun undoFromGroup() {
         val receipt = you.moved ?: return
         you.moved = null
-        undoing = true
+        val before = you.phone
+        you.home.told = Outcome.Done
+        paidByHand += receipt.entryUids
         write(you, "undoes the group's move", { _, _ -> receipt.entryUids.toSet() }) { trips.undoMove(receipt) }
-        undoing = false
+        if (you.home.told is Outcome.Refused) {
+            paidByHand -= receipt.entryUids.toSet()
+            if (you.phone != before) fail("the undo was refused, and something changed")
+            return
+        }
+        val left = you.phone.people.flatMap { you.phone.ledger(it).keys }.filter { it in receipt.entryUids }
+        if (left.isNotEmpty()) fail("undone, and $left are still here")
         count("undone in the group")
-    }
-
-    private fun noteAgreed(h: Handset, channel: String, change: Change) {
-        change.lines.forEach { agreed.getOrPut(wish(h, channel, it)) { HashSet() } += h.name }
-        saidYes.getOrPut(change.id) { HashSet() } += h.name
     }
 
     private fun answer(h: Handset, side: Side, all: Boolean = false) {
         if (side.stage != Stage.Active || !side.connected) return
         val some = side.toAnswer().filter { all || random.nextInt(3) > 0 }
-        val (yes, rest) = some.partition { random.nextInt(4) > 0 }
-        val (no, had) = rest.partition { random.nextInt(3) > 0 }
-        val (forOthers, plain) = yes.partition { it.decider == Decider.Me }
+        val (yes, no) = some.partition { random.nextInt(4) > 0 }
         val channel = side.channelId
-        plain.forEach { noteAgreed(h, channel, it) }
-        if (plain.isNotEmpty()) write(h, "approves ${plain.map { it.id }} on $channel", { _, _ -> emptySet() }) { gate.approve(side.personId, plain.map { it.id }.toSet()) }
-        if (no.isNotEmpty()) write(h, "declines ${no.map { it.id }} on $channel", { _, _ -> emptySet() }) { gate.decline(side.personId, no.map { it.id }.toSet()) }
-        if (had.isNotEmpty()) change(h, "has ${had.map { it.id }} on $channel already") { it.answer(channel, emptySet(), emptySet(), around, had.map { c -> c.id }.toSet()) }
-        forOthers.forEach { approveForOthers(h, side, it) }
-    }
-
-    /** Their half of a move this phone made: the others in it are asked too. */
-    private fun approveForOthers(h: Handset, side: Side, change: Change) {
-        val before = h.phone
-        h.home.told = Outcome.Done
-        // Only now is it known whom this yes asks, and they have to have been asked before any of it counts.
-        everyone[change.id] = setOf(h.name)
-        write(h, "approves ${change.id} for the others too", { _, _ -> emptySet() }) { gate.approve(side.personId, setOf(change.id)) }
-        (h.home.told as? Outcome.Refused)?.let {
-            if (h.phone != before) fail("$h was told ${it.why}, and something changed")
-            count("refused ${it.why}")
-            return
-        }
-        noteAgreed(h, side.channelId, change)
-        val others = h.phone.sides.values.filter { it !== h.phone.sides[side.channelId] }.mapNotNull { s -> s.changes[change.id]?.let { s to it } }
-        others.forEach { (s, part) -> part.lines.forEach { asked.getOrPut(wish(h, s.channelId, it)) { HashSet() } += h.name } }
-        everyone[change.id] = others.map { other(h, it.first.channelId).name }.toSet() + h.name
-        // Whatever goes from here goes from the other person in the move too, by as much.
-        val gone = before.ledger(side.personId).getValue(side.entries.getValue(change.lines.single().uid).localUid)
-        val halves = others.flatMap { (s, part) -> part.lines.map { s.rows.getValue(s.entries.getValue(it.uid).localUid) } } +
-            h.phone.loose[change.id].orEmpty().map { h.phone.ledger(it.personId).getValue(it.line.localUid) }
-        if (gone.moveId.isNotEmpty() && halves.isNotEmpty() && halves.sumOf { it.amountMinor } != -gone.amountMinor) fail("$h deletes $gone with $halves")
-        count("approved and asked ${others.size}")
+        if (yes.isNotEmpty()) says(h, "approves", channel, yes.map { it.id }) { gate.approve(side.personId, yes.map { it.id }.toSet()) }
+        if (no.isNotEmpty()) says(h, "declines", channel, no.map { it.id }) { gate.decline(side.personId, no.map { it.id }.toSet()) }
+        if (!all) h.phone.sides.getValue(channel).shown.offers.values.filter { it.open && it.mine }.randomOrNull(random)?.takeIf { random.nextInt(4) == 0 }
+            ?.let { own -> says(h, "takes an offer back", channel, listOf(own.id)) { gate.decline(side.personId, setOf(own.id)) } }
     }
 
     private fun sameOne(h: Handset, side: Side) {
-        val pairs = side.toAnswer().flatMap { theirs ->
-            side.changes.values.filter { it.mine && it.open && it.lines.size == 1 && theirs.lines.size == 1 && looksLikeTheSame(it.lines[0], theirs.lines[0]) }
-                .map { theirs to it }
-        }
-        val (theirs, mine) = pairs.randomOrNull(random) ?: return
-        change(h, "says that ${theirs.id} and its own ${mine.id} are the same") { phone ->
-            phone.sayTheSame(side.channelId, theirs.id, mine.id, around).also {
-                if (it != phone) {
-                    noteAgreed(h, side.channelId, theirs)
-                    count("said the same")
-                }
-            }
+        val (theirs, mine) = side.shown.entries.values.mapNotNull { theirs -> side.sameAs(theirs)?.let { theirs to it } }.randomOrNull(random) ?: return
+        val before = h.phone.ledger(side.personId).values.sumOf { it.amountMinor }
+        if (says(h, "says the same", side.channelId, listOf(theirs.uid, mine.uid)) { gate.sayTheSame(side.personId, theirs.uid, mine.uid) }) {
+            val now = h.phone.ledger(side.personId).values.sumOf { it.amountMinor }
+            if (now != before - mine.counting!!.amountMinor) fail("$h said that $theirs and $mine are the same, and went from $before to $now")
         }
     }
 
-    private fun afterwards(h: Handset) {
-        val side = h.phone.sides.values.filter { it.ended }.randomOrNull(random) ?: return
-        val left = side.leftWaiting()
-        if (left.isEmpty()) return
-        change(h, "keeps some of what was waiting", left.flatMap { c -> c.lines.map { it.localUid } }.toSet()) {
-            it.with(side.channelId, side.keepLeftWaiting(left.filter { random.nextBoolean() }.map { c -> c.id }.toSet()))
-        }
+    /** With the connection gone, a disputed entry is for each of them to count or delete. */
+    private fun afterwards(h: Handset, always: Boolean = false) {
+        val side = h.phone.sides.values.filter { s -> s.ended && s.personId > 0 && s.agreed.entries.isNotEmpty() }.randomOrNull(random) ?: return
+        val entry = side.agreed.entries.values.random(random)
+        // Half of a move this phone made waits for the one who disputed it.
+        if (entry.hub && entry.dispute == Dispute.None && !always) return
+        val keep = random.nextBoolean()
+        says(h, if (keep) "counts it here" else "deletes it here", side.channelId, listOf(entry.uid)) { gate.settleHere(side.personId, entry.uid, keep) }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -760,7 +786,6 @@ class Simulator(
             h.phone = h.home.load()
             if (h === maker) change(h, "makes the QR for $channel") { it.with(channel, it.sides.getValue(channel).greet(h.name, "INR", around)) }
             h.oldLedgers[channel] = side.rows
-            side.rows.values.forEach { had += Triple(channel, h.name, it.amountMinor) }
         }
         side(you, person, yourRows, yourCleared)
         side(them, YOU, theirRows, theirCleared)
@@ -822,15 +847,29 @@ class Simulator(
     private fun finish() {
         story += "--- everyone is online"
         handsets.forEach { it.online = true }
+        // A dispute can stay for as long as two people like. In the other half of the runs they all get settled.
+        val settles = random.nextBoolean()
         repeat(30) {
             drain()
             // A comparing that a phone starts by itself may have to wait for the next day.
             relay.now += 2 * DAY
             drain()
-            if (handsets.all { h -> h.phone.sides.values.none { s -> s.changes.values.any { it.open } } }) return checkEnd()
+            val offered = handsets.any { h -> h.phone.sides.values.any { s -> s.connected && s.shown.offers.values.any { it.open } } }
+            val disputed = settles && handsets.any { h -> h.phone.sides.values.any { s -> s.personId > 0 && s.shown.entries.values.any { it.open } } }
+            if (!offered && !disputed) return checkEnd(settles)
             handsets.forEach { h -> h.phone.sides.keys.forEach { answer(h, h.phone.sides.getValue(it), all = true) } }
+            if (settles) settleEverything()
         }
-        fail("stuck: " + handsets.joinToString { h -> "$h ${h.phone.sides.mapValues { s -> s.value.changes.values.filter { it.open } }}" })
+        fail("stuck: " + handsets.joinToString { h -> "$h ${h.phone.sides.mapValues { s -> s.value.shown.entries.values.filter { it.open } + s.value.shown.offers.values.filter { it.open } }}" })
+    }
+
+    private fun settleEverything() = handsets.forEach { h ->
+        h.phone.sides.keys.forEach { channel ->
+            repeat(h.phone.sides.getValue(channel).shown.entries.values.count { it.dispute != Dispute.None }) {
+                h.phone.sides.getValue(channel).takeIf { it.connected }?.let { settleDispute(h, it, always = true) }
+            }
+        }
+        repeat(h.phone.sides.values.sumOf { it.agreed.entries.size }) { afterwards(h, always = true) }
     }
 
     private fun drain() {
@@ -851,90 +890,39 @@ class Simulator(
         fail("the phones never stop talking")
     }
 
-    private fun checkEnd() {
+    private fun checkEnd(settled: Boolean) {
         for ((channel, them) in others) {
             val mine = you.phone.sides.getValue(channel)
             val theirs = them.phone.sides.getValue(channel)
             for ((h, side) in listOf(you to mine, them to theirs)) {
                 if (side.outbox.isNotEmpty()) fail("$h still has something to send on $channel: ${side.outbox}")
+                if (settled && side.personId > 0 && side.agreed.entries.values.any { it.open }) fail("$h has something disputed left on $channel")
                 if (side.ended) continue
                 if (side.stage != Stage.Active) fail("$h is left ${side.stage} on $channel")
                 if (side.wantsCompare) fail("$h is left wanting to compare $channel")
-                val adrift = side.onlyHere().filter { it.uid !in side.marks }
+                val adrift = side.alone.keys.filter { it !in side.marks && !side.isClosed(it) }
                 if (adrift.isNotEmpty()) fail("$h has entries that were never offered: $adrift")
+                val untold = void.filter { it.first == channel && it.second == h.name }.map { it.third } - h.told
+                if (untold.isNotEmpty() && channel !in lost) fail("$h was never told that $untold came to nothing")
             }
             if (mine.ended != theirs.ended) fail("$channel ended for one of them only")
-            val a = mine.entries.values.filter { !it.deleted }.associate { it.uid to (it.version to it.amountMinor) }
-            val b = theirs.entries.values.filter { !it.deleted }.associate { it.uid to (it.version to -it.amountMinor) }
-            if (a != b && !(mine.ended && channel in lost)) fail("$channel: you count $a and $them counts $b")
-            checkOrder(channel, them, mine, theirs)
+            if (mine.ended) continue
+            val a = mine.agreed.entries.values.filter { it.counting != null }.associate { it.uid to mine.rows[it.localUid]?.amountMinor }
+            val b = theirs.agreed.entries.values.filter { it.counting != null }.associate { it.uid to theirs.rows[it.localUid]?.amountMinor?.unaryMinus() }
+            if (a != b || null in a.values) fail("$channel: you count $a and $them counts $b")
+            if (looks(you, mine) != looks(them, theirs)) fail("$channel: you have ${looks(you, mine)} and $them has ${looks(them, theirs)}")
+            count("ended alike")
         }
-        checkMoves()
+        for (h in handsets) {
+            // Half of a move that was deleted is kept for as long as the other person can say that it shouldn't have been.
+            val deleted = h.phone.sides.values.flatMap { it.agreed.entries.values }.filter { it.hub && it.now.row == null }.map { it.turn }
+            val left = h.phone.aside.keys - deleted.toSet()
+            if (settled && left.isNotEmpty()) fail("$h has half of a move still set aside: $left of ${h.phone.aside}")
+        }
         relay.cleanup()
         val open = others.keys.count { !you.phone.sides.getValue(it).ended }
         val left = relay.counts
         if (left["channels"] != open || left["envelopes"] != 0) fail("the relay still keeps $left with $open connected")
-    }
-
-    /** The first word about a change is the one that counts, in the order the relay gave them. */
-    private fun checkOrder(channel: String, them: Handset, mine: Side, theirs: Side) {
-        if (channel in lost) return
-        for (id in mine.changes.keys intersect theirs.changes.keys) {
-            val (a, b) = mine.changes.getValue(id) to theirs.changes.getValue(id)
-            // Taken back just as the histories were compared, which is all that the other phone knows of it.
-            val tookBack = setOf(a.state, b.state) == setOf(ChangeState.Withdrawn, ChangeState.Void)
-            if (a.state != b.state && !tookBack) fail("$channel: $id ended as ${a.state} for you and ${b.state} for $them")
-        }
-        val author = HashMap<String, String>()
-        val word = HashMap<String, String>()
-        for ((seq, entry) in log[channel].orEmpty()) {
-            val (who, op) = entry
-            when (op) {
-                is Op.Change -> author.putIfAbsent(op.id, who)
-                is Op.Pairs -> mine.changes.values.filter { it.what == What.Offer && it.seq == seq }.forEach { author[it.id] = who }
-                is Op.Answer -> {
-                    op.yes.forEach { if (it in author) word.putIfAbsent(it, "yes") }
-                    (op.no + op.had).forEach { if (it in author) word.putIfAbsent(it, "no") }
-                }
-                is Op.Withdraw -> if (op.id in author) word.putIfAbsent(op.id, "withdrawn")
-                // Another yes may have ended the one it keeps, which no message says in words. A yes to the
-                // one it drops decides only if that counted: it can have come after the offer was void.
-                is Op.Same -> if (
-                    word[op.keep] == null && mine.changes[op.keep]?.state == ChangeState.Applied &&
-                    mine.changes[op.drop]?.state != ChangeState.Applied
-                ) {
-                    word[op.keep] = "yes"
-                    word.putIfAbsent(op.drop, "same")
-                }
-                // Everything that waits ends here.
-                is Op.Hello, is Op.Compare, is Op.Leave -> author.keys.forEach { word.putIfAbsent(it, "over") }
-                else -> Unit
-            }
-        }
-        for ((id, first) in word) {
-            val change = mine.changes[id] ?: continue
-            if (id !in theirs.changes) continue
-            count("first word $first")
-            val counts = change.state == ChangeState.Applied
-            if (first != "yes" && counts) fail("$channel: $change counts, and the first word on it was $first")
-            val alone = change.decider == Decider.Nobody && change.what != What.Offer
-            if (first == "yes" && alone && !counts) fail("$channel: the first word on $change was yes, and it doesn't count")
-        }
-    }
-
-    /** A move is on every phone it belongs to, or on none. */
-    private fun checkMoves() {
-        for ((id, people) in everyone) {
-            if (people.size < 2) continue
-            val states = others.keys.mapNotNull { channel ->
-                val sides = listOf(you, others.getValue(channel)).map { it.phone.sides.getValue(channel) }
-                // Someone who removed the connection in between is the one gap, and a compare asks again.
-                if (channel in lost || sides.any { it.ended } || log.getValue(channel).values.count { it.second is Op.Compare } > 0) null
-                else sides.map { it.changes[id]?.state }
-            }.flatten().filterNotNull()
-            if (states.toSet().size > 1 && states.any { it == ChangeState.Applied }) fail("the move $id is $states")
-            if (states.isNotEmpty() && states.all { it == ChangeState.Applied }) count("moved for everyone")
-        }
     }
 
     companion object {
@@ -960,6 +948,7 @@ class Simulator(
         val NOTES = listOf("Lunch", "Auto", "Chai", "")
 
         /** How much of what happened a failure prints. */
-        val STORY_LINES = System.getenv("SIMULATOR_STORY")?.toInt() ?: 60
+        const val FEW = 60
+        val STORY_LINES = System.getenv("SIMULATOR_STORY")?.toInt() ?: FEW
     }
 }

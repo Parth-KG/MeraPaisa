@@ -43,7 +43,7 @@ import kotlinx.coroutines.flow.flow
 class PersonRepository(
     private val dao: PersonDao,
     private val notifier: LedgerChangeNotifier = LedgerChangeNotifier.None,
-    /** What is written for someone connected goes through this, and waits for their yes. */
+    /** What is written for someone connected goes through this, and reaches their phone too. */
     private val gate: Gate? = null
 ) {
 
