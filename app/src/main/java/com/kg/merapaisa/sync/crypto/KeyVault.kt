@@ -1,6 +1,7 @@
 package com.kg.merapaisa.sync.crypto
 
 import android.content.Context
+import androidx.core.content.edit
 import com.google.crypto.tink.KeyTemplate
 import com.google.crypto.tink.KeysetHandle
 import com.google.crypto.tink.Parameters
@@ -45,7 +46,7 @@ class KeyVault(context: Context) {
     /** Forgets the keys. Whatever they had sealed can't be opened after this. */
     @Synchronized
     fun delete() {
-        prefs().edit().clear().commit()
+        prefs().edit(commit = true) { clear() }
         try {
             KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(MASTER_ALIAS)
         } catch (e: GeneralSecurityException) {
