@@ -84,6 +84,33 @@ private fun write(value: JsonValue, out: StringBuilder, depth: Int) {
     }
 }
 
+/** The same on one line, for messages between phones, which nobody reads and which have a size limit. */
+internal fun writeCompactJson(value: JsonValue): String = StringBuilder().also { writeCompact(value, it) }.toString()
+
+private fun writeCompact(value: JsonValue, out: StringBuilder) {
+    when (value) {
+        is JsonArray -> {
+            out.append('[')
+            value.items.forEachIndexed { i, item ->
+                if (i > 0) out.append(',')
+                writeCompact(item, out)
+            }
+            out.append(']')
+        }
+        is JsonObject -> {
+            out.append('{')
+            value.fields.entries.forEachIndexed { i, (key, item) ->
+                if (i > 0) out.append(',')
+                writeString(key, out)
+                out.append(':')
+                writeCompact(item, out)
+            }
+            out.append('}')
+        }
+        else -> write(value, out, 0)
+    }
+}
+
 private fun indent(out: StringBuilder, depth: Int) {
     repeat(depth) { out.append("  ") }
 }

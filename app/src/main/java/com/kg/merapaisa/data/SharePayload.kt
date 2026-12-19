@@ -1,9 +1,5 @@
 package com.kg.merapaisa.data
 
-import java.io.ByteArrayOutputStream
-import java.util.zip.DataFormatException
-import java.util.zip.Deflater
-import java.util.zip.Inflater
 
 /**
  * A two-sided ledger over share links.
@@ -156,7 +152,7 @@ fun typedUpTo(text: String, max: Int): String {
 }
 
 /** [newEntryUid] makes 16; the slack is for a future format, and the cap is for a hostile one. */
-private const val MAX_UID_CHARS = 64
+internal const val MAX_UID_CHARS = 64
 
 /**
  * The largest single amount a payload may carry: nine whole digits and two decimals, which is
@@ -168,7 +164,7 @@ private const val MAX_UID_CHARS = 64
  * crafted link carrying it would import a debt pointing the wrong way. And at 1000 entries the
  * worst-case sum is about 1e14, far short of overflowing a Long.
  */
-private const val MAX_ENTRY_MINOR = 99_999_999_999L
+internal const val MAX_ENTRY_MINOR = 99_999_999_999L
 
 /**
  * Builds the shareable blob: escaped fields, deflated, then Base64URL.
@@ -213,7 +209,7 @@ fun decodePayload(encoded: String): PayloadResult {
     if (trimmed.isEmpty() || trimmed.length > MAX_ENCODED_CHARS) return PayloadResult.Malformed
 
     val raw = base64UrlDecode(trimmed) ?: return PayloadResult.Malformed
-    val body = inflate(raw)?.toString(Charsets.UTF_8) ?: return PayloadResult.Malformed
+    val body = inflate(raw, MAX_INFLATED_BYTES)?.toString(Charsets.UTF_8) ?: return PayloadResult.Malformed
 
     // Version 1 has five fields: version, id, name, currency, entries. Version 2 inserts scope
     // before the entries, making six. Either way the entries field is last and may legitimately be
@@ -337,57 +333,6 @@ private fun unesc(s: String): String? = buildString(s.length) {
             else -> return null
         }
         i += 2
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Deflate
-// ---------------------------------------------------------------------------------------------
-
-private fun deflate(input: ByteArray): ByteArray {
-    val deflater = Deflater(Deflater.BEST_COMPRESSION)
-    try {
-        deflater.setInput(input)
-        deflater.finish()
-        val out = ByteArrayOutputStream(input.size / 2 + 32)
-        val buffer = ByteArray(4096)
-        while (!deflater.finished()) {
-            val n = deflater.deflate(buffer)
-            out.write(buffer, 0, n)
-        }
-        return out.toByteArray()
-    } finally {
-        deflater.end()
-    }
-}
-
-/**
- * Null if the bytes are not valid deflate, or if they expand past [MAX_INFLATED_BYTES].
- *
- * The cap is the one that matters: a few hundred bytes of crafted link can otherwise inflate to
- * gigabytes, and this runs on someone's phone because they tapped a message in a chat.
- */
-private fun inflate(input: ByteArray): ByteArray? {
-    val inflater = Inflater()
-    try {
-        inflater.setInput(input)
-        val out = ByteArrayOutputStream(input.size * 3 + 32)
-        val buffer = ByteArray(4096)
-        while (!inflater.finished()) {
-            val n = try {
-                inflater.inflate(buffer)
-            } catch (e: DataFormatException) {
-                return null
-            }
-            // Nothing came out and it is not finished: truncated input, not a pause. Without
-            // this the loop would spin forever on a clipped link.
-            if (n == 0 && !inflater.finished()) return null
-            if (out.size() + n > MAX_INFLATED_BYTES) return null
-            out.write(buffer, 0, n)
-        }
-        return out.toByteArray()
-    } finally {
-        inflater.end()
     }
 }
 

@@ -4,7 +4,7 @@
 
   Including the ledger in Google cloud backup is deliberate: this app is sideloaded to a
   handful of phones with no Play Store update path, so a restore is the only thing standing
-  between a lost phone and a lost ledger. Nothing here is a credential or a secret.
+  between a lost phone and a lost ledger. Nothing in it is a credential or a secret.
 
   Things to note:
    - the Room database lives in the "database" domain as mera_paisa_db
@@ -13,6 +13,9 @@
    - profile photos are files/pfp_<time>.jpg. The rules have no wildcards and the names change
      with every photo, so the whole of files/ is included (v3.7.1): datastore/ and the photos are
      all that is there. Before, the rows came across pointing at photos that did not.
+   - the keys two connected phones use (sharedpref/mp_sync_keys.xml) are the one secret here, and stay
+     out because nothing includes sharedpref. Never add it. An exclude for a file no rule includes is
+     a lint error, so BackupRulesTest holds this instead.
   Cached CSV exports are in cacheDir, which is excluded from backup by default.
 -->
 <full-backup-content>
