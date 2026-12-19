@@ -1,5 +1,6 @@
 package com.kg.merapaisa.data
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -95,6 +96,26 @@ class ExportedSchemaTest {
         assertTrue("the UPI mark stays", json.contains("\"columnName\": \"paidByUpi\""))
         assertTrue("people keep lastSharedAt", json.contains("\"columnName\": \"lastSharedAt\""))
     }
+
+    @Test
+    fun version14SchemaAddsLastingIdsAndLeavesTheEntriesAlone() {
+        val json = readSchema(14)
+        assertTrue("schema 14.json does not declare version 14", json.contains("\"version\": 14"))
+        assertTrue(
+            "schema 14 identity hash changed: regenerate and commit a new version instead",
+            json.contains("\"identityHash\": \"658098c3040c9d7ef6e1b6251f027a22\"")
+        )
+        listOf("persons", "expense_groups", "expenses").forEach {
+            assertTrue("$it should be found by uid", json.contains("index_${it}_uid"))
+        }
+        assertTrue("a connection outlives its person, for a restore", json.contains("\"onDelete\": \"SET NULL\""))
+        // Every balance is a sum over this table, so nothing that waits may ever need a column in it.
+        assertEquals(entriesTable(readSchema(13)), entriesTable(json))
+    }
+
+    /** The SQL that makes `transactions`, as a schema file has it. */
+    private fun entriesTable(schema: String): String =
+        Regex("\"tableName\": \"transactions\",\\s*\"createSql\": \"(.*)\"").find(schema)!!.groupValues[1]
 
     private fun readSchema(version: Int): String {
         val relative = "schemas/com.kg.merapaisa.data.AppDatabase/$version.json"

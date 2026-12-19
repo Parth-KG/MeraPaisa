@@ -9,7 +9,7 @@ import androidx.room.PrimaryKey
  * A trip, a flatshare, a dinner. Named `expense_groups` because `groups` is a reserved word
  * in SQLite.
  */
-@Entity(tableName = "expense_groups")
+@Entity(tableName = "expense_groups", indices = [Index("uid")])
 data class Group(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
@@ -31,7 +31,9 @@ data class Group(
      * **A presentation choice, not a record.** Switching it changes how the plan is computed and
      * writes nothing to any log, because nothing happened.
      */
-    val simplifyDebts: Boolean = true
+    val simplifyDebts: Boolean = true,
+    /** A lasting name, as a person's is. See [Person.uid]. Schema 14. */
+    val uid: String = newEntryUid()
 )
 
 /** Who is in a group. Members are ordinary people, including you. */
@@ -52,7 +54,7 @@ data class GroupMember(
 /** One thing somebody paid for, to be shared out among members. */
 @Entity(
     tableName = "expenses",
-    indices = [Index("groupId"), Index("paidByPersonId")],
+    indices = [Index("groupId"), Index("paidByPersonId"), Index("uid")],
     foreignKeys = [
         ForeignKey(Group::class, ["id"], ["groupId"], onDelete = ForeignKey.CASCADE),
         ForeignKey(Person::class, ["id"], ["paidByPersonId"], onDelete = ForeignKey.CASCADE)
@@ -77,7 +79,9 @@ data class Expense(
      *
      * The flag keeps the shared arithmetic while separating the two in the eye.
      */
-    val isSettlement: Boolean = false
+    val isSettlement: Boolean = false,
+    /** A lasting name, as a person's is. See [Person.uid]. Schema 14. */
+    val uid: String = newEntryUid()
 )
 
 /**

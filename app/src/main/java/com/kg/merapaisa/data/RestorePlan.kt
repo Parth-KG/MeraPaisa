@@ -147,6 +147,16 @@ private fun planMerge(
     var nextExpenseId = ((existing.expenses.maxOfOrNull { it.id } ?: 0L) + 1)
     var nextTransactionId = ((existing.transactions.maxOfOrNull { it.id } ?: 0) + 1)
 
+    // Lasting ids come along for what is added and decide nothing here: two ledgers copied before
+    // v4.0.0 gave the same person an id each, so a different one never means someone else. One that
+    // is in use here already (someone coming back as a second person) is changed, so that an id
+    // still leads to one row.
+    val uidsInUse = HashSet<String>()
+    existing.persons.mapTo(uidsInUse) { it.uid }
+    existing.groups.mapTo(uidsInUse) { it.uid }
+    existing.expenses.mapTo(uidsInUse) { it.uid }
+    fun unused(uid: String): String = if (uidsInUse.add(uid)) uid else newEntryUid().also { uidsInUse += it }
+
     val personIdMap = HashMap<Long, Long>()
     val newPersons = mutableListOf<Person>()
     var peopleAlreadyPresent = 0
@@ -256,7 +266,7 @@ private fun planMerge(
         } else {
             val id = nextPersonId++
             personIdMap[person.id] = id
-            newPersons.add(person.copy(id = id))
+            newPersons.add(person.copy(id = id, uid = unused(person.uid)))
             if (photo != null) photos[id] = photo
         }
     }
@@ -365,7 +375,7 @@ private fun planMerge(
         } else {
             val id = nextGroupId++
             groupIdMap[group.id] = id
-            newGroups.add(group.copy(id = id))
+            newGroups.add(group.copy(id = id, uid = unused(group.uid)))
         }
     }
 
@@ -498,7 +508,7 @@ private fun planMerge(
         }
         val id = nextExpenseId++
         expenseIdMap[e.id] = id
-        newExpenses.add(e.copy(id = id, groupId = groupId, paidByPersonId = paidBy))
+        newExpenses.add(e.copy(id = id, groupId = groupId, paidByPersonId = paidBy, uid = unused(e.uid)))
     }
 
     // Shares follow their expense: only those belonging to an expense actually being inserted, or

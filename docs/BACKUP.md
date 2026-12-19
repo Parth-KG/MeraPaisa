@@ -72,6 +72,19 @@ leaves it out, the format version is still 1, and older versions skip it.
   one half is missing, or comes back on a second person, those entries arrive unlinked.
 - The link is in no update link, CSV or summary. Tests hold that.
 
+### Lasting ids
+
+From v4.0.0 every person, group and expense carries a `"uid"`, as entries always have since v2.5: a
+random id that a rename, an edit or a restore doesn't change. The format version is still 1, and
+older versions skip it.
+
+- **A backup from before v4.0.0** has none, so each person, group and expense gets a new one.
+- **Replace everything** keeps the file's ids, so a person comes back as the same person.
+- **Add what is missing** never matches by them, because two phones that held copies of one ledger
+  before v4.0.0 gave the same person an id each. People, groups and expenses match as before. What it
+  adds keeps the file's id, unless something here already has it.
+- They are in no update link, CSV or summary. Tests hold that.
+
 ### `isSettled`
 
 From v3.7.1 the database no longer stores whether someone is settled; the balance decides. Every

@@ -103,6 +103,8 @@ fun encodeBackup(snapshot: BackupSnapshot, exportedAt: Long, appVersion: String)
                     "currency" to p.currency.json(),
                     "isSelf" to p.isSelf.json(),
                     "lastSharedAt" to p.lastSharedAt.json(),
+                    // From v4.0.0, on people, groups and expenses. Older versions skip it.
+                    "uid" to p.uid.json(),
                     *listOfNotNull(photo?.let { "photo" to it.json() }).toTypedArray()
                 )
             }),
@@ -133,7 +135,8 @@ fun encodeBackup(snapshot: BackupSnapshot, exportedAt: Long, appVersion: String)
                     "archived" to g.archived.json(),
                     // Missed when the toggle shipped in v2.4, so a restore silently put every
                     // group back to "fewest payments" regardless of what it had been set to.
-                    "simplifyDebts" to g.simplifyDebts.json()
+                    "simplifyDebts" to g.simplifyDebts.json(),
+                    "uid" to g.uid.json()
                 )
             }),
             "groupMembers" to jsonArray(snapshot.groupMembers.map { m ->
@@ -153,7 +156,8 @@ fun encodeBackup(snapshot: BackupSnapshot, exportedAt: Long, appVersion: String)
                     // Missed when the flag shipped in v2.4, alongside simplifyDebts. Without it a
                     // restore turned every repayment back into a purchase, putting settlements
                     // back in the expense list, the exact confusion v2.4 existed to end.
-                    "isSettlement" to e.isSettlement.json()
+                    "isSettlement" to e.isSettlement.json(),
+                    "uid" to e.uid.json()
                 )
             }),
             "expenseShares" to jsonArray(snapshot.expenseShares.map { s ->
@@ -214,7 +218,8 @@ fun decodeBackup(text: String): BackupResult {
             // `isSettled` is read no more (schema 12); a file may have it or not.
             currency = o.string("currency") ?: return BackupResult.Damaged,
             isSelf = o.bool("isSelf") ?: return BackupResult.Damaged,
-            lastSharedAt = o.long("lastSharedAt") ?: return BackupResult.Damaged
+            lastSharedAt = o.long("lastSharedAt") ?: return BackupResult.Damaged,
+            uid = o.lastingUid()
         )
     } ?: return BackupResult.Damaged
 
@@ -256,7 +261,8 @@ fun decodeBackup(text: String): BackupResult {
             archived = o.bool("archived") ?: return BackupResult.Damaged,
             // Absent in a backup from v2.4 or earlier. True is what every group did before the
             // toggle existed, so an older backup restores to the behaviour it actually had.
-            simplifyDebts = o.bool("simplifyDebts") ?: true
+            simplifyDebts = o.bool("simplifyDebts") ?: true,
+            uid = o.lastingUid()
         )
     } ?: return BackupResult.Damaged
 
@@ -279,7 +285,8 @@ fun decodeBackup(text: String): BackupResult {
             // row carried. Falling back to it here is the same rule MIGRATION_7_8 applies to rows
             // already in the database, so an old backup restores to the same state an old database
             // upgrades to, rather than the two disagreeing about what a settlement is.
-            isSettlement = o.bool("isSettlement") ?: (o.string("description") == "Settlement")
+            isSettlement = o.bool("isSettlement") ?: (o.string("description") == "Settlement"),
+            uid = o.lastingUid()
         )
     } ?: return BackupResult.Damaged
 
@@ -348,6 +355,9 @@ fun decodeBackup(text: String): BackupResult {
         appVersion = appVersion
     )
 }
+
+/** The lasting id of a person, a group or an expense. Absent before v4.0.0, when it gets a new one. */
+private fun JsonObject.lastingUid(): String = string("uid")?.takeIf { it.isNotBlank() } ?: newEntryUid()
 
 /** `mera-paisa-backup-20260928-143000.json`: sorts chronologically, readable at a glance. */
 fun backupFileName(stamp: String): String = "mera-paisa-backup-$stamp.json"

@@ -390,3 +390,90 @@ val MIGRATION_12_13 = object : Migration(12, 13) {
         }
     }
 }
+
+/**
+ * v14 (v4.0.0): a lasting id for every person, group and expense, and the tables two connected phones
+ * need. See [Person.uid] and `sync/store/SyncTables.kt`.
+ *
+ * The columns and their indexes are added in place and every old row gets an id of its own, as
+ * [MIGRATION_8_9] did for entries. `transactions` isn't touched, so no balance can move. The new
+ * tables start empty and stay so until someone connects.
+ */
+val MIGRATION_13_14 = object : Migration(13, 14) {
+
+    override fun migrate(db: SupportSQLiteDatabase) {
+        listOf("persons", "expense_groups", "expenses").forEach { table ->
+            db.execSQL("ALTER TABLE `$table` ADD COLUMN `uid` TEXT NOT NULL DEFAULT ''")
+            // Per row, not per statement: randomblob is re-evaluated for each one.
+            db.execSQL("UPDATE `$table` SET `uid` = lower(hex(randomblob(8)))")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_${table}_uid` ON `$table` (`uid`)")
+        }
+
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sync_channels` (" +
+                "`channelId` TEXT NOT NULL, `personId` INTEGER, `personUid` TEXT NOT NULL, " +
+                "`inviter` INTEGER NOT NULL, `stage` TEXT NOT NULL, `peerDeviceId` TEXT NOT NULL, " +
+                "`peerSignKey` TEXT NOT NULL, `peerName` TEXT NOT NULL, `currency` TEXT NOT NULL, " +
+                "`wrappedKey` TEXT NOT NULL, `cursorSeq` INTEGER NOT NULL, `effectSeq` INTEGER NOT NULL, " +
+                "`sentCount` INTEGER NOT NULL, `peerCount` INTEGER NOT NULL, `tallies` TEXT NOT NULL, " +
+                "`wantsCompare` INTEGER NOT NULL, `notify` INTEGER NOT NULL, " +
+                "`createdAt` INTEGER NOT NULL, `lastHeardAt` INTEGER NOT NULL, PRIMARY KEY(`channelId`), " +
+                "FOREIGN KEY(`personId`) REFERENCES `persons`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL)"
+        )
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_sync_channels_personId` ON `sync_channels` (`personId`)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sync_entries` (" +
+                "`channelId` TEXT NOT NULL, `uid` TEXT NOT NULL, `localUid` TEXT NOT NULL, " +
+                "`version` INTEGER NOT NULL, `amountMinor` INTEGER NOT NULL, " +
+                "`timestamp` INTEGER NOT NULL, `note` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+                "`hub` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, PRIMARY KEY(`channelId`, `uid`), " +
+                "FOREIGN KEY(`channelId`) REFERENCES `sync_channels`(`channelId`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sync_changes` (" +
+                "`changeId` TEXT NOT NULL, `channelId` TEXT NOT NULL, `what` TEXT NOT NULL, " +
+                "`mine` INTEGER NOT NULL, `state` TEXT NOT NULL, `decider` TEXT NOT NULL, " +
+                "`others` INTEGER NOT NULL, `covers` TEXT NOT NULL, `fromHistory` INTEGER NOT NULL, " +
+                "`seq` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `endedAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`changeId`, `channelId`), " +
+                "FOREIGN KEY(`channelId`) REFERENCES `sync_channels`(`channelId`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_changes_channelId` ON `sync_changes` (`channelId`)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sync_change_lines` (" +
+                "`changeId` TEXT NOT NULL, `channelId` TEXT NOT NULL, `line` INTEGER NOT NULL, " +
+                "`personId` INTEGER, `action` TEXT NOT NULL, `uid` TEXT NOT NULL, " +
+                "`baseVersion` INTEGER NOT NULL, `amountMinor` INTEGER NOT NULL, " +
+                "`timestamp` INTEGER NOT NULL, `note` TEXT NOT NULL, `sentNote` TEXT NOT NULL, " +
+                "`kind` TEXT NOT NULL, `moveId` TEXT NOT NULL, `paidByUpi` INTEGER NOT NULL, " +
+                "`groupPayment` TEXT NOT NULL, PRIMARY KEY(`changeId`, `channelId`, `line`), " +
+                "FOREIGN KEY(`personId`) REFERENCES `persons`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_change_lines_personId` ON `sync_change_lines` (`personId`)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sync_history` (" +
+                "`channelId` TEXT NOT NULL, `mine` INTEGER NOT NULL, `part` INTEGER NOT NULL, " +
+                "`parts` INTEGER NOT NULL, `setId` TEXT NOT NULL, `body` TEXT NOT NULL, " +
+                "PRIMARY KEY(`channelId`, `mine`, `part`), " +
+                "FOREIGN KEY(`channelId`) REFERENCES `sync_channels`(`channelId`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sync_outbox` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `channelId` TEXT NOT NULL, " +
+                "`envelopeId` TEXT NOT NULL, `body` TEXT NOT NULL, `urgent` INTEGER NOT NULL, " +
+                "`attempts` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                "FOREIGN KEY(`channelId`) REFERENCES `sync_channels`(`channelId`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_outbox_channelId` ON `sync_outbox` (`channelId`)")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_sync_outbox_envelopeId` ON `sync_outbox` (`envelopeId`)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sync_invites` (" +
+                "`inviteId` TEXT NOT NULL, `mine` INTEGER NOT NULL, `personId` INTEGER NOT NULL, " +
+                "`kind` TEXT NOT NULL, `state` TEXT NOT NULL, `channelId` TEXT NOT NULL, " +
+                "`wrappedSecret` TEXT NOT NULL, `peer` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                "`expiresAt` INTEGER NOT NULL, PRIMARY KEY(`inviteId`), " +
+                "FOREIGN KEY(`personId`) REFERENCES `persons`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_invites_personId` ON `sync_invites` (`personId`)")
+    }
+}

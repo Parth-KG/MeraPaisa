@@ -1,13 +1,14 @@
 package com.kg.merapaisa.data
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
  * A person is deliberately balance-free: the balance is the sum of their transactions,
  * derived on read, so there is no second copy of the number that can drift out of step.
  */
-@Entity(tableName = "persons")
+@Entity(tableName = "persons", indices = [Index("uid")])
 data class Person(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
@@ -29,7 +30,17 @@ data class Person(
      * why it defaults to 0 rather than to now: a fresh person's first link should offer their
      * whole history, not an empty payload.
      */
-    val lastSharedAt: Long = 0
+    val lastSharedAt: Long = 0,
+    /**
+     * A lasting name for this person on this phone, which a rename, a restore or a change of
+     * currency doesn't change. It goes in backups, so a connection can find its person again after
+     * one is restored. Schema 14.
+     *
+     * It never proves two people are different: ledgers that were copied before schema 14 gave the
+     * same person a uid each. Indexed but not unique, so a damaged file that repeats one can't make
+     * the insert that replaces on conflict take someone else out.
+     */
+    val uid: String = newEntryUid()
 )
 
 /**

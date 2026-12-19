@@ -287,10 +287,11 @@ class BackupFileTest {
 
     @Test
     fun `a photo that is not Base64 costs that person their picture, not the backup`() {
-        val text = encodeBackup(snapshot().copy(photos = mapOf(2L to photo, 3L to photo)), 1, "3.4.0")
+        val saved = snapshot()
+        val text = encodeBackup(saved.copy(photos = mapOf(2L to photo, 3L to photo)), 1, "3.4.0")
             .replaceFirst(photo, "not*base64")
         val back = (decodeBackup(text) as BackupResult.Ok).snapshot
-        assertEquals("the ledger still restores in full", snapshot().persons, back.persons)
+        assertEquals("the ledger still restores in full", saved.persons, back.persons)
         assertEquals("only the damaged photo is dropped", setOf(3L), back.photos.keys)
     }
 
