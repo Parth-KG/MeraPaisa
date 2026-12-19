@@ -20,7 +20,14 @@
     "dev": {
       "name": "relay-dev",
       "observability": { "enabled": true },
-      "d1_databases": [{ "binding": "DB", "database_name": "relay-dev", "migrations_dir": "migrations" }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "relay-dev",
+          "database_id": "f3a0086d-b4e0-4179-9d1f-0909f7a418ba",
+          "migrations_dir": "migrations"
+        }
+      ],
       "ratelimits": [
         { "name": "DEVICE_LIMIT", "namespace_id": "1101", "simple": { "limit": 120, "period": 60 } },
         { "name": "REGISTER_LIMIT", "namespace_id": "1102", "simple": { "limit": 10, "period": 60 } }
