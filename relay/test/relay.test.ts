@@ -145,7 +145,7 @@ describe("messages", () => {
   it("hands over a long absence in parts, each message once and in order", async () => {
     const [a, b] = await pair();
     const body = "x".repeat(MAX_BODY);
-    for (let i = 0; i < 2; i++) await a.post("c", Array.from({ length: 10 }, (_, n) => `big${i}-${n}`), () => body);
+    for (let i = 0; i < 20; i++) await a.post("c", [`big${i}`], () => body);
     for (let i = 0; i < 9; i++) await a.post("c", Array.from({ length: 32 }, (_, n) => `small${i}-${n}`));
     const got: number[] = [];
     let parts = 0;
@@ -154,12 +154,12 @@ describe("messages", () => {
       const { envelopes } = answer.body.channels[idOf("c")];
       expect(envelopes.length).toBeGreaterThan(0);
       expect(envelopes.length).toBeLessThanOrEqual(MAX_SYNC_ENVELOPES);
-      expect(JSON.stringify(envelopes).length).toBeLessThan(600_000);
+      expect(JSON.stringify(envelopes).length).toBeLessThan(300_000);
       got.push(...envelopes.map((e: { seq: number }) => e.seq));
       more = answer.body.more;
     }
     expect(got).toEqual(Array.from({ length: 20 + 9 * 32 }, (_, i) => i + 1));
-    expect(parts).toBe(5); // Five large ones fill a part; the fourth also takes small ones, up to 256 in all.
+    expect(parts).toBe(11); // Two large ones fill a part; the tenth also takes small ones, up to 256 in all.
     expect((await a.sync({ c: 0 })).body.more).toBe(true); // Its own come without bodies, but 256 at a time.
   });
 
@@ -178,7 +178,7 @@ describe("limits", () => {
     expect((await a.post("c", ["m1"], () => "x".repeat(MAX_BODY))).status).toBe(200);
     expect(await a.post("c", ["m2"], () => "x".repeat(MAX_BODY + 1))).toEqual(large);
     expect(await a.post("c", Array.from({ length: 33 }, (_, i) => `n${i}`))).toEqual(large);
-    expect(await a.post("c", Array.from({ length: 12 }, (_, i) => `n${i}`), () => "x".repeat(MAX_BODY))).toEqual(large);
+    expect(await a.post("c", ["n1", "n2"], () => "x".repeat(MAX_BODY))).toEqual(large);
     expect(await a.send("POST", "/v1/sync", { cursors: {}, more: "x".repeat(40_000) })).toEqual(large);
     expect(await rows("envelopes")).toBe(1);
   });

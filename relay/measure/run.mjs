@@ -14,10 +14,10 @@ import { setTimeout as wait } from "node:timers/promises";
 
 const RELAY = "https://relay-dev.merapaisa.workers.dev";
 const PAIRS = 5; // Ten phones: one address may register ten a minute.
-const LARGE_ROUNDS = 8; // A channel holds 10 MB.
 
 const rounds = process.argv.indexOf("--rounds");
 const ROUNDS = rounds > 0 ? Number(process.argv[rounds + 1]) : 34;
+const LARGE_ROUNDS = 12;
 const local = process.argv.indexOf("--only-drive");
 const url = local > 0 ? process.argv[local + 1] : RELAY;
 
@@ -76,7 +76,7 @@ async function ordinary(a, b, channel, reached) {
   for (let round = 0; round < ROUNDS; round++) {
     const started = Date.now();
     for (const [from, to] of [[a, b], [b, a]]) {
-      const kind = round % 6 === 5 ? "sign" : "small";
+      const kind = round % 3 === 2 ? "sign" : "small";
       const { envelopes } = await from.send(kind, "POST", `/v1/channels/${channel}/envelopes`, {
         envelopes: [{ id: id(), body: text(2_800) }],
       });
@@ -86,20 +86,21 @@ async function ordinary(a, b, channel, reached) {
       await from.send("small", "POST", "/v1/sync", { cursors: { [channel]: reached.seq } });
       for (let i = 0; i < 2; i++) await to.send("small", "POST", "/v1/sync", { cursors: { [channel]: reached.seq } });
     }
-    await wait(Math.max(0, 3_200 - (Date.now() - started))); // Under 120 a minute for each phone.
+    await wait(Math.max(0, 4_000 - (Date.now() - started))); // Under 120 a minute for each phone.
   }
 }
 
-/** The largest post and the largest answer there can be: 1 MB up, 512 KB down. */
+/** The largest post and the largest answer there can be: 128 KB up, twice, then 256 KB down. */
 async function large(a, b, channel, reached) {
-  for (let round = 0; round < LARGE_ROUNDS; round++) {
-    const body = Array.from({ length: 32 }, () => ({ id: id(), body: text(32_700) }));
+  let last = 0;
+  for (let i = 0; i < 2; i++) {
+    const body = Array.from({ length: 32 }, () => ({ id: id(), body: text(4_096) }));
     const { envelopes } = await a.send("large-post", "POST", `/v1/channels/${channel}/envelopes`, { envelopes: body });
-    const last = envelopes.at(-1).seq;
-    while (reached.seq < last) {
-      const answer = await b.send("large-sync", "POST", "/v1/sync", { cursors: { [channel]: reached.seq } });
-      reached.seq = answer.channels[channel].envelopes.at(-1).seq;
-    }
+    last = envelopes.at(-1).seq;
+  }
+  while (reached.seq < last) {
+    const answer = await b.send("large-sync", "POST", "/v1/sync", { cursors: { [channel]: reached.seq } });
+    reached.seq = answer.channels[channel].envelopes.at(-1).seq;
   }
 }
 
@@ -110,8 +111,10 @@ async function drive() {
     pairs.push({ a, b, channel: await connect(a, b), reached: { seq: 0 } });
   }
   try {
+    for (let round = 0; round < LARGE_ROUNDS; round++) {
+      for (const p of pairs) await large(p.a, p.b, p.channel, p.reached);
+    }
     await Promise.all(pairs.map((p) => ordinary(p.a, p.b, p.channel, p.reached)));
-    for (const p of pairs) await large(p.a, p.b, p.channel, p.reached);
   } finally {
     for (const { a, b } of pairs) for (const phone of [a, b]) await phone.send("setup", "DELETE", "/v1/devices/me").catch(() => {});
   }

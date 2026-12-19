@@ -41,8 +41,8 @@ function readEnvelopes(body: ArrayBuffer): Envelope[] {
  * they were sent, with no gaps. One already here keeps the number it has, so a phone that lost the
  * answer can simply send again.
  *
- * The bodies go to the database as one JSON value and are taken apart there. Passing them as bytes
- * costs about 28 ms of this Worker's time for 1 MB, where 10 is all there is; as text, under 1.
+ * The bodies go to the database as one JSON value and are taken apart there. The database client
+ * turns bytes into a list of numbers, which takes about forty times as long as passing text.
  */
 export async function post(env: Env, device: Device, now: number, channel: string, body: ArrayBuffer) {
   if (!device.channel) throw new Refusal(403, "not_connected");

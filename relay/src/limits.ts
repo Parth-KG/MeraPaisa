@@ -8,10 +8,14 @@ export const CLOCK_DRIFT = 5 * MINUTE;
 
 /** A 64 KB message once it is sealed and written as Base64, with a little to spare. */
 export const MAX_BODY = 90_000;
+/**
+ * The most one request may carry. The free plan gives a request 10 ms of CPU, and the size of the
+ * bodies is what uses it: on relay-dev a 1 MB post took 13 ms, and 21 at worst.
+ */
 export const MAX_POST_ENVELOPES = 32;
-export const MAX_POST_SIZE = 1_048_576;
+export const MAX_POST_SIZE = 131_072;
 export const MAX_SYNC_ENVELOPES = 256;
-export const MAX_SYNC_SIZE = 524_288;
+export const MAX_SYNC_SIZE = 262_144;
 export const MAX_JOIN_BLOB = 8_192;
 
 /** The whole request, JSON included, for a post and for anything else. */
