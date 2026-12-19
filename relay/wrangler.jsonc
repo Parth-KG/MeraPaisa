@@ -1,0 +1,40 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // The top level is what the tests run. Only the two environments below are ever deployed.
+  "name": "relay-local",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "send_metrics": false,
+  "workers_dev": true,
+  "preview_urls": false,
+  "triggers": { "crons": ["40 21 * * *"] },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "relay-local", "database_id": "relay-local", "migrations_dir": "migrations" }
+  ],
+  "ratelimits": [
+    { "name": "DEVICE_LIMIT", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } },
+    { "name": "REGISTER_LIMIT", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } }
+  ],
+  "env": {
+    // Debug and check builds of the app. Logs are on, because this is where the relay is measured.
+    "dev": {
+      "name": "relay-dev",
+      "observability": { "enabled": true },
+      "d1_databases": [{ "binding": "DB", "database_name": "relay-dev", "migrations_dir": "migrations" }],
+      "ratelimits": [
+        { "name": "DEVICE_LIMIT", "namespace_id": "1101", "simple": { "limit": 120, "period": 60 } },
+        { "name": "REGISTER_LIMIT", "namespace_id": "1102", "simple": { "limit": 10, "period": 60 } }
+      ]
+    },
+    // The released app. No logs: they would keep who asked, when, and from what address.
+    "production": {
+      "name": "relay",
+      "observability": { "enabled": false },
+      "d1_databases": [{ "binding": "DB", "database_name": "relay", "migrations_dir": "migrations" }],
+      "ratelimits": [
+        { "name": "DEVICE_LIMIT", "namespace_id": "1201", "simple": { "limit": 120, "period": 60 } },
+        { "name": "REGISTER_LIMIT", "namespace_id": "1202", "simple": { "limit": 10, "period": 60 } }
+      ]
+    }
+  }
+}

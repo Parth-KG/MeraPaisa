@@ -1,0 +1,5 @@
+node_modules/
+.wrangler/
+.dev.vars*
+# Written by `npm run types`.
+worker-configuration.d.ts

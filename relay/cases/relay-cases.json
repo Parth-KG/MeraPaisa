@@ -1,0 +1,308 @@
+[
+  {
+    "name": "two phones connect and each gets the other's messages",
+    "steps": [
+      { "who": "a", "do": "register" },
+      { "who": "b", "do": "register" },
+      { "who": "a", "do": "invite", "invite": "inv", "seconds": 600, "state": "open" },
+      { "who": "a", "do": "look", "invite": "inv", "state": "open" },
+      { "who": "b", "do": "join", "invite": "inv", "channel": "c", "state": "joined" },
+      { "who": "a", "do": "look", "invite": "inv", "state": "joined", "joiner": "b", "channel": "c" },
+      { "who": "b", "do": "look", "invite": "inv", "state": "joined" },
+      { "who": "a", "do": "accept", "invite": "inv", "state": "accepted", "channel": "c" },
+      { "who": "b", "do": "look", "invite": "inv", "state": "accepted" },
+      { "who": "a", "do": "post", "channel": "c", "send": ["m1"], "numbers": [1] },
+      { "who": "b", "do": "post", "channel": "c", "send": ["m2", "m3"], "numbers": [2, 3] },
+      { "who": "a", "do": "sync", "from": { "c": 0 }, "channels": { "c": { "last": 3, "got": ["1 m1 mine", "2 m2", "3 m3"] } } },
+      { "who": "b", "do": "sync", "from": { "c": 0 }, "channels": { "c": { "last": 3, "got": ["1 m1", "2 m2 mine", "3 m3 mine"] } } },
+      { "who": "b", "do": "sync", "from": { "c": 2 }, "channels": { "c": { "last": 3, "got": ["3 m3 mine"] } } },
+      { "who": "b", "do": "sync", "from": { "c": 3 }, "channels": { "c": { "last": 3, "got": [] } } }
+    ]
+  },
+  {
+    "name": "an invite works once: the second phone is refused, the first may ask again",
+    "steps": [
+      { "who": "a", "do": "register" },
+      { "who": "b", "do": "register" },
+      { "who": "x", "do": "register" },
+      { "who": "a", "do": "invite", "invite": "inv", "seconds": 600, "state": "open" },
+      { "who": "b", "do": "join", "invite": "inv", "channel": "c", "state": "joined" },
+      { "who": "x", "do": "join", "invite": "inv", "channel": "d", "status": 409, "error": "used" },
+      { "who": "b", "do": "join", "invite": "inv", "channel": "c", "state": "joined" },
+      { "who": "a", "do": "look", "invite": "inv", "state": "joined", "joiner": "b", "channel": "c" },
+      { "who": "a", "do": "accept", "invite": "inv", "state": "accepted", "channel": "c" },
+      { "who": "x", "do": "join", "invite": "inv", "channel": "d", "status": 409, "error": "used" },
+      { "who": "b", "do": "join", "invite": "inv", "channel": "c", "state": "accepted" }
+    ]
+  },
+  {
+    "name": "an invite used and then declined is still used",
+    "steps": [
+      { "who": "a", "do": "register" },
+      { "who": "b", "do": "register" },
+      { "who": "x", "do": "register" },
+      { "who": "a", "do": "invite", "invite": "inv", "seconds": 600, "state": "open" },
+      { "who": "b", "do": "join", "invite": "inv", "channel": "c", "state": "joined" },
+      { "who": "a", "do": "decline", "invite": "inv", "state": "declined" },
+      { "who": "a", "do": "decline", "invite": "inv", "state": "declined" },
+      { "who": "b", "do": "look", "invite": "inv", "state": "declined" },
+      { "who": "a", "do": "accept", "invite": "inv", "status": 409, "error": "declined" },
+      { "who": "x", "do": "join", "invite": "inv", "channel": "d", "status": 409, "error": "used" },
+      { "who": "b", "do": "post", "channel": "c", "send": ["m1"], "status": 403, "error": "not_connected" }
+    ]
+  },
+  {
+    "name": "a phone can't join its own invite",
+    "steps": [
+      { "who": "a", "do": "register" },
+      { "who": "a", "do": "invite", "invite": "inv", "seconds": 600, "state": "open" },
+      { "who": "a", "do": "join", "invite": "inv", "channel": "c", "status": 409, "error": "own_invite" },
+      { "who": "a", "do": "look", "invite": "inv", "state": "open" }
+    ]
+  },
+  {
+    "name": "an invite stops working when its time is up",
+    "steps": [
+      { "who": "a", "do": "register" },
+      { "who": "b", "do": "register" },
+      { "who": "a", "do": "invite", "invite": "inv", "seconds": 600, "state": "open" },
+      { "minute": 10, "who": "b", "do": "join", "invite": "inv", "channel": "c", "status": 410, "error": "expired" },
+      { "who": "a", "do": "look", "invite": "inv", "state": "expired" },
+      { "who": "a", "do": "accept", "invite": "inv", "status": 409, "error": "expired" }
+    ]
+  },
+  {
+    "name": "someone who joined in time can be accepted later",
+    "steps": [
+      { "who": "a", "do": "register" },
+      { "who": "b", "do": "register" },
+      { "who": "a", "do": "invite", "invite": "inv", "seconds": 600, "state": "open" },
+      { "minute": 9, "who": "b", "do": "join", "invite": "inv", "channel": "c", "state": "joined" },
+      { "day": 3, "do": "cleanup" },
+      { "who": "a", "do": "accept", "invite": "inv", "state": "accepted", "channel": "c" },
+      { "who": "b", "do": "post", "channel": "c", "send": ["m1"], "numbers": [1] }
+    ]
+  },
+  {
+    "name": "cancelling a QR ends it, unless someone has just joined",
+    "steps": [
+      { "who": "a", "do": "register" },
+      { "who": "b", "do": "register" },
+      { "who": "a", "do": "invite", "invite": "one", "seconds": 600, "state": "open" },
+      { "who": "a", "do": "cancel", "invite": "one", "state": "cancelled" },
+      { "who": "a", "do": "cancel", "invite": "one", "state": "cancelled" },
+      { "who": "b", "do": "join", "invite": "one", "channel": "c", "status": 410, "error": "cancelled" },
+      { "who": "a", "do": "invite", "invite": "two", "seconds": 600, "state": "open" },
+      { "who": "b", "do": "join", "invite": "two", "channel": "c", "state": "joined" },
+      { "who": "a", "do": "cancel", "invite": "two", "status": 409, "error": "joined" },
+      { "who": "a", "do": "accept", "invite": "two", "state": "accepted", "channel": "c" }
+    ]
+  },
+  {
+    "name": "an invite is nobody else's business",
+    "steps": [
+      { "who": "a", "do": "register" },
+      { "who": "b", "do": "register" },
+      { "who": "x", "do": "register" },
+      { "who": "a", "do": "invite", "invite": "inv", "seconds": 600, "state": "open" },
+      { "who": "x", "do": "look", "invite": "inv", "status": 404, "error": "no_invite" },
+      { "who": "b", "do": "join", "invite": "inv", "channel": "c", "state": "joined" },
+      { "who": "x", "do": "look", "invite": "inv", "status": 404, "error": "no_invite" },
+      { "who": "x", "do": "accept", "invite": "inv", "status": 404, "error": "no_invite" },
+      { "who": "b", "do": "accept", "invite": "inv", "status": 404, "error": "no_invite" },
+      { "who": "x", "do": "cancel", "invite": "inv", "status": 404, "error": "no_invite" },
+      { "who": "x", "do": "invite", "invite": "inv", "seconds": 600, "status": 409, "error": "taken" },
+      { "who": "x", "do": "join", "invite": "other", "channel": "c", "status": 404, "error": "no_invite" }
+    ]
+  },
+  {
+    "name": "accepting twice makes one channel",
+    "steps": [
+      { "who": "a", "do": "connect", "with": "b", "channel": "c", "invite": "inv" },
+      { "who": "a", "do": "post", "channel": "c", "send": ["m1"], "numbers": [1] },
+      { "who": "a", "do": "accept", "invite": "inv", "state": "accepted", "channel": "c" },
+      { "who": "b", "do": "sync", "from": { "c": 0 }, "channels": { "c": { "last": 1, "got": ["1 m1"] } } }
+    ]
+  },
+  {
+    "name": "a joiner who names someone else's channel gets nobody into it",
+    "steps": [
+      { "who": "a", "do": "connect", "with": "b", "channel": "c", "invite": "inv" },
+      { "who": "a", "do": "post", "channel": "c", "send": ["m1"], "numbers": [1] },
+      { "who": "x", "do": "register" },
+      { "who": "y", "do": "register" },
+      { "who": "x", "do": "invite", "invite": "bad", "seconds": 600, "state": "open" },
+      { "who": "y", "do": "join", "invite": "bad", "channel": "c", "state": "joined" },
+      { "who": "x", "do": "accept", "invite": "bad", "status": 409, "error": "taken" },
+      { "who": "x", "do": "sync", "from": { "c": 0 }, "channels": {}, "gone": ["c"] },
+      { "who": "y", "do": "post", "channel": "c", "send": ["m9"], "status": 403, "error": "not_connected" },
+      { "who": "b", "do": "sync", "from": { "c": 0 }, "channels": { "c": { "last": 1, "got": ["1 m1"] } } }
+    ]
+  },
+  {
+    "name": "nothing can be read or posted before the yes",
+    "steps": [
+      { "who": "a", "do": "register" },
+      { "who": "b", "do": "register" },
+      { "who": "a", "do": "invite", "invite": "inv", "seconds": 600, "state": "open" },
+      { "who": "b", "do": "join", "invite": "inv", "channel": "c", "state": "joined" },
+      { "who": "b", "do": "post", "channel": "c", "send": ["m1"], "status": 403, "error": "not_connected" },
+      { "who": "b", "do": "sync", "from": { "c": 0 }, "channels": {}, "gone": ["c"] }
+    ]
+  },
+  {
+    "name": "a stranger can't read, post to or close a channel",
+    "steps": [
+      { "who": "a", "do": "connect", "with": "b", "channel": "c", "invite": "inv" },
+      { "who": "a", "do": "post", "channel": "c", "send": ["m1"], "numbers": [1] },
+      { "who": "x", "do": "register" },
+      { "who": "x", "do": "post", "channel": "c", "send": ["m2"], "status": 403, "error": "not_connected" },
+      { "who": "x", "do": "sync", "from": { "c": 0 }, "channels": {}, "gone": ["c"] },
+      { "who": "x", "do": "leave", "channel": "c", "status": 403, "error": "not_connected" },
+      { "who": "b", "do": "sync", "from": { "c": 0 }, "channels": { "c": { "last": 1, "got": ["1 m1"] } } }
+    ]
+  },
+  {
+    "name": "sending again after a lost answer gives the same numbers",
+    "steps": [
+      { "who": "a", "do": "connect", "with": "b", "channel": "c", "invite": "inv" },
+      { "who": "a", "do": "post", "channel": "c", "send": ["m1", "m2"], "numbers": [1, 2] },
+      { "who": "b", "do": "post", "channel": "c", "send": ["m3"], "numbers": [3] },
+      { "who": "a", "do": "post", "channel": "c", "send": ["m1", "m2"], "numbers": [1, 2] },
+      { "who": "a", "do": "post", "channel": "c", "send": ["m2", "m4"], "numbers": [2, 4] },
+      { "who": "b", "do": "sync", "from": { "c": 0 }, "channels": { "c": { "last": 4, "got": ["1 m1", "2 m2", "3 m3 mine", "4 m4"] } } }
+    ]
+  },
+  {
+    "name": "two channels are numbered apart and fetched together",
+    "steps": [
+      { "who": "a", "do": "connect", "with": "b", "channel": "c", "invite": "one" },
+      { "who": "a", "do": "connect", "with": "x", "channel": "d", "invite": "two" },
+      { "who": "b", "do": "post", "channel": "c", "send": ["m1"], "numbers": [1] },
+      { "who": "x", "do": "post", "channel": "d", "send": ["m1"], "numbers": [1] },
+      { "who": "x", "do": "post", "channel": "d", "send": ["m2"], "numbers": [2] },
+      { "who": "a", "do": "sync", "from": { "c": 0, "d": 1 }, "channels": { "c": { "last": 1, "got": ["1 m1"] }, "d": { "last": 2, "got": ["2 m2"] } } }
+    ]
+  },
+  {
+    "name": "after someone leaves, the other phone still gets what came before",
+    "steps": [
+      { "who": "a", "do": "connect", "with": "b", "channel": "c", "invite": "inv" },
+      { "who": "a", "do": "post", "channel": "c", "send": ["m1", "m2"], "numbers": [1, 2] },
+      { "who": "a", "do": "leave", "channel": "c" },
+      { "who": "a", "do": "sync", "from": { "c": 0 }, "channels": {}, "gone": ["c"] },
+      { "who": "a", "do": "post", "channel": "c", "send": ["m3"], "status": 403, "error": "not_connected" },
+      { "who": "b", "do": "post", "channel": "c", "send": ["m4"], "status": 410, "error": "closed" },
+      { "day": 2, "do": "cleanup" },
+      { "who": "b", "do": "sync", "from": { "c": 0 }, "channels": { "c": { "last": 2, "closed": true, "got": ["1 m1", "2 m2"] } } },
+      { "who": "b", "do": "leave", "channel": "c" },
+      { "who": "b", "do": "sync", "from": { "c": 2 }, "channels": {}, "gone": ["c"] },
+      { "who": "b", "do": "leave", "channel": "c", "status": 403, "error": "not_connected" }
+    ],
+    "left": { "channels": 0, "members": 0, "envelopes": 0 }
+  },
+  {
+    "name": "both leaving at once leaves nothing behind",
+    "steps": [
+      { "who": "a", "do": "connect", "with": "b", "channel": "c", "invite": "inv" },
+      { "who": "b", "do": "post", "channel": "c", "send": ["m1"], "numbers": [1] },
+      { "who": "a", "do": "leave", "channel": "c" },
+      { "who": "b", "do": "leave", "channel": "c" }
+    ],
+    "left": { "channels": 0, "members": 0, "envelopes": 0 }
+  },
+  {
+    "name": "a closed channel nobody comes back for goes after 30 days",
+    "steps": [
+      { "who": "a", "do": "connect", "with": "b", "channel": "c", "invite": "inv" },
+      { "who": "a", "do": "post", "channel": "c", "send": ["m1"], "numbers": [1] },
+      { "who": "a", "do": "leave", "channel": "c" },
+      { "day": 29, "do": "cleanup" },
+      { "who": "b", "do": "sync", "from": { "c": 0 }, "channels": { "c": { "last": 1, "closed": true, "got": ["1 m1"] } } },
+      { "day": 31, "do": "cleanup" },
+      { "who": "b", "do": "sync", "from": { "c": 0 }, "channels": {}, "gone": ["c"] }
+    ],
+    "left": { "channels": 0, "members": 0, "envelopes": 0 }
+  },
+  {
+    "name": "a message is deleted once both phones have it, and never before",
+    "steps": [
+      { "who": "a", "do": "connect", "with": "b", "channel": "c", "invite": "inv" },
+      { "who": "a", "do": "post", "channel": "c", "send": ["m1", "m2"], "numbers": [1, 2] },
+      { "who": "b", "do": "sync", "from": { "c": 2 }, "channels": { "c": { "last": 2, "got": [] } } },
+      { "day": 1, "do": "cleanup" },
+      { "who": "a", "do": "sync", "from": { "c": 0 }, "channels": { "c": { "last": 2, "got": ["1 m1 mine", "2 m2 mine"] } } },
+      { "who": "a", "do": "sync", "from": { "c": 1 }, "channels": { "c": { "last": 2, "got": ["2 m2 mine"] } } },
+      { "day": 2, "do": "cleanup" },
+      { "who": "a", "do": "sync", "from": { "c": 0 }, "channels": { "c": { "last": 2, "got": ["2 m2 mine"] } } },
+      { "who": "a", "do": "sync", "from": { "c": 2 }, "channels": { "c": { "last": 2, "got": [] } } },
+      { "day": 3, "do": "cleanup" },
+      { "who": "b", "do": "post", "channel": "c", "send": ["m3"], "numbers": [3] }
+    ],
+    "left": { "channels": 1, "members": 2, "envelopes": 1 }
+  },
+  {
+    "name": "an unread message waits 30 days, and then the phone can tell it missed something",
+    "steps": [
+      { "who": "a", "do": "connect", "with": "b", "channel": "c", "invite": "inv" },
+      { "who": "a", "do": "post", "channel": "c", "send": ["m1"], "numbers": [1] },
+      { "day": 29, "do": "cleanup" },
+      { "who": "b", "do": "sync", "from": { "c": 0 }, "channels": { "c": { "last": 1, "got": ["1 m1"] } } },
+      { "day": 31, "do": "cleanup" },
+      { "who": "b", "do": "sync", "from": { "c": 0 }, "channels": { "c": { "last": 1, "got": [] } } },
+      { "who": "a", "do": "post", "channel": "c", "send": ["m2"], "numbers": [2] },
+      { "who": "b", "do": "sync", "from": { "c": 0 }, "channels": { "c": { "last": 2, "got": ["2 m2"] } } }
+    ]
+  },
+  {
+    "name": "a phone that claims to be ahead loses nothing that comes later",
+    "steps": [
+      { "who": "a", "do": "connect", "with": "b", "channel": "c", "invite": "inv" },
+      { "who": "a", "do": "sync", "from": { "c": 99 }, "channels": { "c": { "last": 0, "got": [] } } },
+      { "who": "b", "do": "post", "channel": "c", "send": ["m1"], "numbers": [1] },
+      { "who": "a", "do": "sync", "from": { "c": 99 }, "channels": { "c": { "last": 1, "got": [] } } },
+      { "who": "b", "do": "post", "channel": "c", "send": ["m2"], "numbers": [2] },
+      { "who": "b", "do": "sync", "from": { "c": 2 }, "channels": { "c": { "last": 2, "got": [] } } },
+      { "day": 1, "do": "cleanup" },
+      { "who": "a", "do": "sync", "from": { "c": 0 }, "channels": { "c": { "last": 2, "got": ["2 m2"] } } }
+    ]
+  },
+  {
+    "name": "a phone that goes closes its channels, and the other still gets what came before",
+    "steps": [
+      { "who": "a", "do": "connect", "with": "b", "channel": "c", "invite": "inv" },
+      { "who": "a", "do": "post", "channel": "c", "send": ["m1"], "numbers": [1] },
+      { "who": "a", "do": "unregister" },
+      { "who": "a", "do": "sync", "from": { "c": 0 }, "status": 401, "error": "unknown_device" },
+      { "who": "b", "do": "sync", "from": { "c": 0 }, "channels": { "c": { "last": 1, "closed": true, "got": ["1 m1"] } } },
+      { "who": "b", "do": "unregister" }
+    ],
+    "left": { "devices": 0, "invites": 0, "channels": 0, "members": 0, "envelopes": 0 }
+  },
+  {
+    "name": "a phone not seen for 180 days leaves, and the other is told",
+    "steps": [
+      { "who": "a", "do": "connect", "with": "b", "channel": "c", "invite": "inv" },
+      { "day": 170, "who": "a", "do": "sync", "from": { "c": 0 }, "channels": { "c": { "last": 0, "got": [] } } },
+      { "day": 179, "do": "cleanup" },
+      { "who": "a", "do": "sync", "from": { "c": 0 }, "channels": { "c": { "last": 0, "got": [] } } },
+      { "day": 181, "do": "cleanup" },
+      { "who": "a", "do": "sync", "from": { "c": 0 }, "channels": { "c": { "last": 0, "closed": true, "got": [] } } },
+      { "who": "b", "do": "sync", "from": { "c": 0 }, "status": 401, "error": "unknown_device" }
+    ],
+    "left": { "devices": 1, "channels": 1 }
+  },
+  {
+    "name": "a phone with no connection is forgotten after a week, and one with a connection isn't",
+    "steps": [
+      { "who": "x", "do": "register" },
+      { "who": "a", "do": "connect", "with": "b", "channel": "c", "invite": "inv" },
+      { "day": 6, "do": "cleanup" },
+      { "who": "x", "do": "sync", "from": {}, "channels": {} },
+      { "day": 14, "do": "cleanup" },
+      { "who": "x", "do": "sync", "from": {}, "status": 401, "error": "unknown_device" },
+      { "who": "b", "do": "sync", "from": { "c": 0 }, "channels": { "c": { "last": 0, "got": [] } } }
+    ],
+    "left": { "devices": 2, "invites": 0 }
+  }
+]
