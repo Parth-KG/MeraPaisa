@@ -69,7 +69,10 @@ fun PersonRow(
     /** Show a QR they can scan to pay you. Null hides it (see `canShowPayQr`). */
     onShowQr: (() -> Unit)? = null,
     /** True for someone who owes you outside rupees, once your UPI ID is set: say why there's no QR. */
-    qrOnlyInRupees: Boolean = false
+    qrOnlyInRupees: Boolean = false,
+    /** Connect with them, or see the connection there is. */
+    onConnect: () -> Unit = {},
+    isConnected: Boolean = false
 ) {
     val theme = LocalAppTheme.current
     var showMenu by remember { mutableStateOf(false) }
@@ -153,7 +156,9 @@ fun PersonRow(
                 onEditClick = onEditClick,
                 onDelete = onDelete,
                 onShowQr = onShowQr,
-                qrOnlyInRupees = qrOnlyInRupees
+                qrOnlyInRupees = qrOnlyInRupees,
+                onConnect = onConnect,
+                isConnected = isConnected
             )
         }
     }
@@ -173,7 +178,9 @@ private fun PersonMenu(
     onEditClick: () -> Unit,
     onDelete: () -> Unit,
     onShowQr: (() -> Unit)?,
-    qrOnlyInRupees: Boolean
+    qrOnlyInRupees: Boolean,
+    onConnect: () -> Unit,
+    isConnected: Boolean
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, shape = Shapes.medium) {
         PersonMenuItems(
@@ -187,7 +194,9 @@ private fun PersonMenu(
             onEditClick = onEditClick,
             onDelete = onDelete,
             onShowQr = onShowQr,
-            qrOnlyInRupees = qrOnlyInRupees
+            qrOnlyInRupees = qrOnlyInRupees,
+            onConnect = onConnect,
+            isConnected = isConnected
         )
     }
 }
@@ -208,7 +217,9 @@ internal fun PersonMenuItems(
     onEditClick: () -> Unit,
     onDelete: () -> Unit,
     onShowQr: (() -> Unit)?,
-    qrOnlyInRupees: Boolean
+    qrOnlyInRupees: Boolean,
+    onConnect: () -> Unit,
+    isConnected: Boolean
 ) {
     val theme = LocalAppTheme.current
     // Only with a balance to square. At zero the person is already on Even.
@@ -226,12 +237,14 @@ internal fun PersonMenuItems(
             onClick = {}
         )
     }
+    MenuRow(if (isConnected) "Your connection with ${person.name}" else "Connect with ${person.name}", theme.textPrimary) { onDismiss(); onConnect() }
     MenuRow("Share a summary", theme.textPrimary) { onDismiss(); onShareSummary() }
     // Distinct from a summary: that sends text a human reads, this sends a link their app
     // records, so both ledgers end up agreeing. Marked (beta) wherever it is named: a long
     // history makes a link that chat apps cut or the other phone refuses, and a debt both
     // people record themselves counts twice. Both are still to be solved.
-    MenuRow(betaLabel("Send an update link"), theme.textPrimary) { onDismiss(); onShareLedger() }
+    // Not to someone connected, whose phone has every entry already.
+    if (!isConnected) MenuRow(betaLabel("Send an update link"), theme.textPrimary) { onDismiss(); onShareLedger() }
     // Only when something is owed, named for which way it runs. At zero there is nothing to
     // hand on, and an always-visible item that always refuses is worse than no item.
     if (person.balanceMinor > 0) {

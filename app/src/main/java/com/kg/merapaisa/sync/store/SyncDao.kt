@@ -30,6 +30,28 @@ interface SyncDao {
     @Query("DELETE FROM sync_channels WHERE channelId = :channelId")
     suspend fun deleteChannel(channelId: String)
 
+    /** For the screens, which show what each connection is doing. */
+    @Query("SELECT * FROM sync_channels ORDER BY createdAt ASC, channelId ASC")
+    fun watchChannels(): Flow<List<ChannelRow>>
+
+    @Query("SELECT * FROM sync_invites ORDER BY createdAt ASC, inviteId ASC")
+    suspend fun invites(): List<InviteRow>
+
+    @Query("SELECT * FROM sync_invites ORDER BY createdAt ASC, inviteId ASC")
+    fun watchInvites(): Flow<List<InviteRow>>
+
+    @Query("SELECT * FROM sync_invites WHERE inviteId = :inviteId")
+    suspend fun invite(inviteId: String): InviteRow?
+
+    @Insert
+    suspend fun insertInvite(invite: InviteRow)
+
+    @Update
+    suspend fun updateInvite(invite: InviteRow)
+
+    @Query("DELETE FROM sync_invites WHERE inviteId = :inviteId")
+    suspend fun deleteInvite(inviteId: String)
+
     @Query("SELECT * FROM sync_entries")
     suspend fun entries(): List<SharedEntryRow>
 

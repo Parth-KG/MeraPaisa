@@ -23,6 +23,7 @@ import com.kg.merapaisa.sync.store.Book
 import com.kg.merapaisa.sync.store.AsideRow
 import com.kg.merapaisa.sync.store.ChannelRow
 import com.kg.merapaisa.sync.store.HistoryPartRow
+import com.kg.merapaisa.sync.store.InviteRow
 import com.kg.merapaisa.sync.store.LedgerKeeper
 import com.kg.merapaisa.sync.store.MarkRow
 import com.kg.merapaisa.sync.store.NOBODY
@@ -51,6 +52,7 @@ data class Tables(
     val aside: Map<String, Aside> = emptyMap(),
     /** What is kept of a connection beside what the rules know: its keys, and who it is with. */
     val channels: Map<String, ChannelRow> = emptyMap(),
+    val invites: Map<String, InviteRow> = emptyMap(),
     val last: Int = 0
 )
 
@@ -134,7 +136,8 @@ class MemoryLedger(private val around: Surroundings? = null) : PersonDao {
             members = now.members.filter { it.personId != person.id }.toSet(),
             expenses = now.expenses - gone,
             shares = now.shares.filterValues { it.personId != person.id && it.expenseId !in gone },
-            aside = now.aside.filterValues { it.personId != person.id }
+            aside = now.aside.filterValues { it.personId != person.id },
+            invites = now.invites.filterValues { it.personId != person.id }
         )
     }
     override suspend fun getPersonNow(personId: Long) = now.persons[personId]
@@ -297,6 +300,16 @@ private class MemorySyncDao(private val ledger: MemoryLedger) : SyncDao {
     }
     override suspend fun updateChannel(channel: ChannelRow) { now = now.copy(channels = now.channels + (channel.channelId to channel)) }
     override suspend fun deleteChannel(channelId: String) { now = now.copy(channels = now.channels - channelId, sides = now.sides - channelId) }
+    override suspend fun invites() = now.invites.values.filter { it.personId in now.persons }
+    override suspend fun invite(inviteId: String) = invites().firstOrNull { it.inviteId == inviteId }
+    override suspend fun insertInvite(invite: InviteRow) {
+        check(invite.personId in now.persons && invite.inviteId !in now.invites)
+        now = now.copy(invites = now.invites + (invite.inviteId to invite))
+    }
+    override suspend fun updateInvite(invite: InviteRow) { if (invite(invite.inviteId) != null) now = now.copy(invites = now.invites + (invite.inviteId to invite)) }
+    override suspend fun deleteInvite(inviteId: String) { now = now.copy(invites = now.invites - inviteId) }
+    override fun watchInvites(): Flow<List<InviteRow>> = unused()
+    override fun watchChannels(): Flow<List<ChannelRow>> = unused()
     override suspend fun outboxCount() = now.sides.values.sumOf { it.outbox.size }
     override suspend fun outbox() = now.sides.values.flatMap { side ->
         side.outbox.map { OutboxRow(channelId = side.channelId, envelopeId = it.envelopeId, body = "", urgent = it.urgent, createdAt = 0) }

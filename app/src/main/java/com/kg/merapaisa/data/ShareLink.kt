@@ -68,6 +68,10 @@ fun buildShareMessage(senderName: String, entryCount: Int, netText: String, link
     }
 }
 
+/** True for text that holds an update link, and not only something that might be one. */
+fun isShareLink(text: String): Boolean =
+    listOf("$SHARE_HOST$SHARE_PATH#", "$SHARE_SCHEME://share").any { text.contains(it, ignoreCase = true) }
+
 /**
  * Pulls the payload blob out of whatever the user actually gives us.
  *

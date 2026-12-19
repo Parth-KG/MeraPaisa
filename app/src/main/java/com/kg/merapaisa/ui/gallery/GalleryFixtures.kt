@@ -41,6 +41,13 @@ import com.kg.merapaisa.ui.UpdateFlowState
  */
 object Fixtures {
 
+    /** A link as long as real ones are, which decides how dense its QR is. */
+    val pairLink = com.kg.merapaisa.sync.pairing.PairLink(
+        inviteId = "AAECAwQFBgcICQoLDA0ODw", secret = "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+        signingKey = "gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp8", agreementKey = "wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8",
+        name = "Bilal", currency = "INR", expiresAt = 1_800_000_000_000
+    )
+
     // -- people ----------------------------------------------------------------------------
 
     /** Owed to you, four figures: the ordinary case. */

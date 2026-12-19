@@ -17,6 +17,7 @@ import com.kg.merapaisa.ui.AppLockViewModel
 import com.kg.merapaisa.ui.LockedScreen
 import com.kg.merapaisa.ui.MainScreen
 import com.kg.merapaisa.ui.MainViewModel
+import com.kg.merapaisa.ui.connect.ConnectViewModel
 import com.kg.merapaisa.ui.promptToUnlock
 import com.kg.merapaisa.ui.theme.MeraPaisaTheme
 
@@ -125,17 +126,18 @@ class MainActivity : FragmentActivity() {
                         )
                         else -> {
                             val viewModel: MainViewModel = viewModel()
+                            val connecting: ConnectViewModel = viewModel()
 
                             // Reached only once unlocked, so an incoming link waits for the
                             // fingerprint like everything else. Cleared once handed over.
                             LaunchedEffect(pendingShareLink) {
                                 pendingShareLink?.let { link ->
                                     pendingShareLink = null
-                                    viewModel.onShareLinkReceived(link)
+                                    if (!connecting.opens(link)) viewModel.onShareLinkReceived(link)
                                 }
                             }
 
-                            MainScreen(viewModel = viewModel)
+                            MainScreen(viewModel = viewModel, connecting = connecting)
                         }
                     }
                 }

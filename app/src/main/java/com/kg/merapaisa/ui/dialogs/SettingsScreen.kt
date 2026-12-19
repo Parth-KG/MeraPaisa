@@ -76,7 +76,9 @@ fun SettingsScreen(
     myUpiId: String? = null,
     onMyUpiId: () -> Unit = {},
     /** The walkthrough again (v3.8.0). */
-    onHowItWorks: () -> Unit = {}
+    onHowItWorks: () -> Unit = {},
+    /** For a link that was tapped and didn't open the app. */
+    onConnectLink: () -> Unit = {}
 ) {
     val theme = LocalAppTheme.current
     // Turning the phone keeps the sheet open, and the sheet keeps the theme being tried.
@@ -144,6 +146,15 @@ fun SettingsScreen(
                     title = "Your UPI ID",
                     subtitle = myUpiId ?: "Not set. With it, friends can scan a QR to pay you.",
                     onClick = onMyUpiId
+                )
+            }
+
+            item { SectionHeading("People you're connected with") }
+            item {
+                ActionRow(
+                    title = "Connect with a link",
+                    subtitle = "For a link someone sent you. To connect from here, hold a person's name.",
+                    onClick = onConnectLink
                 )
             }
 

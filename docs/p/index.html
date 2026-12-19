@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect on Mera Paisa</title>
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<style>
+  /* The app's own Neel and Diya themes, so the page looks like the app it points to. */
+  :root {
+    --bg: #F5F7FA; --card: #E2E7EF; --text: #0E1A33; --muted: #3F4B63;
+    --accent: #1B2C55; --on-accent: #FFFFFF; --line: #D3DAE5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #171C24; --card: #1E242E; --text: #F2EFE9; --muted: #C5CEDA;
+      --accent: #E8A33D; --on-accent: #171C24; --line: #2C323A;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px;
+    font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    display: flex; align-items: center; justify-content: center; min-height: 100vh;
+  }
+  main { max-width: 34rem; width: 100%; background: var(--card);
+         border: 1px solid var(--line); border-radius: 12px; padding: 28px; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  p { margin: 0 0 14px; }
+  .muted { color: var(--muted); font-size: 0.9rem; }
+  a.btn { display: inline-block; background: var(--accent); color: var(--on-accent);
+          text-decoration: none; padding: 11px 18px; border-radius: 8px; font-weight: 600; }
+  ol { padding-left: 1.2rem; margin: 0 0 14px; }
+  li { margin-bottom: 6px; }
+  code { background: var(--bg); border: 1px solid var(--line); border-radius: 5px;
+         padding: 1px 5px; font-size: 0.85em; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Someone wants to connect with you</h1>
+  <p class="muted">With this link, what either of you records about the other shows on both phones.</p>
+
+  <hr>
+
+  <p><strong>If you have Mera Paisa 4.0 or later</strong>, open the link from the message you were
+  sent and it goes straight into the app. If it opened this page instead, copy the whole message.
+  Then in Mera Paisa open <strong>Settings</strong>, tap <strong>Connect with a link</strong> and
+  paste it.</p>
+
+  <p><strong>If you don't have it yet:</strong></p>
+  <ol>
+    <li>Install Mera Paisa from the button below. It's for Android.</li>
+    <li>Copy the whole message someone sent you.</li>
+    <li>Open <strong>Settings</strong>, tap <strong>Connect with a link</strong> and paste it.</li>
+  </ol>
+
+  <p><a class="btn" href="https://github.com/Parth-KG/MeraPaisa/releases/latest">Get Mera Paisa</a></p>
+
+  <hr>
+
+  <p class="muted"><strong>The link works once.</strong> If the app says it has been used or has
+  stopped working, ask for a new one. Don't send it on to anyone else.</p>
+
+  <p class="muted"><strong>Why this page can't use it.</strong> What the link says comes after the
+  <code>#</code>, and browsers never send that part to a server. This page is plain HTML with no
+  scripts and no analytics, so all it ever sees is that you asked for <code>/MeraPaisa/p</code>.</p>
+</main>
+</body>
+</html>

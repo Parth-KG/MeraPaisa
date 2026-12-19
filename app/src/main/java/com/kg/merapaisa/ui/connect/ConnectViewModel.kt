@@ -1,0 +1,314 @@
+package com.kg.merapaisa.ui.connect
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.kg.merapaisa.BuildConfig
+import com.kg.merapaisa.data.AppDatabase
+import com.kg.merapaisa.data.MAX_NAME_CHARS
+import com.kg.merapaisa.data.Person
+import com.kg.merapaisa.data.claimedNameForDisplay
+import com.kg.merapaisa.data.initialsOf
+import com.kg.merapaisa.data.normaliseCurrency
+import com.kg.merapaisa.data.typedUpTo
+import com.kg.merapaisa.repository.PersonRepository
+import com.kg.merapaisa.sync.Stepped
+import com.kg.merapaisa.sync.SyncGraph
+import com.kg.merapaisa.sync.crypto.deviceIdOf
+import com.kg.merapaisa.sync.pairing.InviteKind
+import com.kg.merapaisa.sync.pairing.InviteState
+import com.kg.merapaisa.sync.pairing.Invited
+import com.kg.merapaisa.sync.pairing.LinkRead
+import com.kg.merapaisa.sync.pairing.PairLink
+import com.kg.merapaisa.sync.pairing.at
+import com.kg.merapaisa.sync.pairing.other
+import com.kg.merapaisa.sync.rules.Stage
+import com.kg.merapaisa.sync.store.ChannelRow
+import com.kg.merapaisa.sync.store.InviteRow
+import com.kg.merapaisa.ui.dialogs.hueForName
+import com.kg.merapaisa.widget.WidgetLedgerNotifier
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * Connecting with someone. What has happened is read from the database, so a sheet that is closed, or an app
+ * that is, finds it as it was; only what is being typed or chosen is kept here.
+ */
+class ConnectViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val db = AppDatabase.getDatabase(application)
+    private val graph = SyncGraph.get(application)
+    private val people = PersonRepository(db.personDao(), WidgetLedgerNotifier(application))
+
+    private val invites = db.syncDao().watchInvites().stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    private val channels = db.syncDao().watchChannels().stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** Everyone connected, for their menus. */
+    val connected = channels.map { rows -> rows.orEmpty().filter { it.isOn }.mapNotNull { it.personId }.toSet() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    /** The person the sheet is open for, with what isn't in the database. */
+    private data class Open(
+        val personId: Long, val name: String, val entryCount: Int, val yourName: String, val asksName: Boolean,
+        val busy: ConnectAct? = null, val problem: ConnectProblem? = null, val link: PairLink? = null
+    )
+
+    private val open = MutableStateFlow<Open?>(null)
+
+    val sheet = combine(open, invites, channels) { open, invites, channels ->
+        open?.let {
+            ConnectSheetState(
+                it.personId, it.name, it.entryCount, it.yourName, it.asksName,
+                stepFor(it, invites.orEmpty().lastOrNull { row -> row.personId == it.personId && row.at != InviteState.Dropping }, channels.orEmpty()),
+                it.busy, it.problem
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val _opening = MutableStateFlow<OpeningState?>(null)
+    val opening = _opening.asStateFlow()
+
+    /** Questions this person closed without answering, until the app is opened again. */
+    private val later = HashSet<String>()
+
+    init {
+        // Someone opened a link made here, perhaps while the app was closed.
+        viewModelScope.launch {
+            invites.collect { rows ->
+                val asking = rows.orEmpty().firstOrNull { it.at == InviteState.Asking && it.inviteId !in later } ?: return@collect
+                if (open.value == null && _opening.value == null) openFor(asking.personId)
+            }
+        }
+    }
+
+    private fun stepFor(open: Open, row: InviteRow?, channels: List<ChannelRow>): ConnectStep = when (row?.at) {
+        null -> if (channels.any { it.personId == open.personId && it.isOn }) ConnectStep.Connected else ConnectStep.Start
+        InviteState.Open ->
+            if (row.kind == InviteKind.Qr.code) ConnectStep.Qr(row.inviteId, open.link?.takeIf { it.inviteId == row.inviteId }?.write(BuildConfig.PAIR_LINK))
+            else ConnectStep.Sent(row.inviteId, row.expiresAt)
+        InviteState.Asking -> ConnectStep.Asked(row.inviteId, claimedNameForDisplay(row.other!!.name), byQr = row.kind == InviteKind.Qr.code)
+        InviteState.Accepting -> ConnectStep.Answered(yes = true)
+        InviteState.Declining -> ConnectStep.Answered(yes = false)
+        InviteState.Joining -> ConnectStep.Waiting(row.inviteId, sent = false)
+        InviteState.Waiting -> ConnectStep.Waiting(row.inviteId, sent = true)
+        InviteState.Dropping -> ConnectStep.Start
+        InviteState.Used, InviteState.Late, InviteState.Declined, InviteState.Unanswered, InviteState.Cancelled, InviteState.TooMany ->
+            ConnectStep.Over(row.inviteId, row.at, row.expiresAt)
+    }
+
+    // --- The sheet -----------------------------------------------------------------------------
+
+    /** "Connect with Asha" from the menu, or their question when it comes. */
+    fun openFor(personId: Long) {
+        viewModelScope.launch {
+            val person = db.personDao().getPersonNow(personId) ?: return@launch
+            val yourName = yourName()
+            open.value = Open(
+                personId, person.name, db.personDao().getTransactionsForPersonNow(personId).size,
+                yourName.orEmpty(), asksName = yourName == null
+            )
+            val shown = db.syncDao().invites().lastOrNull { it.personId == personId && it.mine && it.at == InviteState.Open }
+            if (shown != null) readLink(shown.inviteId)
+        }
+    }
+
+    /** "You" is what the app calls you until you say otherwise, and means nothing on anyone else's phone. */
+    private suspend fun yourName(): String? = people.self().name.trim().takeUnless { it.isEmpty() || it == "You" }
+
+    private suspend fun readLink(inviteId: String) {
+        val link = graph.linkOf(inviteId) ?: return
+        open.update { it?.copy(link = link) }
+    }
+
+    fun setYourName(name: String) = open.update { it?.copy(yourName = typedUpTo(name, MAX_NAME_CHARS)) }
+
+    fun closeSheet() {
+        sheetInvite()?.let { if (it.at == InviteState.Asking) later += it.inviteId }
+        open.value = null
+    }
+
+    private fun sheetInvite(): InviteRow? =
+        open.value?.let { open -> invites.value.orEmpty().lastOrNull { it.personId == open.personId && it.at != InviteState.Dropping } }
+
+    /** "Send a link", "Show a QR" and "Make a new one". [onMessage] gets the words to send, with the link in them. */
+    fun make(kind: InviteKind, onMessage: (String) -> Unit) = act(kind.act) { open ->
+        val name = open.yourName.trim()
+        people.renameSelf(name)
+        when (val made = graph.pair { invite(it, open.personId, kind, name) }) {
+            is Stepped.No -> ConnectProblem.Relay(made.why)
+            is Stepped.Done -> when (val invited = made.value) {
+                is Invited.Ok -> {
+                    this.open.update { it?.copy(link = invited.link) }
+                    if (kind == InviteKind.Link) onMessage(messageOf(open.name, invited.link))
+                    null
+                }
+                Invited.TooManyToday -> ConnectProblem.TooManyToday
+                Invited.TooManyConnections -> ConnectProblem.TooManyConnections
+                // The sheet shows who has to be answered, or that they are connected by now.
+                Invited.AnswerFirst, Invited.NotNow -> null
+            }
+        }
+    }
+
+    /** The same link once more, for a message that was never sent. */
+    fun sendAgain(onMessage: (String) -> Unit) {
+        val open = open.value ?: return
+        open.link?.let { onMessage(messageOf(open.name, it)) }
+    }
+
+    private fun messageOf(name: String, link: PairLink) =
+        ConnectWords.message(name, link.write(BuildConfig.PAIR_LINK), link.expiresAt, System.currentTimeMillis())
+
+    /** "Stop showing it". Closes the sheet, unless someone opened it a moment before. */
+    fun stopShowing() = act(ConnectAct.Stop) {
+        val shown = sheetInvite() ?: return@act null.also { open.value = null }
+        when (val stopped = graph.pair { withdraw(it, shown.inviteId) }) {
+            is Stepped.No -> ConnectProblem.Relay(stopped.why)
+            is Stepped.Done -> null.also { if (stopped.value) open.value = null }
+        }
+    }
+
+    fun answer(yes: Boolean) = act(if (yes) ConnectAct.Yes else ConnectAct.No) {
+        val asked = sheetInvite()?.takeIf { it.at == InviteState.Asking } ?: return@act null
+        val answered = graph.pair { answer(it, asked.inviteId, yes) }
+        if (!yes) open.value = null
+        // It is kept, and goes out by itself. Only before that is there something to say.
+        if (answered is Stepped.No && db.syncDao().invite(asked.inviteId)?.at == InviteState.Asking) ConnectProblem.Relay(answered.why) else null
+    }
+
+    /** "Stop waiting". */
+    fun stopWaiting() = act(ConnectAct.Stop) {
+        val row = sheetInvite() ?: return@act null
+        graph.pair { drop(it, row.inviteId) }
+        open.value = null
+        null
+    }
+
+    /** They have read that it came to nothing. */
+    fun readOver() {
+        val row = sheetInvite() ?: return
+        open.value = null
+        viewModelScope.launch { if (row.at.over) db.syncDao().deleteInvite(row.inviteId) }
+    }
+
+    private fun act(act: ConnectAct, step: suspend (Open) -> ConnectProblem?) {
+        val now = open.value ?: return
+        if (now.busy != null) return
+        open.value = now.copy(busy = act, problem = null)
+        viewModelScope.launch {
+            val problem = step(now)
+            open.update { it?.copy(busy = null, problem = problem) }
+        }
+    }
+
+    /** Runs while a sheet waits for the other phone: every few seconds with a QR on screen, less often with a link sent. */
+    suspend fun keepLooking(everyMs: Long) {
+        while (true) {
+            graph.look()
+            delay(everyMs)
+        }
+    }
+
+    // --- Opening a link ------------------------------------------------------------------------
+
+    fun paste() { _opening.value = OpeningState.Pasting() }
+
+    fun setPasted(text: String) = _opening.update { (it as? OpeningState.Pasting)?.copy(text = text) ?: it }
+
+    fun closeOpening() { _opening.value = null }
+
+    /** True when there is a link for connecting in [text], which is then opened. An update link isn't one. */
+    fun opens(text: String): Boolean {
+        val read = PairLink.read(text, BuildConfig.PAIR_LINK) ?: return false
+        when (read) {
+            LinkRead.Damaged -> _opening.value = OpeningState.Unreadable(BadLink.Damaged)
+            LinkRead.Newer -> _opening.value = OpeningState.Unreadable(BadLink.Newer)
+            is LinkRead.Ok -> viewModelScope.launch { choose(read.link) }
+        }
+        return true
+    }
+
+    fun openPasted() {
+        val text = (_opening.value as? OpeningState.Pasting)?.text ?: return
+        if (!opens(text)) _opening.value = OpeningState.Unreadable(BadLink.NotALink)
+    }
+
+    private suspend fun choose(link: PairLink) {
+        val dao = db.syncDao()
+        val known = dao.invite(link.inviteId)
+        val them = deviceIdOf(link.signingKey)
+        when {
+            known?.mine == true -> return _opening.update { OpeningState.Unreadable(BadLink.Own) }
+            // Opened before, so this only shows how it stands.
+            known != null -> {
+                _opening.value = null
+                return openFor(known.personId)
+            }
+            dao.channels().any { it.isOn && it.peerDeviceId == them && it.currency == link.currency } ->
+                return _opening.update { OpeningState.Unreadable(BadLink.SamePhone) }
+        }
+        val connected = dao.channels().filter { it.isOn }.mapNotNull { it.personId }.toSet()
+        val match = people.personsForImport().firstOrNull {
+            it.name.trim().equals(link.name.trim(), ignoreCase = true) && normaliseCurrency(it.currency) == link.currency && it.id !in connected
+        }
+        val yourName = yourName()
+        _opening.value = OpeningState.Choosing(
+            link, personId = match?.id, newName = if (match == null) claimedNameForDisplay(link.name) else null,
+            entryCount = match?.let { countOf(it.id) } ?: 0, yourName = yourName.orEmpty(), asksName = yourName == null
+        )
+    }
+
+    private suspend fun countOf(personId: Long) = db.personDao().getTransactionsForPersonNow(personId).size
+
+    private fun choosing(change: (OpeningState.Choosing) -> OpeningState.Choosing) =
+        _opening.update { (it as? OpeningState.Choosing)?.let(change) ?: it }
+
+    fun choosePerson(personId: Long) {
+        choosing { it.copy(personId = personId, newName = null, entryCount = 0, problem = null) }
+        viewModelScope.launch {
+            val entries = countOf(personId)
+            choosing { if (it.personId == personId) it.copy(entryCount = entries) else it }
+        }
+    }
+
+    fun chooseNew(name: String) = choosing { it.copy(personId = null, newName = typedUpTo(name, MAX_NAME_CHARS), entryCount = 0, problem = null) }
+
+    fun setYourNameHere(name: String) = choosing { it.copy(yourName = typedUpTo(name, MAX_NAME_CHARS)) }
+
+    /** "Connect", on the phone that opened the link. */
+    fun connect() {
+        val now = (_opening.value as? OpeningState.Choosing)?.takeIf { it.canConnect } ?: return
+        choosing { it.copy(busy = true, problem = null) }
+        viewModelScope.launch {
+            val personId = now.personId ?: addPerson(now.newName!!.trim(), now.link.currency)
+            // Chosen from here on, so a second try doesn't add them twice.
+            choosing { it.copy(personId = personId, newName = null) }
+            people.renameSelf(now.yourName)
+            val joined = graph.pair { join(it, now.link, personId, now.yourName.trim()) }
+            val problem = when {
+                // On its way, or there already: the sheet says which.
+                db.syncDao().invite(now.link.inviteId) != null || db.syncDao().channels().any { it.personId == personId && it.isOn } -> null
+                joined is Stepped.No -> ConnectProblem.Relay(joined.why)
+                else -> (joined as Stepped.Done).value?.let { ConnectProblem.Refused(it) }
+            }
+            choosing { it.copy(busy = false, problem = problem) }
+            if (problem == null) {
+                _opening.value = null
+                openFor(personId)
+            }
+        }
+    }
+
+    private suspend fun addPerson(name: String, currency: String): Long = people.addPerson(
+        Person(name = name, pfpValue = initialsOf(name), pfpColor = hueForName(name), sortOrder = people.nextSortOrder(), currency = currency)
+    )
+
+    private val ChannelRow.isOn: Boolean get() = stage != Stage.Left.name && stage != Stage.PeerLeft.name
+}

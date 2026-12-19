@@ -1,9 +1,13 @@
 package com.kg.merapaisa.sync
 
+import com.kg.merapaisa.data.PersonDao
 import com.kg.merapaisa.repository.LedgerChangeNotifier
 import com.kg.merapaisa.sync.crypto.ChannelBox
 import com.kg.merapaisa.sync.crypto.DeviceKeys
 import com.kg.merapaisa.sync.crypto.Keys
+import com.kg.merapaisa.sync.pairing.Device
+import com.kg.merapaisa.sync.pairing.PairLink
+import com.kg.merapaisa.sync.pairing.Pairing
 import com.kg.merapaisa.sync.relay.Envelope
 import com.kg.merapaisa.sync.relay.NotTheRelay
 import com.kg.merapaisa.sync.relay.Posting
@@ -57,6 +61,12 @@ enum class Ending {
     KeysGone
 }
 
+/** What came of a step of connecting, or why it couldn't be taken. */
+sealed interface Stepped<out T> {
+    data class Done<T>(val value: T) : Stepped<T>
+    data class No(val why: Ending) : Stepped<Nothing>
+}
+
 /**
  * Sends what waits and fetches what is new, for every connection at once, one turn at a time.
  *
@@ -66,6 +76,7 @@ enum class Ending {
 class SyncEngine(
     private val book: Book,
     private val dao: SyncDao,
+    people: PersonDao,
     private val keys: Keys,
     private val around: Surroundings = ThisPhone,
     private val notifier: LedgerChangeNotifier = LedgerChangeNotifier.None,
@@ -75,23 +86,50 @@ class SyncEngine(
 ) {
     private val turn = Mutex()
     private var device: Device? = null
-
-    private class Device(val keys: DeviceKeys, val relay: RelayClient)
+    private val pairing = Pairing(book, dao, people, around)
 
     /** One turn. With [ifWaiting], only when there is something to send. */
     suspend fun run(ifWaiting: Boolean = false): Ending = withDevice(
         unless = { (live().isEmpty() && !keys.hasKeys()) || (ifWaiting && dao.outboxCount() == 0) }
-    ) { exchange() }
+    ) {
+        exchange()
+        if (pairing.look(this)) exchange()
+    }
+
+    /**
+     * A step of connecting with someone, which makes this phone's keys if it has none. A turn comes first, so
+     * that what is over with them is over at the relay too, and one after it when there is something to send.
+     */
+    suspend fun <T> pair(step: suspend Pairing.(Device) -> T): Stepped<T> {
+        var stepped: Stepped<T>? = null
+        val ending = withDevice(makes = true, unless = { false }) {
+            exchange()
+            stepped = Stepped.Done(pairing.step(this))
+            if (dao.outboxCount() > 0) exchange()
+        }
+        return stepped ?: Stepped.No(ending)
+    }
+
+    /** The link of a QR or link made here, to show or send again. Nobody is asked anything for it. */
+    suspend fun linkOf(inviteId: String): PairLink? = turn.withLock {
+        withContext(Dispatchers.IO) { (device?.keys ?: keys.existing())?.let { pairing.linkOf(it, inviteId) } }
+    }
+
+    /** True while this phone is connected with someone, or waits to be. */
+    suspend fun isNeeded(): Boolean = live().isNotEmpty() || pairing.isWaiting()
+
+    /** Only what became of a QR or a link, for a screen that waits for it. */
+    suspend fun look(): Ending = withDevice(unless = { !pairing.isWaiting() }) { if (pairing.look(this)) exchange() }
 
     /** Asks the relay for something between two turns, never during one. */
-    private suspend fun withDevice(unless: suspend () -> Boolean, work: suspend Device.() -> Unit): Ending = turn.withLock {
+    private suspend fun withDevice(makes: Boolean = false, unless: suspend () -> Boolean, work: suspend Device.() -> Unit): Ending = turn.withLock {
         withContext(Dispatchers.IO) {
             if (unless()) return@withContext if (live().isEmpty()) Ending.Nobody else Ending.CaughtUp
-            val device = device ?: keys.existing()?.let { Device(it, relayFor(it)) } ?: return@withContext Ending.KeysGone
+            val device = device ?: (if (makes) madeKeys() else keys.existing())?.let { Device(it, relayFor(it)) } ?: return@withContext Ending.KeysGone
             this@SyncEngine.device = device
             try {
                 device.work()
-                if (live().isEmpty()) device.forget()
+                if (live().isEmpty() && !pairing.isWaiting()) device.forget()
                 Ending.CaughtUp
             } catch (e: NotTheRelay) {
                 if (e.fullToday) Ending.FullToday else Ending.Offline
@@ -101,6 +139,12 @@ class SyncEngine(
                 Ending.Busy
             }
         }
+    }
+
+    /** Keys that can't be read any more are of no use to anyone, so new ones take their place. */
+    private fun madeKeys(): DeviceKeys = keys.existing() ?: run {
+        if (keys.hasKeys()) keys.delete()
+        keys.getOrCreate()
     }
 
     /** Connections the relay still knows of. Once it has been told that one is over, its key is gone. */

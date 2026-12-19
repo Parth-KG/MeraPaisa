@@ -50,6 +50,15 @@ import com.kg.merapaisa.ui.groups.GroupsEmptyState
 import com.kg.merapaisa.ui.groups.GroupsList
 import com.kg.merapaisa.ui.groups.MoveToLedgerSheet
 import com.kg.merapaisa.ui.dialogs.EntryHistoryScreen
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.kg.merapaisa.data.isShareLink
+import com.kg.merapaisa.ui.connect.ConnectSheet
+import com.kg.merapaisa.ui.connect.ConnectViewModel
+import com.kg.merapaisa.ui.connect.OpenLinkScreen
+import com.kg.merapaisa.ui.connect.OpeningState
+import com.kg.merapaisa.ui.connect.lookEveryMs
 import com.kg.merapaisa.ui.share.ImportLedgerDialog
 import com.kg.merapaisa.ui.share.ShareLedgerSheet
 import com.kg.merapaisa.ui.backup.BackupDialog
@@ -91,7 +100,7 @@ import com.kg.merapaisa.ui.walkthrough.WalkthroughThemes
 import com.kg.merapaisa.ui.whatsnew.WhatsNewSheet
 
 @Composable
-fun MainScreen(viewModel: MainViewModel) {
+fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
     val context = LocalContext.current
     // The activity's own lock: the same instance MainActivity holds.
     val lock: AppLockViewModel = viewModel()
@@ -110,6 +119,9 @@ fun MainScreen(viewModel: MainViewModel) {
     var showArchivedGroups by rememberSaveable { mutableStateOf(false) }
     val ui by viewModel.uiState.collectAsState()
     val ledgerReady by viewModel.ledgerReady.collectAsState()
+    val connected by connecting.connected.collectAsState()
+    val connectSheet by connecting.sheet.collectAsState()
+    val openingLink by connecting.opening.collectAsState()
     // Landscape on a phone. The keypad alone is taller than the screen there, so while someone is
     // picked it gets the whole screen and scrolls; it used to be cut off with its keys unreachable.
     // Large type as well: at 1.5x the keypad's Settle up fell below the bottom of the screen.
@@ -244,7 +256,7 @@ fun MainScreen(viewModel: MainViewModel) {
     // the tabs and Settings from behind a person's history.
     val covered = historyPerson != null || ui.showSettingsDialog || ui.openGroupId != null ||
         ui.split != null || ui.backup != null || ui.import != null || ui.update != null ||
-        ui.walkthrough != null
+        ui.walkthrough != null || openingLink != null
 
     Box(modifier = Modifier.fillMaxSize().background(theme.background)) {
         Column(
@@ -373,7 +385,9 @@ fun MainScreen(viewModel: MainViewModel) {
                             }
                         } else null,
                         qrOnlyInRupees = myUpiId != null && person.balanceMinor > 0 &&
-                            normaliseCurrency(person.currency) != "INR"
+                            normaliseCurrency(person.currency) != "INR",
+                        onConnect = { connecting.openFor(person.id) },
+                        isConnected = person.id in connected
                     )
                 }
             }
@@ -502,7 +516,7 @@ fun MainScreen(viewModel: MainViewModel) {
             // Settings stays open under Backup, Update and Import, which are opened from it, and
             // TalkBack could still reach its controls from behind them, as it once could the ledger.
             val settingsCovered = ui.backup != null || ui.import != null || ui.update != null ||
-                ui.walkthrough != null
+                ui.walkthrough != null || openingLink != null
             Box(Modifier.fillMaxSize().then(if (settingsCovered) Modifier.clearAndSetSemantics { } else Modifier)) {
             SettingsScreen(
                 people = activePersons,
@@ -522,6 +536,7 @@ fun MainScreen(viewModel: MainViewModel) {
                 myUpiId = myUpiId,
                 onMyUpiId = { showOwnUpi = true },
                 onHowItWorks = { viewModel.openWalkthrough(WalkthroughOrigin.Settings) },
+                onConnectLink = connecting::paste,
                 onDismiss = { viewModel.showSettingsDialog(false) },
                 // Settings stays open, now in the theme just chosen, so you see it at once on a
                 // screen you know and can try another without finding your way back.
@@ -533,7 +548,7 @@ fun MainScreen(viewModel: MainViewModel) {
     // The walkthrough: a first run, once unlocked, or again from Settings or What's new. A share
     // link that brought someone here is read first, and the walkthrough follows it.
     val walkthrough = ui.walkthrough
-    if (walkthrough != null && ui.import == null) {
+    if (walkthrough != null && ui.import == null && openingLink == null && connectSheet == null) {
         val lockOn by SecurityStore.isAppLockEnabled(context).collectAsState(initial = false)
         val folder by BackupStore.folderUri(context).collectAsState(initial = null)
         WalkthroughScreen(
@@ -560,7 +575,7 @@ fun MainScreen(viewModel: MainViewModel) {
         )
     }
     // What changed, the first time an update is opened. After a link being read, never over it.
-    ui.whatsNew?.takeIf { ui.import == null && ui.walkthrough == null }?.let { news ->
+    ui.whatsNew?.takeIf { ui.import == null && ui.walkthrough == null && openingLink == null && connectSheet == null }?.let { news ->
         WhatsNewSheet(
             whatsNew = news,
             onClose = { viewModel.closeWhatsNew(showWalkthrough = false) },
@@ -1011,6 +1026,46 @@ fun MainScreen(viewModel: MainViewModel) {
         )
     }
 
+    openingLink?.let { opening ->
+        OpenLinkScreen(
+            state = opening,
+            persons = persons.filter { it.id !in connected },
+            onText = connecting::setPasted,
+            onOpenText = {
+                val pasted = (opening as? OpeningState.Pasting)?.text.orEmpty()
+                if (isShareLink(pasted)) {
+                    connecting.closeOpening()
+                    viewModel.onShareLinkReceived(pasted)
+                } else connecting.openPasted()
+            },
+            onPerson = connecting::choosePerson,
+            onNewName = connecting::chooseNew,
+            onYourName = connecting::setYourNameHere,
+            onConnect = connecting::connect,
+            onClose = connecting::closeOpening,
+            backLabel = if (ui.showSettingsDialog) "Back to Settings" else "Back to your ledger"
+        )
+    }
+    connectSheet?.takeIf { openingLink == null }?.let { sheet ->
+        val owner = LocalLifecycleOwner.current
+        val lookEveryMs = sheet.step.lookEveryMs
+        if (lookEveryMs != null) LaunchedEffect(owner, lookEveryMs) {
+            // Only while it is in front of someone, not with the phone in a pocket.
+            owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { connecting.keepLooking(lookEveryMs) }
+        }
+        val send: (String) -> Unit = { shareText(context, it, "Send the link with") }
+        ConnectSheet(
+            state = sheet,
+            onYourName = connecting::setYourName,
+            onMake = { connecting.make(it, send) },
+            onSendAgain = { connecting.sendAgain(send) },
+            onStopShowing = connecting::stopShowing,
+            onAnswer = connecting::answer,
+            onStopWaiting = connecting::stopWaiting,
+            onReadOver = connecting::readOver,
+            onClose = connecting::closeSheet
+        )
+    }
     ui.import?.let { incoming ->
         ImportLedgerDialog(
             state = incoming,
@@ -1020,7 +1075,11 @@ fun MainScreen(viewModel: MainViewModel) {
             onToggleItem = viewModel::toggleReconcileItem,
             onApply = viewModel::applyImport,
             onPasteChange = viewModel::setPasteText,
-            onPasteSubmit = viewModel::submitPaste,
+            onPasteSubmit = {
+                // The other kind of link, pasted here: it opens where it belongs.
+                val pasted = (incoming as? ImportFlowState.Pasting)?.text.orEmpty()
+                if (connecting.opens(pasted)) viewModel.dismissImport() else viewModel.submitPaste()
+            },
             onDismiss = viewModel::dismissImport,
             backLabel = backLabel
         )

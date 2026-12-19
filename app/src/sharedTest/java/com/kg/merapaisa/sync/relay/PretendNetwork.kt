@@ -25,6 +25,9 @@ class PretendNetwork(val relay: FakeRelay) : Carrier {
     /** No signal, for everyone. */
     var down = false
 
+    /** Runs before the relay hears of it, and can keep it from getting there by throwing. */
+    var onTheWay: (Request) -> Unit = {}
+
     /** Runs once the relay has done what it was asked, and can lose the answer by throwing. */
     var onTheWayBack: (Request) -> Unit = {}
 
@@ -34,6 +37,7 @@ class PretendNetwork(val relay: FakeRelay) : Carrier {
     override fun carry(request: Request): Reply {
         if (down) throw IOException("no signal")
         asked += "${request.method} ${request.path}"
+        onTheWay(request)
         instead?.let { return it }
         val reply = try {
             Reply(200, writeCompactJson(answer(request)))

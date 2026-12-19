@@ -57,6 +57,15 @@ import com.kg.merapaisa.ui.groups.EditGroupSheet
 import com.kg.merapaisa.ui.groups.PaymentDraft
 import com.kg.merapaisa.ui.groups.RecordPaymentSheet
 import com.kg.merapaisa.ui.groups.SettleUpSheet
+import com.kg.merapaisa.sync.Ending
+import com.kg.merapaisa.sync.pairing.InviteState
+import com.kg.merapaisa.ui.connect.BadLink
+import com.kg.merapaisa.ui.connect.ConnectProblem
+import com.kg.merapaisa.ui.connect.ConnectSheet
+import com.kg.merapaisa.ui.connect.ConnectSheetState
+import com.kg.merapaisa.ui.connect.ConnectStep
+import com.kg.merapaisa.ui.connect.OpenLinkScreen
+import com.kg.merapaisa.ui.connect.OpeningState
 import com.kg.merapaisa.ui.share.ImportLedgerDialog
 import com.kg.merapaisa.ui.share.ShareLedgerSheet
 import com.kg.merapaisa.ui.theme.MeraPaisaTheme
@@ -583,6 +592,34 @@ fun BackupReviewMergeCase() = Backup(Fixtures.backupReviewMerge)
 fun BackupDoneCase() = Backup(Fixtures.backupDone)
 
 @Composable
+private fun Connect(step: ConnectStep, entries: Int = 14, asksName: Boolean = false, problem: ConnectProblem? = null) = ConnectSheet(
+    state = ConnectSheetState(1, "Asha", entries, if (asksName) "" else "Parth", asksName, step, problem = problem),
+    onYourName = {}, onMake = {}, onSendAgain = {}, onStopShowing = {}, onAnswer = {}, onStopWaiting = {}, onReadOver = {}, onClose = {}
+)
+
+@Composable
+private fun OpenLink(state: OpeningState) = OpenLinkScreen(
+    state = state, persons = Fixtures.mixedPeople,
+    onText = {}, onOpenText = {}, onPerson = {}, onNewName = {}, onYourName = {}, onConnect = {}, onClose = {}
+)
+
+@Composable
+fun ConnectPasteCase() = OpenLink(OpeningState.Pasting())
+
+/** Someone found by name, who is told what they will get. */
+@Composable
+fun ConnectJoiningCase() = OpenLink(OpeningState.Choosing(Fixtures.pairLink, personId = 2, entryCount = 14, yourName = "Asha"))
+
+/** Nobody by that name in the link's currency, though there is one in another, and your own name not yet given. */
+@Composable
+fun ConnectJoiningNewCase() = OpenLink(
+    OpeningState.Choosing(Fixtures.pairLink.copy(name = "Diego Hernández"), newName = "Diego Hernández", asksName = true, problem = ConnectProblem.Relay(Ending.Offline))
+)
+
+@Composable
+fun ConnectDamagedCase() = OpenLink(OpeningState.Unreadable(BadLink.Damaged))
+
+@Composable
 private fun Import(state: ImportFlowState) = ImportLedgerDialog(
     state = state,
     persons = Fixtures.mixedPeople,
@@ -698,6 +735,10 @@ val GalleryCases: List<Pair<String, @Composable () -> Unit>> = listOf(
     "backup-review" to { BackupReviewCase() },
     "backup-review-merge" to { BackupReviewMergeCase() },
     "backup-done" to { BackupDoneCase() },
+    "connect-paste" to { ConnectPasteCase() },
+    "connect-joining" to { ConnectJoiningCase() },
+    "connect-joining-new" to { ConnectJoiningNewCase() },
+    "connect-damaged" to { ConnectDamagedCase() },
     "import-paste" to { ImportPasteCase() },
     "import-confirm" to { ImportConfirmCase() },
     "import-held-back" to { ImportHeldBackCase() },
@@ -828,6 +869,16 @@ val GalleryWindowCases: List<Pair<String, @Composable () -> Unit>> = listOf(
             onSenderNameChange = {}, onFullHistoryChange = {}, onShare = {}, onDismiss = {}
         )
     },
+    "sheet-connect" to { Connect(ConnectStep.Start) },
+    "sheet-connect-first" to { Connect(ConnectStep.Start, entries = 1, asksName = true) },
+    "sheet-connect-offline" to { Connect(ConnectStep.Start, problem = ConnectProblem.Relay(Ending.Offline)) },
+    "sheet-connect-qr" to { Connect(ConnectStep.Qr("", Fixtures.pairLink.write("https://parth-kg.github.io/MeraPaisa/p#"))) },
+    "sheet-connect-sent" to { Connect(ConnectStep.Sent("", System.currentTimeMillis() + 20 * 60 * 60_000L)) },
+    "sheet-connect-asked" to { Connect(ConnectStep.Asked("", "Asha K")) },
+    "sheet-connect-waiting" to { Connect(ConnectStep.Waiting("", sent = true)) },
+    "sheet-connect-used" to { Connect(ConnectStep.Over("", InviteState.Used, 0)) },
+    "sheet-connect-unanswered" to { Connect(ConnectStep.Over("", InviteState.Unanswered, 0)) },
+    "sheet-connected" to { Connect(ConnectStep.Connected) },
     "sheet-move-debt" to {
         MoveDebtDialog(
             state = Fixtures.moveDebt,

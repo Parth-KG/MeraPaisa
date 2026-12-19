@@ -23,6 +23,10 @@ class SyncEngineTest : EngineChecks() {
     override fun handset(name: String) = memoryHandset(name, network)
 }
 
+class PairingTest : PairingChecks() {
+    override fun handset(name: String) = memoryHandset(name, network)
+}
+
 /** The same with a relay that hands over one message at a time. */
 class SyncEnginePieceByPieceTest : EngineChecks() {
     override val relay = FakeRelay(System.currentTimeMillis(), maxSyncEnvelopes = 1)

@@ -142,7 +142,7 @@ internal fun PersonPicture(targets: TourTargets) {
                             person = WalkthroughSamples.asha,
                             onDismiss = {}, onSettleUp = {}, onSendReminder = {}, onShareSummary = {},
                             onShareLedger = {}, onMoveDebt = {}, onEditClick = {}, onDelete = {},
-                            onShowQr = {}, qrOnlyInRupees = false
+                            onShowQr = {}, qrOnlyInRupees = false, onConnect = {}, isConnected = false
                         )
                     }
                 }

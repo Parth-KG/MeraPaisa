@@ -492,7 +492,7 @@ private fun EntryPreviewRow(
 
 /** One person the update could be filed against, with where they stand now. */
 @Composable
-private fun PersonChoiceRow(
+internal fun PersonChoiceRow(
     person: PersonWithBalance,
     selected: Boolean,
     onClick: () -> Unit
@@ -524,7 +524,7 @@ private fun PersonChoiceRow(
  * target is the full width and TalkBack reads it as one choice.
  */
 @Composable
-private fun ChoiceRow(selected: Boolean, onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
+internal fun ChoiceRow(selected: Boolean, onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()

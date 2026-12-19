@@ -29,7 +29,7 @@ class Handset(val name: String, val home: Home, val dao: SyncDao, private val ne
     var clockOff = 0L
     var isAlone = 0
 
-    val engine = SyncEngine(home.book, dao, keys, around, alone = { isAlone++ }) { RelayClient(it, network) { network.relay.now + clockOff } }
+    val engine = SyncEngine(home.book, dao, home.people, keys, around, alone = { isAlone++ }) { RelayClient(it, network) { network.relay.now + clockOff } }
 
     fun turn(ifWaiting: Boolean = false): Ending = home.run { engine.run(ifWaiting) }
 

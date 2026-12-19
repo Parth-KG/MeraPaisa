@@ -54,6 +54,8 @@ android {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
             buildConfigField("String", "RELAY", "\"$testRelay\"")
+            // Each build opens only its own links, so a link made while testing never reaches a real ledger.
+            buildConfigField("String", "PAIR_LINK", "\"merapaisa-debug://pair#\"")
         }
         release {
             signingConfig = signingConfigs.findByName("release")
@@ -62,6 +64,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             buildConfigField("String", "RELAY", "\"https://relay.merapaisa.workers.dev\"")
+            buildConfigField("String", "PAIR_LINK", "\"https://parth-kg.github.io/MeraPaisa/p#\"")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -77,6 +80,7 @@ android {
             applicationIdSuffix = ".check"
             versionNameSuffix = "-check"
             buildConfigField("String", "RELAY", "\"$testRelay\"")
+            buildConfigField("String", "PAIR_LINK", "\"merapaisa-check://pair#\"")
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
         }

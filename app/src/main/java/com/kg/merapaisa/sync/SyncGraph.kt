@@ -6,6 +6,9 @@ import android.util.Log
 import com.kg.merapaisa.BuildConfig
 import com.kg.merapaisa.data.AppDatabase
 import com.kg.merapaisa.sync.crypto.KeyVault
+import com.kg.merapaisa.sync.pairing.Device
+import com.kg.merapaisa.sync.pairing.PairLink
+import com.kg.merapaisa.sync.pairing.Pairing
 import com.kg.merapaisa.sync.relay.HttpCarrier
 import com.kg.merapaisa.sync.relay.RelayClient
 import com.kg.merapaisa.sync.store.SyncStore
@@ -34,6 +37,7 @@ class SyncGraph private constructor(private val context: Context) {
     val engine = SyncEngine(
         book = store,
         dao = db.syncDao(),
+        people = db.personDao(),
         keys = KeyVault(context),
         notifier = WidgetLedgerNotifier(context),
         alone = { SyncWorker.stop(context) },
@@ -66,18 +70,29 @@ class SyncGraph private constructor(private val context: Context) {
         scope.launch { if (sync() != Ending.Nobody) SyncWorker.everyHour(context) }
     }
 
-    suspend fun sync(ifWaiting: Boolean = false): Ending {
-        val ending = try {
-            engine.run(ifWaiting)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // The ledger works without any of this, so a fault here must never close the app on someone.
-            Log.e("MeraPaisa", "A turn with the relay failed", e)
-            Ending.Busy
-        }
-        _lastTurn.value = ending
-        return ending
+    suspend fun sync(ifWaiting: Boolean = false): Ending =
+        guarded({ Ending.Busy }) { engine.run(ifWaiting) }.also { _lastTurn.value = it }
+
+    /** A step of connecting with someone. From the first one on, this phone also looks every hour. */
+    suspend fun <T> pair(step: suspend Pairing.(Device) -> T): Stepped<T> {
+        val stepped = guarded<Stepped<T>>({ Stepped.No(Ending.Busy) }) { engine.pair(step) }
+        if (engine.isNeeded()) SyncWorker.everyHour(context)
+        return stepped
+    }
+
+    /** What became of a QR or a link, for a screen that waits for it. */
+    suspend fun look(): Ending = guarded({ Ending.Busy }) { engine.look() }
+
+    suspend fun linkOf(inviteId: String): PairLink? = guarded({ null }) { engine.linkOf(inviteId) }
+
+    /** The ledger works without any of this, so a fault here must never close the app on someone. */
+    private inline fun <T> guarded(instead: () -> T, work: () -> T): T = try {
+        work()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e("MeraPaisa", "A turn with the relay failed", e)
+        instead()
     }
 
     companion object {

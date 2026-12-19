@@ -341,5 +341,12 @@ val Side.toSend: List<Outgoing> get() = outbox.filter { it.number > 0 }.sortedBy
 
 val Side.hasToSend: Boolean get() = outbox.any { it.number > 0 || canGo(it) }
 
+/**
+ * Connecting again with someone: what was still disputed when the [last] connection ended is disputed in this
+ * one, once the two phones have compared. The rest is in the ledger, and is compared as it is.
+ */
+fun Side.following(last: Side): Side =
+    copy(agreed = Agreed(last.agreed.entries), marks = last.marks, names = last.names, undone = last.undone)
+
 /** The phone holds the key and the other one is let in: the first message on a connection. */
 fun Side.greet(name: String, currency: String, around: Surroundings): Side = send(Op.Hello(name, currency), around)
