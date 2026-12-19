@@ -58,16 +58,25 @@ internal fun matchHistories(
     fun free(entries: List<HistoryEntry>, vararg not: Set<Int>) =
         entries.indices.filter { i -> entries[i].kind == Kind.Plain && not.none { i in it } }
 
+    // In order of time, so that only what was typed near an entry is ever looked at.
     val freeB = free(joiner, takenB, differB, keepB).groupBy { joiner[it].amountMinor }
+        .mapValues { (_, them) -> them.sortedBy { joiner[it].timestamp } }
+    fun near(a: HistoryEntry): List<Int> {
+        val them = freeB[a.amountMinor] ?: return emptyList()
+        val first = them.binarySearch { if (joiner[it].timestamp < a.timestamp - SAME_WITHIN_MS) -1 else 1 }.inv()
+        return them.subList(first, them.size).takeWhile { joiner[it].timestamp <= a.timestamp + SAME_WITHIN_MS }
+    }
+
+    val known = HashMap<String, Set<String>>()
+    fun wordsOf(note: String) = known.getOrPut(note) { words(note) }
     class Candidate(val i: Int, val j: Int, val apart: Long, val words: Int)
     free(inviter, takenA, differA, keepA)
         .flatMap { i ->
-            freeB[inviter[i].amountMinor].orEmpty()
+            near(inviter[i])
                 .map { j -> j to abs(inviter[i].timestamp - joiner[j].timestamp) }
-                .filter { it.second <= SAME_WITHIN_MS }
-                .sortedBy { it.second }
+                .sortedWith(compareBy({ it.second }, { it.first }))
                 .take(NEAREST)
-                .map { (j, apart) -> Candidate(i, j, apart, wordsApart(inviter[i].note, joiner[j].note)) }
+                .map { (j, apart) -> Candidate(i, j, apart, wordsApart(wordsOf(inviter[i].note), wordsOf(joiner[j].note))) }
         }
         .sortedWith(compareBy({ it.apart }, { it.words }, { it.i }, { it.j }))
         .forEach { c ->
@@ -81,11 +90,8 @@ internal fun matchHistories(
 }
 
 /** 0 for the same words, 1 for words in common, 2 for none. */
-private fun wordsApart(a: String, b: String): Int {
-    val one = words(a)
-    val other = words(b)
-    return if (one == other) 0 else if (one.any { it in other }) 1 else 2
-}
+private fun wordsApart(one: Set<String>, other: Set<String>): Int =
+    if (one == other) 0 else if (one.any { it in other }) 1 else 2
 
 private fun words(text: String): Set<String> =
     text.lowercase().split(Regex("[^\\p{L}\\p{M}\\p{N}]+")).filter { it.isNotEmpty() }.toSet()
