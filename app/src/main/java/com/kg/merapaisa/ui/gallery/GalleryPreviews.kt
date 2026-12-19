@@ -61,7 +61,11 @@ import com.kg.merapaisa.sync.Ending
 import com.kg.merapaisa.sync.pairing.InviteState
 import com.kg.merapaisa.ui.connect.BadLink
 import com.kg.merapaisa.ui.connect.ConnectProblem
+import com.kg.merapaisa.sync.rules.Refusal
 import com.kg.merapaisa.ui.connect.ConnectSheet
+import com.kg.merapaisa.ui.connect.FirstConnectionScreen
+import com.kg.merapaisa.ui.connect.FirstConnectionState
+import com.kg.merapaisa.ui.connect.RefusedSheet
 import com.kg.merapaisa.ui.connect.ConnectSheetState
 import com.kg.merapaisa.ui.connect.ConnectStep
 import com.kg.merapaisa.ui.connect.OpenLinkScreen
@@ -594,7 +598,7 @@ fun BackupDoneCase() = Backup(Fixtures.backupDone)
 @Composable
 private fun Connect(step: ConnectStep, entries: Int = 14, asksName: Boolean = false, problem: ConnectProblem? = null) = ConnectSheet(
     state = ConnectSheetState(1, "Asha", entries, if (asksName) "" else "Parth", asksName, step, problem = problem),
-    onYourName = {}, onMake = {}, onSendAgain = {}, onStopShowing = {}, onAnswer = {}, onStopWaiting = {}, onReadOver = {}, onClose = {}
+    onYourName = {}, onMake = {}, onSendAgain = {}, onStopShowing = {}, onAnswer = {}, onStopWaiting = {}, onReadOver = {}, onReview = {}, onClose = {}
 )
 
 @Composable
@@ -602,6 +606,19 @@ private fun OpenLink(state: OpeningState) = OpenLinkScreen(
     state = state, persons = Fixtures.mixedPeople,
     onText = {}, onOpenText = {}, onPerson = {}, onNewName = {}, onYourName = {}, onConnect = {}, onClose = {}
 )
+
+@Composable
+private fun FirstConnection(state: FirstConnectionState) = FirstConnectionScreen(state, onApprove = {}, onDecline = {}, onClose = {})
+
+@Composable
+fun FirstConnectionCase() = FirstConnection(Fixtures.firstConnection)
+
+/** Both lists come to the same, so they may be the same debts. */
+@Composable
+fun FirstConnectionAgreeingCase() = FirstConnection(Fixtures.firstConnectionAgreeing)
+
+@Composable
+fun FirstConnectionNothingLeftCase() = FirstConnection(Fixtures.firstConnection.copy(theirs = emptyList(), yours = emptyList(), matched = 15))
 
 @Composable
 fun ConnectPasteCase() = OpenLink(OpeningState.Pasting())
@@ -735,6 +752,9 @@ val GalleryCases: List<Pair<String, @Composable () -> Unit>> = listOf(
     "backup-review" to { BackupReviewCase() },
     "backup-review-merge" to { BackupReviewMergeCase() },
     "backup-done" to { BackupDoneCase() },
+    "first-connection" to { FirstConnectionCase() },
+    "first-connection-agreeing" to { FirstConnectionAgreeingCase() },
+    "first-connection-nothing-left" to { FirstConnectionNothingLeftCase() },
     "connect-paste" to { ConnectPasteCase() },
     "connect-joining" to { ConnectJoiningCase() },
     "connect-joining-new" to { ConnectJoiningNewCase() },
@@ -878,7 +898,10 @@ val GalleryWindowCases: List<Pair<String, @Composable () -> Unit>> = listOf(
     "sheet-connect-waiting" to { Connect(ConnectStep.Waiting("", sent = true)) },
     "sheet-connect-used" to { Connect(ConnectStep.Over("", InviteState.Used, 0)) },
     "sheet-connect-unanswered" to { Connect(ConnectStep.Over("", InviteState.Unanswered, 0)) },
-    "sheet-connected" to { Connect(ConnectStep.Connected) },
+    "sheet-connected" to { Connect(ConnectStep.Connected(matched = 12, toAnswer = 3, asked = 2)) },
+    "sheet-connected-comparing" to { Connect(ConnectStep.Connected(comparing = true)) },
+    "sheet-connected-nothing-left" to { Connect(ConnectStep.Connected(matched = 12)) },
+    "sheet-refused" to { RefusedSheet(Refusal.OffersWait, "Asha", onClose = {}) },
     "sheet-move-debt" to {
         MoveDebtDialog(
             state = Fixtures.moveDebt,

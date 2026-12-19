@@ -51,6 +51,7 @@ fun ConnectSheet(
     onAnswer: (Boolean) -> Unit,
     onStopWaiting: () -> Unit,
     onReadOver: () -> Unit,
+    onReview: () -> Unit,
     onClose: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -111,9 +112,9 @@ fun ConnectSheet(
                     Title(title)
                     Words(body)
                 }
-                ConnectStep.Connected -> {
+                is ConnectStep.Connected -> {
                     Title("You and $name are connected")
-                    Words("What either of you records about the other now shows on both phones.")
+                    Words(ConnectWords.connected(name, step))
                 }
             }
             state.problem?.let { FootLine(ConnectWords.problem(it, notDone(step, name)), failure = true) }
@@ -141,7 +142,11 @@ fun ConnectSheet(
                 is ConnectStep.Over -> PrimaryAction("Back to your ledger", enabled = true) {
                     scope.launch { sheetState.hide() }.invokeOnCompletion { onReadOver() }
                 }
-                is ConnectStep.Answered, ConnectStep.Connected -> PrimaryAction("Back to your ledger", enabled = true) { close() }
+                is ConnectStep.Connected -> if (step.toAnswer == 0) PrimaryAction("Back to your ledger", enabled = true) { close() } else {
+                    SecondaryAction("Decide later", enabled = true) { close() }
+                    PrimaryAction("Go through them", enabled = true) { scope.launch { sheetState.hide() }.invokeOnCompletion { onReview() } }
+                }
+                is ConnectStep.Answered -> PrimaryAction("Back to your ledger", enabled = true) { close() }
             }
         }
     }

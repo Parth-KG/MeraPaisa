@@ -34,6 +34,16 @@ class SyncGraph private constructor(private val context: Context) {
     private val db = AppDatabase.getDatabase(context)
     val store = SyncStore(db)
 
+    private val _refused = MutableStateFlow<Outcome.Refused?>(null)
+
+    /** The last tap that couldn't be done because of someone connected, until it has been read. */
+    val refused = _refused.asStateFlow()
+
+    /** The app's one way into the ledger. */
+    val gate = Gate(db.personDao(), db.groupDao(), store, tell = { _refused.value = it as? Outcome.Refused })
+
+    fun readRefusal() { _refused.value = null }
+
     val engine = SyncEngine(
         book = store,
         dao = db.syncDao(),

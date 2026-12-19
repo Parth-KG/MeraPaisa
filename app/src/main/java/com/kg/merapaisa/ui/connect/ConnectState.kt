@@ -27,6 +27,7 @@ val ConnectStep.lookEveryMs: Long?
     get() = when (this) {
         is ConnectStep.Qr, is ConnectStep.Waiting, is ConnectStep.Answered -> 3_000L
         is ConnectStep.Sent -> 10_000L
+        is ConnectStep.Connected -> if (comparing) 3_000L else null
         else -> null
     }
 
@@ -54,7 +55,15 @@ sealed interface ConnectStep {
     /** The link you opened came to nothing. */
     data class Over(val inviteId: String, val state: InviteState, val expiresAt: Long) : ConnectStep
 
-    data object Connected : ConnectStep
+    /** Both have said yes. The rest is what has come of the two histories so far. */
+    data class Connected(
+        val comparing: Boolean = false,
+        val matched: Int = 0,
+        /** Theirs, for this person to answer. */
+        val toAnswer: Int = 0,
+        /** This person's, which they are asked about. */
+        val asked: Int = 0
+    ) : ConnectStep
 }
 
 /** Opening a link: pasting it, and saying who it is from. */

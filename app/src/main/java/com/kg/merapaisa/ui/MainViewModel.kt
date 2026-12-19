@@ -53,8 +53,7 @@ import com.kg.merapaisa.network.ExchangeRateApi
 import com.kg.merapaisa.repository.GroupDetail
 import com.kg.merapaisa.repository.GroupRepository
 import com.kg.merapaisa.repository.PersonRepository
-import com.kg.merapaisa.sync.Gate
-import com.kg.merapaisa.sync.store.SyncStore
+import com.kg.merapaisa.sync.SyncGraph
 import com.kg.merapaisa.widget.WidgetLedgerNotifier
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -77,18 +76,18 @@ import kotlinx.coroutines.withContext
  */
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val gate = AppDatabase.getDatabase(application).let { Gate(it.personDao(), it.groupDao(), SyncStore(it)) }
+    private val graph = SyncGraph.get(application)
 
     private val repository = PersonRepository(
         dao = AppDatabase.getDatabase(application).personDao(),
         notifier = WidgetLedgerNotifier(application),
-        gate = gate
+        gate = graph.gate
     )
     private val groupRepository = GroupRepository(
         groupDao = AppDatabase.getDatabase(application).groupDao(),
         personDao = AppDatabase.getDatabase(application).personDao(),
         notifier = WidgetLedgerNotifier(application),
-        gate = gate
+        gate = graph.gate
     )
     private val backupRepository = BackupRepository(
         db = AppDatabase.getDatabase(application),
@@ -1461,6 +1460,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     note = m.note.trim()
                 )
             }
+            // The sheet says why itself.
+            if (result is MoveDebtResult.NotNow) graph.readRefusal()
             _uiState.update { state ->
                 when (result) {
                     is MoveDebtResult.Moved -> state.copy(moveDebt = null, selectedId = null)

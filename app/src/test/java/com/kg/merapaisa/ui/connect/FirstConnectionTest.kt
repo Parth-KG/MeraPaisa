@@ -1,0 +1,126 @@
+package com.kg.merapaisa.ui.connect
+
+import com.kg.merapaisa.sync.rules.Agreed
+import com.kg.merapaisa.sync.rules.By
+import com.kg.merapaisa.sync.rules.Offer
+import com.kg.merapaisa.sync.rules.OfferState
+import com.kg.merapaisa.sync.rules.Refusal
+import com.kg.merapaisa.sync.rules.Row
+import com.kg.merapaisa.sync.rules.Shared
+import com.kg.merapaisa.sync.rules.Side
+import com.kg.merapaisa.sync.rules.Stage
+import com.kg.merapaisa.sync.rules.Version
+import com.kg.merapaisa.sync.wire.Kind
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Calendar
+import java.util.Locale
+
+/** What the one-time review counts up, and what it says. */
+class FirstConnectionTest {
+
+    private fun row(uid: String, amount: Long, at: Long = 1_800_000_000_000, note: String = "Lunch") = Row(uid, amount, at, note)
+
+    private fun both(row: Row) = Shared(row.uid, row.uid, Kind.Plain, By.Nobody, Version(By.Nobody, 1, row))
+
+    private fun state(matched: List<Row> = emptyList(), theirs: List<Row> = emptyList(), yours: List<Row> = emptyList(), answered: List<Row> = emptyList()): FirstConnectionState {
+        val offers = theirs.map { Offer("t-${it.uid}", mine = false, uid = it.uid, row = it) } +
+            yours.map { Offer("y-${it.uid}", mine = true, uid = it.uid, row = it) } +
+            answered.map { Offer("a-${it.uid}", mine = false, uid = it.uid, row = it, state = OfferState.Declined) }
+        val side = Side(
+            "c", 1, inviter = true, stage = Stage.Active, rows = (matched + yours).associateBy { it.uid },
+            agreed = Agreed(matched.associate { it.uid to both(it) }, offers.associateBy { it.id })
+        )
+        return firstConnectionOf(side, "Asha", "INR")
+    }
+
+    @Test
+    fun `the balance is what counts now, and then with all of theirs`() {
+        val state = state(matched = listOf(row("m", 1_000_00)), theirs = listOf(row("a", 450_00), row("b", -200_00)), yours = listOf(row("c", 200_00)))
+        assertEquals(1, state.matched)
+        assertEquals(1_200_00L, state.balanceMinor)
+        assertEquals(1_450_00L, state.balanceAfterMinor)
+        assertEquals("Now Asha owes you ₹1,200. With these 2, Asha owes you ₹1,450.", ReviewWords.balances(state))
+        assertEquals("Approve all 2", ReviewWords.approveAll(state.theirs.size))
+    }
+
+    @Test
+    fun `both lists run from the newest, and what was answered is gone from them`() {
+        val state = state(theirs = listOf(row("old", 1_00, at = 1), row("new", 2_00, at = 2)), answered = listOf(row("no", 5_00, at = 3)))
+        assertEquals(listOf("new", "old"), state.theirs.map { it.row.uid })
+        assertTrue(state.yours.isEmpty())
+    }
+
+    @Test
+    fun `one entry with two amounts is one line, and approving it uses theirs`() {
+        val state = state(theirs = listOf(row("cab", 300_00)), yours = listOf(row("cab", 250_00), row("chai", 20_00)))
+        assertEquals(listOf("chai"), state.yours.map { it.uid })
+        assertEquals("You have ₹250 for this. Approving it uses Asha's ₹300.", ReviewWords.otherAmount("Asha", state.theirs.single(), "INR"))
+        assertEquals(270_00L, state.balanceMinor)
+        assertEquals(320_00L, state.balanceAfterMinor)
+    }
+
+    @Test
+    fun `two lists that come to the same are said to be maybe the same debts`() {
+        assertTrue(state(theirs = listOf(row("a", 700_00)), yours = listOf(row("b", 400_00), row("c", 300_00))).mayBeTheSame)
+        assertFalse(state(theirs = listOf(row("a", 700_00)), yours = listOf(row("b", 400_00))).mayBeTheSame)
+        assertFalse(state(theirs = listOf(row("a", 700_00))).mayBeTheSame)
+        assertFalse(state(theirs = listOf(row("a", 300_00)), yours = listOf(row("a", 250_00), row("b", 300_00))).mayBeTheSame)
+    }
+
+    @Test
+    fun `every way a balance can run is said in words`() {
+        assertEquals("Asha owes you ₹75.50", ReviewWords.standing("Asha", 75_50, "INR"))
+        assertEquals("you owe Asha $40", ReviewWords.standing("Asha", -40_00, "USD"))
+        assertEquals("you and Asha are even", ReviewWords.standing("Asha", 0, "INR"))
+        assertEquals("You owe Asha ₹40.", ReviewWords.balances(state(matched = listOf(row("m", -40_00)))))
+        assertEquals("Now you and Asha are even. With this one, Asha owes you ₹5.", ReviewWords.balances(state(theirs = listOf(row("a", 5_00)))))
+        assertEquals(
+            "Now you and Asha are even. With these 2, that stays the same.",
+            ReviewWords.balances(state(theirs = listOf(row("a", 5_00), row("b", -5_00))))
+        )
+    }
+
+    @Test
+    fun `one and many read differently`() {
+        assertEquals(null, ReviewWords.matched(0))
+        assertEquals("1 entry matches, so it counts once.", ReviewWords.matched(1))
+        assertEquals("12 entries match, so they count once.", ReviewWords.matched(12))
+        assertEquals("Approve it", ReviewWords.approveAll(1))
+        assertEquals("Asha is asked about it. It counts here meanwhile.", ReviewWords.asked("Asha", 1))
+        assertEquals("Asha is asked about them. They count here meanwhile.", ReviewWords.asked("Asha", 2))
+    }
+
+    @Test
+    fun `the sheet says where connecting has got to`() {
+        assertTrue(ConnectWords.connected("Asha", ConnectStep.Connected(comparing = true)).startsWith("The two phones are comparing"))
+        assertEquals(
+            "12 entries match, so they count once. Asha has 3 you don't. You have 1 Asha doesn't, and Asha is asked about it. " +
+                "What either of you records about the other now shows on both phones.",
+            ConnectWords.connected("Asha", ConnectStep.Connected(matched = 12, toAnswer = 3, asked = 1))
+        )
+        assertEquals(
+            "What either of you records about the other now shows on both phones.", ConnectWords.connected("Asha", ConnectStep.Connected())
+        )
+    }
+
+    @Test
+    fun `an entry with no note says which way it went, and its time has the year only when that isn't this one`() {
+        assertEquals("You paid for them", ReviewWords.title(row("a", 5_00, note = " ")))
+        assertEquals("They paid for you", ReviewWords.title(row("a", -5_00, note = "")))
+        fun at(year: Int) = Calendar.getInstance().apply { clear(); set(year, Calendar.DECEMBER, 12, 16, 17) }.timeInMillis
+        assertEquals("12 Dec, 4:17 pm", ReviewWords.time(at(2026), at(2026), Locale.ENGLISH))
+        assertEquals("12 Dec 2025, 4:17 pm", ReviewWords.time(at(2025), at(2026), Locale.ENGLISH))
+    }
+
+    @Test
+    fun `every refusal says why, and that nothing has changed`() {
+        for (why in Refusal.entries) {
+            val (title, body) = whyNot(why, "Asha")
+            assertTrue(title.isNotBlank() && !title.endsWith("."))
+            assertTrue("$why: $body", "Nothing has changed" in body || why == Refusal.Nothing || why == Refusal.NotWhileConnected)
+        }
+    }
+}

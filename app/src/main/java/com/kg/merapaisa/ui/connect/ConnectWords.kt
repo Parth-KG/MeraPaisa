@@ -56,6 +56,16 @@ internal object ConnectWords {
         return Math.round((day(to) - day(from)) / (24 * 60 * 60 * 1000.0)).toInt()
     }
 
+    /** What has come of connecting so far, on both phones. */
+    fun connected(name: String, step: ConnectStep.Connected): String = if (step.comparing)
+        "The two phones are comparing what each of you has. That carries on by itself, as soon as both are online."
+    else listOfNotNull(
+        ReviewWords.matched(step.matched),
+        if (step.toAnswer > 0) "${ReviewWords.theyHave(name, step.toAnswer)}." else null,
+        if (step.asked > 0) "${ReviewWords.youHave(name, step.asked)}, and $name is asked about ${if (step.asked == 1) "it" else "them"}." else null,
+        "What either of you records about the other now shows on both phones."
+    ).joinToString(" ")
+
     /** What became of a link you opened: a title and what to do about it. */
     fun over(state: InviteState, name: String, expiresAt: Long, now: Long): Pair<String, String> = when (state) {
         InviteState.Used -> "This link has been used already" to

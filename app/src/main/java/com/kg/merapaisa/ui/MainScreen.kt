@@ -55,6 +55,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.kg.merapaisa.data.isShareLink
 import com.kg.merapaisa.ui.connect.ConnectSheet
+import com.kg.merapaisa.ui.connect.FirstConnectionScreen
+import com.kg.merapaisa.ui.connect.RefusedSheet
 import com.kg.merapaisa.ui.connect.ConnectViewModel
 import com.kg.merapaisa.ui.connect.OpenLinkScreen
 import com.kg.merapaisa.ui.connect.OpeningState
@@ -122,6 +124,8 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
     val connected by connecting.connected.collectAsState()
     val connectSheet by connecting.sheet.collectAsState()
     val openingLink by connecting.opening.collectAsState()
+    val review by connecting.review.collectAsState()
+    val refused by connecting.refused.collectAsState()
     // Landscape on a phone. The keypad alone is taller than the screen there, so while someone is
     // picked it gets the whole screen and scrolls; it used to be cut off with its keys unreachable.
     // Large type as well: at 1.5x the keypad's Settle up fell below the bottom of the screen.
@@ -256,7 +260,7 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
     // the tabs and Settings from behind a person's history.
     val covered = historyPerson != null || ui.showSettingsDialog || ui.openGroupId != null ||
         ui.split != null || ui.backup != null || ui.import != null || ui.update != null ||
-        ui.walkthrough != null || openingLink != null
+        ui.walkthrough != null || openingLink != null || review != null
 
     Box(modifier = Modifier.fillMaxSize().background(theme.background)) {
         Column(
@@ -516,7 +520,7 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
             // Settings stays open under Backup, Update and Import, which are opened from it, and
             // TalkBack could still reach its controls from behind them, as it once could the ledger.
             val settingsCovered = ui.backup != null || ui.import != null || ui.update != null ||
-                ui.walkthrough != null || openingLink != null
+                ui.walkthrough != null || openingLink != null || review != null
             Box(Modifier.fillMaxSize().then(if (settingsCovered) Modifier.clearAndSetSemantics { } else Modifier)) {
             SettingsScreen(
                 people = activePersons,
@@ -1063,9 +1067,14 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
             onAnswer = connecting::answer,
             onStopWaiting = connecting::stopWaiting,
             onReadOver = connecting::readOver,
+            onReview = { connecting.openReview(sheet.personId) },
             onClose = connecting::closeSheet
         )
     }
+    review?.let {
+        FirstConnectionScreen(it, onApprove = connecting::approve, onDecline = connecting::decline, onClose = connecting::closeReview)
+    }
+    refused?.let { (why, name) -> RefusedSheet(why, name, onClose = connecting::readRefusal) }
     ui.import?.let { incoming ->
         ImportLedgerDialog(
             state = incoming,

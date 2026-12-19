@@ -39,6 +39,10 @@ import com.kg.merapaisa.sync.wire.Tally
 import com.kg.merapaisa.sync.wire.What
 import com.kg.merapaisa.sync.wire.decodeMessage
 import com.kg.merapaisa.sync.wire.encodeMessage
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /**
  * The [Book] in the app's database: the rules' plain data, put together from the tables and written back.
@@ -107,6 +111,12 @@ class SyncStore(private val db: AppDatabase) : Book {
         )
     }
 
+    /** For the screens: everything again, each time any of it changes. Null with nobody connected. */
+    fun watch(): Flow<Phone?> = db.invalidationTracker.createFlow(*WATCHED)
+        .conflate()
+        .map { if (hasAnyone()) transaction { load() } else null }
+        .distinctUntilChanged()
+
     // -----------------------------------------------------------------------------------------
     // Writing
     // -----------------------------------------------------------------------------------------
@@ -173,6 +183,10 @@ class SyncStore(private val db: AppDatabase) : Book {
         }
     }
 }
+
+private val WATCHED = arrayOf(
+    "sync_channels", "sync_entries", "sync_offers", "sync_marks", "sync_undone", "sync_outbox", "sync_aside", "transactions", "retired_uids"
+)
 
 private inline fun <T> List<T>.ifSome(write: (List<T>) -> Unit) { if (isNotEmpty()) write(this) }
 

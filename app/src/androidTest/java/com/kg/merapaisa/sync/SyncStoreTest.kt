@@ -17,9 +17,16 @@ import com.kg.merapaisa.sync.rules.Simulator
 import com.kg.merapaisa.sync.rules.Stage
 import com.kg.merapaisa.sync.rules.Version
 import com.kg.merapaisa.sync.store.Book
+import com.kg.merapaisa.sync.store.ChannelRow
 import com.kg.merapaisa.sync.store.SyncStore
 import com.kg.merapaisa.sync.store.toRow
 import com.kg.merapaisa.sync.wire.Kind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -68,6 +75,37 @@ class SyncStoreTest {
 
     @Test
     fun theyStillAgreeAfterAMonthAwayAnOldBackupOrAComparing() = simulate(trouble = true)
+
+    // --- What the screens watch --------------------------------------------------------------------
+
+    @Test
+    fun theScreensSeeEachChangeAndNothingWithNobodyConnected() = runBlocking {
+        val db = emptyDatabase()
+        val seen = Channel<Phone?>(Channel.UNLIMITED)
+        val watching = launch(Dispatchers.Default) { SyncStore(db).watch().collect { seen.send(it) } }
+        suspend fun until(what: String, check: (Phone?) -> Boolean) {
+            var last: Phone? = null
+            withTimeoutOrNull(10_000) { do last = seen.receive() while (!check(last)) } ?: throw AssertionError("never saw $what, only $last")
+        }
+        try {
+            val home = databaseHome(db, ThisPhone)
+            until("nobody connected") { it == null }
+            home.people.insertPerson(Person(id = 1, name = "Rondu"))
+            home.ledger.recordAmount(1, 500, "Lunch")
+            db.syncDao().insertChannel(channel())
+            until("the connection, with what was recorded before it") { phone -> phone?.sides?.get("r")?.rows?.size == 1 }
+            home.ledger.recordAmount(1, 250, "Cab")
+            until("a new entry") { phone -> phone?.sides?.get("r")?.balanceMinor == 750L }
+        } finally {
+            watching.cancelAndJoin()
+            db.close()
+        }
+    }
+
+    private fun channel() = ChannelRow(
+        channelId = "r", personId = 1, personUid = "", inviter = true, stage = Stage.Pairing.name,
+        peerDeviceId = "", peerSignKey = "", peerName = "", currency = "INR", wrappedKey = "", createdAt = 0
+    )
 
     // --- Killed midway -----------------------------------------------------------------------------
 

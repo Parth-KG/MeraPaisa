@@ -12,6 +12,8 @@ import com.kg.merapaisa.data.initialsOf
 import com.kg.merapaisa.data.normaliseCurrency
 import com.kg.merapaisa.data.typedUpTo
 import com.kg.merapaisa.repository.PersonRepository
+import com.kg.merapaisa.sync.Gate
+import com.kg.merapaisa.sync.Outcome
 import com.kg.merapaisa.sync.Stepped
 import com.kg.merapaisa.sync.SyncGraph
 import com.kg.merapaisa.sync.crypto.deviceIdOf
@@ -22,16 +24,21 @@ import com.kg.merapaisa.sync.pairing.LinkRead
 import com.kg.merapaisa.sync.pairing.PairLink
 import com.kg.merapaisa.sync.pairing.at
 import com.kg.merapaisa.sync.pairing.other
+import com.kg.merapaisa.sync.rules.Side
 import com.kg.merapaisa.sync.rules.Stage
+import com.kg.merapaisa.sync.rules.toAnswer
 import com.kg.merapaisa.sync.store.ChannelRow
 import com.kg.merapaisa.sync.store.InviteRow
+import com.kg.merapaisa.sync.store.NOBODY
 import com.kg.merapaisa.ui.dialogs.hueForName
 import com.kg.merapaisa.widget.WidgetLedgerNotifier
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -45,10 +52,17 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
 
     private val db = AppDatabase.getDatabase(application)
     private val graph = SyncGraph.get(application)
-    private val people = PersonRepository(db.personDao(), WidgetLedgerNotifier(application))
+    private val notifier = WidgetLedgerNotifier(application)
+    private val people = PersonRepository(db.personDao(), notifier)
 
     private val invites = db.syncDao().watchInvites().stateIn(viewModelScope, SharingStarted.Eagerly, null)
     private val channels = db.syncDao().watchChannels().stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** What is shared with each person, and with anyone something is still to be settled with. */
+    val sides = graph.store.watch()
+        .map { phone -> phone?.sides?.values.orEmpty().filter { it.personId != NOBODY }.associateBy { it.personId } }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     /** Everyone connected, for their menus. */
     val connected = channels.map { rows -> rows.orEmpty().filter { it.isOn }.mapNotNull { it.personId }.toSet() }
@@ -62,11 +76,11 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
 
     private val open = MutableStateFlow<Open?>(null)
 
-    val sheet = combine(open, invites, channels) { open, invites, channels ->
+    val sheet = combine(open, invites, channels, sides) { open, invites, channels, sides ->
         open?.let {
             ConnectSheetState(
                 it.personId, it.name, it.entryCount, it.yourName, it.asksName,
-                stepFor(it, invites.orEmpty().lastOrNull { row -> row.personId == it.personId && row.at != InviteState.Dropping }, channels.orEmpty()),
+                stepFor(it, invites.orEmpty().lastOrNull { row -> row.personId == it.personId && row.at != InviteState.Dropping }, channels.orEmpty(), sides[it.personId]),
                 it.busy, it.problem
             )
         }
@@ -88,8 +102,8 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun stepFor(open: Open, row: InviteRow?, channels: List<ChannelRow>): ConnectStep = when (row?.at) {
-        null -> if (channels.any { it.personId == open.personId && it.isOn }) ConnectStep.Connected else ConnectStep.Start
+    private fun stepFor(open: Open, row: InviteRow?, channels: List<ChannelRow>, side: Side?): ConnectStep = when (row?.at) {
+        null -> if (channels.any { it.personId == open.personId && it.isOn }) connected(side) else ConnectStep.Start
         InviteState.Open ->
             if (row.kind == InviteKind.Qr.code) ConnectStep.Qr(row.inviteId, open.link?.takeIf { it.inviteId == row.inviteId }?.write(BuildConfig.PAIR_LINK))
             else ConnectStep.Sent(row.inviteId, row.expiresAt)
@@ -101,6 +115,14 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
         InviteState.Dropping -> ConnectStep.Start
         InviteState.Used, InviteState.Late, InviteState.Declined, InviteState.Unanswered, InviteState.Cancelled, InviteState.TooMany ->
             ConnectStep.Over(row.inviteId, row.at, row.expiresAt)
+    }
+
+    private fun connected(side: Side?): ConnectStep.Connected = when {
+        side == null || side.stage != Stage.Active -> ConnectStep.Connected(comparing = true)
+        else -> ConnectStep.Connected(
+            matched = side.shown.entries.values.count { it.counting != null },
+            toAnswer = side.toAnswer().size, asked = side.shown.offers.values.count { it.open && it.mine }
+        )
     }
 
     // --- The sheet -----------------------------------------------------------------------------
@@ -211,10 +233,45 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
     /** Runs while a sheet waits for the other phone: every few seconds with a QR on screen, less often with a link sent. */
     suspend fun keepLooking(everyMs: Long) {
         while (true) {
-            graph.look()
+            if (sheet.value?.step is ConnectStep.Connected) graph.sync() else graph.look()
             delay(everyMs)
         }
     }
+
+    // --- The two histories ---------------------------------------------------------------------
+
+    private val reviewing = MutableStateFlow<Long?>(null)
+
+    val review = combine(reviewing, sides, people.personsWithBalances()) { id, sides, persons ->
+        val person = persons.firstOrNull { it.id == id } ?: return@combine null
+        sides[id]?.takeIf { it.connected && it.stage == Stage.Active }?.let { firstConnectionOf(it, person.name, normaliseCurrency(person.currency)) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    fun openReview(personId: Long) {
+        open.value = null
+        reviewing.value = personId
+    }
+
+    fun closeReview() { reviewing.value = null }
+
+    fun approve(offers: Set<String>) = answering { approve(it, offers) }
+
+    fun decline(offers: Set<String>) = answering { decline(it, offers) }
+
+    private fun answering(step: suspend Gate.(Long) -> Outcome) {
+        val personId = reviewing.value ?: return
+        viewModelScope.launch {
+            graph.gate.step(personId)
+            notifier.onLedgerChanged()
+        }
+    }
+
+    /** Why the last tap wrote nothing, and whom that is about. */
+    val refused = combine(graph.refused, people.personsWithBalances()) { refused, persons ->
+        refused?.let { it.why to (persons.firstOrNull { person -> person.id == it.personId }?.name ?: "them") }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    fun readRefusal() = graph.readRefusal()
 
     // --- Opening a link ------------------------------------------------------------------------
 
