@@ -343,6 +343,9 @@ sealed interface UpdateFlowState {
  * [rates] are today's rates from [currency], by the currency they go to, asked for once each and
  * kept while the sheet is open (v3.9.0). What the sheet says both people end up at, and what is
  * written, both come from the one kept here, so they can't differ.
+ *
+ * [says] is what was typed for someone connected to read about it, by person, where it isn't what your own
+ * history will say (v4.0.0).
  */
 data class MoveDebtFlowState(
     val fromPersonId: Long,
@@ -352,6 +355,7 @@ data class MoveDebtFlowState(
     val youOwe: Boolean = false,
     val amount: String = "",
     val toPersonId: Long? = null,
+    val toName: String = "",
     /** The currency whoever was picked is kept in. */
     val toCurrency: String? = null,
     val rates: Map<String, Double> = emptyMap(),
@@ -359,6 +363,7 @@ data class MoveDebtFlowState(
     val askingRateFor: String? = null,
     val noRateFor: String? = null,
     val note: String = "",
+    val says: Map<Long, String> = emptyMap(),
     val busy: Boolean = false,
     /** Set when the attempt was refused, so the sheet can say why without closing. */
     val problem: String? = null
@@ -383,9 +388,34 @@ data class MoveDebtFlowState(
     val canMove: Boolean
         get() = !busy && toPersonId != null && (amountMinor ?: 0L) > 0L && (convertedMinor ?: 0L) > 0L
 
+    private val conversion: String?
+        get() = if (!converting) null else convertedMinor?.let { com.kg.merapaisa.data.moveConversion(amountMinor!!, currency, it, toCurrency!!) }
+
+    /**
+     * What each person in the move who is connected will read: what was typed for them, or else what your own
+     * history will say. Nobody until it is known what that says.
+     */
+    fun seen(connected: Set<Long>): Map<Long, String> {
+        val to = toPersonId ?: return emptyMap()
+        if (converting && (convertedMinor ?: 0L) <= 0L) return emptyMap()
+        val notes = com.kg.merapaisa.data.moveNotes(fromName, toName, conversion, note.trim())
+        return listOf(fromPersonId to notes.from, to to notes.onto).filter { (id, _) -> id in connected }
+            .associate { (id, words) -> id to (says[id] ?: words) }
+    }
+
+    /** The same as it is sent. Cleared, it says only that something was moved, and never falls back to what was cleared. */
+    fun told(connected: Set<Long>): Map<Long, String> = seen(connected).mapValues { (_, words) -> words.trim().ifEmpty { MOVED } }
+
+    /** Another amount. Words typed for someone go only if they give the figure it was converted to, which is no longer right. */
+    fun withAmount(typed: String): MoveDebtFlowState = copy(amount = typed, problem = null, says = says.without(conversion))
+
+    private fun Map<Long, String>.without(gone: String?) = if (gone.isNullOrEmpty()) this else filterValues { !it.contains(gone, ignoreCase = true) }
+
     /** With somebody picked, asking for their currency's rate if it is needed and not yet known. */
-    fun picking(personId: Long, personCurrency: String): MoveDebtFlowState {
-        val picked = copy(toPersonId = personId, toCurrency = personCurrency, problem = null)
+    fun picking(personId: Long, personCurrency: String, name: String = ""): MoveDebtFlowState {
+        // What was typed for the one picked before goes, and so does anything that names them.
+        val kept = if (personId == toPersonId) says else says.without(conversion).without(toName).filterKeys { it == fromPersonId }
+        val picked = copy(toPersonId = personId, toName = name, toCurrency = personCurrency, says = kept, problem = null)
         val needed = picked.converting && personCurrency !in rates && noRateFor != personCurrency
         return if (needed) picked.copy(askingRateFor = personCurrency) else picked
     }
@@ -400,4 +430,9 @@ data class MoveDebtFlowState(
         askingRateFor = askingRateFor.takeIf { it != to },
         noRateFor = if (rate == null) to else noRateFor.takeIf { it != to }
     )
+
+    companion object {
+        /** What someone reads about a move that nothing more is said about. */
+        const val MOVED = "Moved"
+    }
 }

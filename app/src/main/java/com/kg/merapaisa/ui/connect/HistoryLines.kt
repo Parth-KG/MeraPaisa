@@ -58,7 +58,9 @@ data class HistoryLine(
     /** Why it can't be changed or deleted, where it can't. */
     val stays: Refusal? = null,
     /** What "Fix it" opens, which isn't always what counts meanwhile. */
-    val toFix: Transaction? = null
+    val toFix: Transaction? = null,
+    /** A move they read other words about, so a new note here is only for this phone. */
+    val noteStays: Boolean = false
 )
 
 /** What stands above a history, with the button that answers it. */
@@ -143,6 +145,7 @@ private class Standing(val person: PersonWithBalance, val phone: Phone, val endi
             entry = shown, counts = counts, disputed = entry.open, byThem = entry.maker == By.Them, both = !ended,
             status = listOfNotNull(status, if (ended && entry.open) NOT_CONNECTED else null, goes(entry.uid)).joinToString(" ").ifEmpty { null },
             actions = actions, disputes = if (settled && counts) disputes(entry) else emptyList(),
+            noteStays = entry.maker == By.Me && entry.kind == Kind.Move && entry.now.words != shown.note,
             toFix = if (actions.any { it.step == Step.Fix }) entry.now.row?.toTransaction(person.id) else null
         )
     }

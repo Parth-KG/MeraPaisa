@@ -67,7 +67,7 @@ enum class EntryField { Amount, Note }
  *
  * For someone connected (v4.0.0): [fixing] puts right an entry of yours that [name] disputes, so there is
  * nothing to delete here, and it says when it counts again. [theirMove] is half of a move they made, where
- * only your own note can change. [disputes] is what can be disputed about the entry.
+ * only your own note can change. With [noteStays] they read other words for the move. [disputes] is what can be disputed about the entry.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,6 +83,7 @@ internal fun EditEntrySheet(
     name: String = "",
     fixing: Boolean = false,
     theirMove: Boolean = false,
+    noteStays: Boolean = false,
     disputes: List<LineAction> = emptyList(),
     onDispute: (LineAction) -> Unit = {}
 ) {
@@ -165,7 +166,8 @@ internal fun EditEntrySheet(
                         when {
                             theirMove -> "This is half of $name's move, so only $name can change or delete it. The note is yours to change, on this phone only."
                             fixing -> "A move's amount can't be changed. Withdraw the move and make it again."
-                            else -> "A move's amount can't be changed. Delete the move and make it again."
+                            else -> "A move's amount can't be changed. Delete the move and make it again." +
+                                if (noteStays) " $name reads other words about it, so a new note is for you alone." else ""
                         },
                         style = MeraPaisaType.label,
                         color = theme.textSecondary

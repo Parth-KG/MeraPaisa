@@ -518,6 +518,9 @@ object Fixtures {
         toCurrency = "INR"
     )
 
+    /** Both connected, and one of them told less than your own history says. */
+    val moveSeenBy = moveDebt.copy(toName = asha.name, note = "Asha covered dinner", says = mapOf(asha.id to "For dinner"))
+
     /** More than you owe, onto someone who owes you less than that: both turn. */
     val moveWhatYouOweFlip = moveWhatYouOwe.copy(amount = "1500")
 

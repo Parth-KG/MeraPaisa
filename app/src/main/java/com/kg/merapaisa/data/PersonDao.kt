@@ -202,7 +202,7 @@ interface PersonDao {
         val direction = if (youOwe) -1L else 1L
 
         val at = System.currentTimeMillis()
-        val detail = (conversion?.let { ", $it" } ?: "") + (if (note.isBlank()) "" else ": $note")
+        val notes = moveNotes(fromName, toName, conversion, note)
         // The half the debt leaves names the move, and both halves carry it.
         val moveId = newEntryUid()
         insertTransactions(
@@ -211,7 +211,7 @@ interface PersonDao {
                     personId = fromPersonId,
                     amountMinor = -fromAmountMinor * direction,
                     timestamp = at,
-                    note = "Moved to $toName$detail",
+                    note = notes.from,
                     uid = moveId,
                     moveId = moveId
                 ),
@@ -219,7 +219,7 @@ interface PersonDao {
                     personId = toPersonId,
                     amountMinor = toAmountMinor * direction,
                     timestamp = at,
-                    note = "Moved from $fromName$detail",
+                    note = notes.onto,
                     moveId = moveId
                 )
             )

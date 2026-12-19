@@ -50,6 +50,7 @@ import com.kg.merapaisa.ui.theme.Spacing
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import com.kg.merapaisa.ui.format.TypedAmountText
+import com.kg.merapaisa.ui.ButtonLabel
 import com.kg.merapaisa.ui.SheetFrame
 import com.kg.merapaisa.ui.FootLine
 import com.kg.merapaisa.ui.SheetFoot
@@ -87,7 +88,10 @@ fun MoveDebtDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     /** Ask again for a rate that didn't come. */
-    onRetryRate: () -> Unit = {}
+    onRetryRate: () -> Unit = {},
+    /** Who reads about it on their own phone, and gets a box here with what they will read (v4.0.0). */
+    connected: Set<Long> = emptySet(),
+    onSaysChange: (Long, String) -> Unit = { _, _ -> }
 ) {
     val theme = LocalAppTheme.current
     val scope = rememberCoroutineScope()
@@ -193,6 +197,8 @@ fun MoveDebtDialog(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.lg)
             )
 
+            SeenBy(state, people, connected, onSaysChange)
+
             // Why the last attempt was refused. It stays on the sheet rather than closing it, so
             // the amount and the person picked are still there to correct.
             state.problem?.let { problem ->
@@ -210,7 +216,19 @@ fun MoveDebtDialog(
             }
         }
 
-        SheetFoot(above = scroll, lead = { MoveLead(state, people, onRetryRate) }) {
+        SheetFoot(above = scroll, lead = {
+            MoveLead(state, people, onRetryRate)
+            // The boxes come after everyone it could go to, so without this a move could be made, and read by
+            // somebody, before they were ever seen here.
+            val seen = state.seen(connected).keys
+            if (seen.isNotEmpty() && scroll.canScrollForward) TextButton(
+                onClick = { scope.launch { scroll.animateScrollTo(scroll.maxValue) } },
+                modifier = Modifier.padding(horizontal = Spacing.xs).heightIn(min = 48.dp)
+            ) {
+                val who = if (seen.size == 2) "they" else people.firstOrNull { it.id == seen.single() }?.name ?: state.fromName
+                ButtonLabel("See what $who will read", color = theme.primary)
+            }
+        }) {
             SecondaryAction("Don't move", enabled = true) {
                 scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() }
             }
@@ -220,6 +238,36 @@ fun MoveDebtDialog(
             PrimaryAction("Move the debt", enabled = state.canMove, onClick = onConfirm)
         }
     }
+}
+
+/**
+ * A box for each person in the move who is connected, with what their phone will say about it. It starts as what
+ * this person's own history will say, which names the other one, and that isn't always for telling.
+ */
+@Composable
+internal fun SeenBy(state: MoveDebtFlowState, people: List<PersonWithBalance>, connected: Set<Long>, onChange: (Long, String) -> Unit) {
+    val seen = state.seen(connected)
+    seen.forEach { (id, words) ->
+        val name = people.firstOrNull { it.id == id }?.name ?: state.fromName
+        Spacer(Modifier.height(Spacing.md))
+        OutlinedTextField(
+            value = words,
+            onValueChange = { onChange(id, com.kg.merapaisa.data.typedUpTo(it.replace('\n', ' '), com.kg.merapaisa.data.MAX_NOTE_CHARS)) },
+            label = { Text("$name will see", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            placeholder = { Text(MoveDebtFlowState.MOVED) },
+            textStyle = MeraPaisaType.body,
+            // All of it, since reading it is the point.
+            maxLines = 4,
+            shape = Shapes.medium,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.lg)
+        )
+    }
+    if (seen.isNotEmpty()) Text(
+        "Change what ${if (seen.size == 1) "they read" else "either of them reads"} if you like. Your own history names everyone as usual.",
+        style = MeraPaisaType.label,
+        color = LocalAppTheme.current.textSecondary,
+        modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm)
+    )
 }
 
 /**
@@ -236,7 +284,7 @@ private fun MoveLead(state: MoveDebtFlowState, people: List<PersonWithBalance>, 
         state.rateMissing -> {
             FootLine(
                 "Couldn't get today's ${state.currency} to ${state.toCurrency} rate, so this can't move " +
-                    "yet. Try again once you're connected.",
+                    "yet. Try again once you're online.",
                 failure = true
             )
             TextButton(

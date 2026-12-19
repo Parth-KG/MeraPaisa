@@ -45,7 +45,11 @@ import com.kg.merapaisa.ui.dialogs.CreateGroupDialog
 import com.kg.merapaisa.ui.dialogs.EditEntrySheet
 import com.kg.merapaisa.ui.dialogs.EditPersonDialog
 import com.kg.merapaisa.ui.dialogs.EntryHistoryContent
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.rememberModalBottomSheetState
+import com.kg.merapaisa.ui.SheetFrame
 import com.kg.merapaisa.ui.dialogs.MoveDebtDialog
+import com.kg.merapaisa.ui.dialogs.SeenBy
 import com.kg.merapaisa.ui.dialogs.ReminderSheet
 import com.kg.merapaisa.ui.dialogs.SettingsScreen
 import com.kg.merapaisa.ui.format.amountString
@@ -546,6 +550,14 @@ private fun deleteQuestion(id: Int): Question {
         .delete(entries.first { it.id == id })
 }
 
+/** The boxes by themselves: on the sheet they come after everyone the debt could go to. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MoveSeenByBoxesCase() = SheetFrame(onDismissRequest = {}, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    val move = Fixtures.moveSeenBy
+    SeenBy(move, Fixtures.mixedPeople, setOf(move.fromPersonId, move.toPersonId!!)) { _, _ -> }
+}
+
 @Composable
 private fun EditSharedCase(uid: String, fixing: Boolean = false) {
     val line = SharedFixtures.disputes.second.lines.single { it.entry.uid == uid }
@@ -985,6 +997,15 @@ val GalleryWindowCases: List<Pair<String, @Composable () -> Unit>> = listOf(
             state = Fixtures.moveDebtNoRate,
             people = Fixtures.mixedPeople,
             onKey = {}, onTargetChange = {}, onNoteChange = {}, onConfirm = {}, onDismiss = {}
+        )
+    },
+    "sheet-move-seen-by-boxes" to { MoveSeenByBoxesCase() },
+    "sheet-move-seen-by" to {
+        MoveDebtDialog(
+            state = Fixtures.moveSeenBy,
+            people = Fixtures.mixedPeople,
+            onKey = {}, onTargetChange = {}, onNoteChange = {}, onConfirm = {}, onDismiss = {},
+            connected = setOf(Fixtures.moveSeenBy.fromPersonId, Fixtures.moveSeenBy.toPersonId!!)
         )
     },
     "sheet-edit-entry" to {

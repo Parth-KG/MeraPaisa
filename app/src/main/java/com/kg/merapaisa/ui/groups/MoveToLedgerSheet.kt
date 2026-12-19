@@ -102,7 +102,7 @@ fun MoveToLedgerSheet(
                 Text(
                     "Couldn't get today's rate for ${missing.map { it.currency }.distinct().joinToString(" or ")}, " +
                         "so ${missing.joinToString(" and ") { it.name }}'s entry can't be worked out. " +
-                        "Nothing moves until it can. Try again once you're connected.",
+                        "Nothing moves until it can. Try again once you're online.",
                     style = MeraPaisaType.body,
                     color = theme.negative,
                     modifier = Modifier.padding(horizontal = Spacing.lg)

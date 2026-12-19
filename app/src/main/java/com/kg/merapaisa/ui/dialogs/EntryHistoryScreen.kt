@@ -303,6 +303,7 @@ fun EntryHistoryContent(
             deleting = words.delete(target, both = line.both),
             name = person.name,
             theirMove = line.stays == Refusal.HalfOfMove,
+            noteStays = line.noteStays,
             disputes = line.disputes,
             onDispute = {
                 editing = null

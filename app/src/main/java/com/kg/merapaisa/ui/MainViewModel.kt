@@ -550,7 +550,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (rate == null) {
                     _conversionError.value =
                         "Couldn't get today's ${snapshot.currency} to $currency rate, so nothing " +
-                        "was saved. Try again once you're connected, or keep the amounts as they " +
+                        "was saved. Try again once you're online, or keep the amounts as they " +
                         "are and only change the currency."
                     return@launch
                 }
@@ -1390,7 +1390,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onMoveDebtKey(key: String) = _uiState.update {
         val m = it.moveDebt ?: return@update it
-        it.copy(moveDebt = m.copy(amount = appendAmountKey(m.amount, key), problem = null))
+        it.copy(moveDebt = m.withAmount(appendAmountKey(m.amount, key)))
     }
 
     /**
@@ -1398,9 +1398,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * rather than when the move is pressed, because the sheet says where both people end up first.
      */
     fun setMoveDebtTarget(personId: Long) {
-        val currency = persons.value.firstOrNull { it.id == personId }?.currency?.let { normaliseCurrency(it) } ?: return
+        val person = persons.value.firstOrNull { it.id == personId } ?: return
+        val currency = normaliseCurrency(person.currency)
         val before = _uiState.value.moveDebt ?: return
-        val picked = before.picking(personId, currency)
+        val picked = before.picking(personId, currency, person.name)
         _uiState.update { it.copy(moveDebt = picked) }
         if (picked.askingRateFor == currency && before.askingRateFor != currency) askMoveRate(picked.currency, currency)
     }
@@ -1427,16 +1428,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         it.copy(moveDebt = it.moveDebt?.copy(note = note))
     }
 
+    /** What someone connected reads about the move, where it isn't what your own history says. */
+    fun setMoveDebtSays(personId: Long, words: String) = _uiState.update {
+        it.copy(moveDebt = it.moveDebt?.let { m -> m.copy(says = m.says + (personId to words)) })
+    }
+
     /**
      * Performs the move, or leaves the sheet open saying why not.
      *
      * [MoveDebtFlowState.busy] is what stops a second tap moving the same money again, now that a
      * move may be for more than the debt. Which way the debt runs is read again inside the database
-     * transaction that writes the move.
+     * transaction that writes the move. [connected] is who reads about it on their own phone, as the sheet had it.
      */
-    fun confirmMoveDebt() {
+    fun confirmMoveDebt(connected: Set<Long> = emptySet()) {
         val m = _uiState.value.moveDebt ?: return
         if (!m.canMove) return
+        val words = m.told(connected)
         _uiState.update { it.copy(moveDebt = m.copy(busy = true, problem = null)) }
 
         viewModelScope.launch {
@@ -1449,7 +1456,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     amountMinor = m.amountMinor!!,
                     convertedMinor = m.convertedMinor!!,
                     youOwe = m.youOwe,
-                    note = m.note.trim()
+                    note = m.note.trim(),
+                    words = words
                 )
             } else {
                 repository.moveDebt(
@@ -1457,7 +1465,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     toPersonId = m.toPersonId!!,
                     amountMinor = m.amountMinor!!,
                     youOwe = m.youOwe,
-                    note = m.note.trim()
+                    note = m.note.trim(),
+                    words = words
                 )
             }
             // The sheet says why itself.

@@ -199,7 +199,7 @@ fun SplitAdjustmentsContent(
                 val convertedAmount = convert(srcAmt, sourceCurrency, p.currency)
                 if (convertedAmount == null) {
                     conversionError = "Couldn't get today's rate for ${p.currency}, so ${p.name}'s " +
-                        "share can't be worked out. Try again once you're connected, or take " +
+                        "share can't be worked out. Try again once you're online, or take " +
                         "${p.name} out of the split."
                     // Left out rather than filled with the unconverted figure: that showed under
                     // the row as "Saved as $1,200", a rupee amount with a dollar sign on it. The

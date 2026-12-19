@@ -1,9 +1,9 @@
 package com.kg.merapaisa.repository
 
-import com.kg.merapaisa.ui.format.amountString
 import com.kg.merapaisa.data.AppliedPayload
 import com.kg.merapaisa.data.ImportOutcome
 import com.kg.merapaisa.data.MoveDebtResult
+import com.kg.merapaisa.data.moveConversion
 import com.kg.merapaisa.data.normaliseCurrency
 import com.kg.merapaisa.data.Person
 import com.kg.merapaisa.data.PersonDao
@@ -181,10 +181,8 @@ class PersonRepository(
         val from = dao.getPersonNow(fromPersonId) ?: return MoveDebtResult.PersonGone
         val to = dao.getPersonNow(toPersonId) ?: return MoveDebtResult.PersonGone
 
-        // Grouped like every other figure in the history: "₹1,50,000", not "₹150000". Both are
-        // the typed sizes, positive whichever way the debt runs.
-        val conversion = "${amountString(amountMinor, from.currency)} as " +
-            "${amountString(convertedMinor, to.currency)} at the day's rate"
+        // Both are the typed sizes, positive whichever way the debt runs.
+        val conversion = moveConversion(amountMinor, from.currency, convertedMinor, to.currency)
         return moved(words) {
             dao.moveDebt(
                 fromPersonId, toPersonId, amountMinor, convertedMinor, from.name, to.name, youOwe, conversion, note

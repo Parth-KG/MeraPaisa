@@ -66,7 +66,7 @@ fun UpdateScreen(
 
         is UpdateFlowState.Unreachable -> Message(
             title = "Couldn't check for updates",
-            text = "${state.reason} Nothing has changed. Try again once you're connected, or " +
+            text = "${state.reason} Nothing has changed. Try again once you're online, or " +
                 "look at the releases page on GitHub yourself.",
             colour = theme.negative,
             backLabel = backLabel,
@@ -219,7 +219,7 @@ fun UpdateScreen(
             Message(
                 title = "The update didn't download",
                 text = "${state.reason} Nothing was installed and nothing changed. Try again " +
-                    "once you're connected, or take the APK from the GitHub releases page.",
+                    "once you're online, or take the APK from the GitHub releases page.",
                 colour = theme.negative,
                 backLabel = backLabel,
                 onClose = onClose

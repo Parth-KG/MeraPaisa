@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kg.merapaisa.LocalAppTheme
 import com.kg.merapaisa.data.Person
@@ -38,6 +39,7 @@ class MoveDebtSheetTest {
         (4L..20L).map { person(it, "Person $it", it * 100_00) }
 
     private var state by mutableStateOf(MoveDebtFlowState(1, "Rondu", "INR", 624_00))
+    private var connected by mutableStateOf(emptySet<Long>())
     private var retries = 0
     private var confirmed = 0
 
@@ -49,7 +51,8 @@ class MoveDebtSheetTest {
                     MoveDebtDialog(
                         state = state, people = people,
                         onKey = {}, onTargetChange = {}, onNoteChange = {},
-                        onConfirm = { confirmed++ }, onDismiss = {}, onRetryRate = { retries++ }
+                        onConfirm = { confirmed++ }, onDismiss = {}, onRetryRate = { retries++ },
+                        connected = connected, onSaysChange = { id, words -> state = state.copy(says = state.says + (id to words)) }
                     )
                 }
             }
@@ -86,11 +89,29 @@ class MoveDebtSheetTest {
     }
 
     @Test
+    fun whoeverIsConnectedGetsABoxWithWhatTheyWillRead() {
+        show()
+        becomes(state.copy(amount = "100", note = "Sasti covered it").picking(2, "INR", "Sasti"))
+        compose.onNodeWithText("Sasti will see").assertDoesNotExist()
+        connected = setOf(2L)
+        compose.waitForIdle()
+        compose.onNodeWithText("Rondu will see").assertDoesNotExist()
+        compose.onNodeWithText("See what Sasti will read").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        compose.onNodeWithText("Sasti will see").assertIsDisplayed()
+        compose.onNodeWithText("See what Sasti will read").assertDoesNotExist()
+        compose.onNodeWithText("Moved from Rondu: Sasti covered it").performTextReplacement("For the cab")
+        compose.waitForIdle()
+        assertEquals(mapOf(2L to "For the cab"), state.told(connected))
+        compose.onNodeWithText("For the cab").assertExists()
+    }
+
+    @Test
     fun noRateHoldsTheMoveAndOffersToTryAgain() {
         show()
         becomes(state.copy(amount = "1000").picking(3, "USD").withRate("USD", null))
         compose.onNodeWithText(
-            "Couldn't get today's INR to USD rate, so this can't move yet. Try again once you're connected."
+            "Couldn't get today's INR to USD rate, so this can't move yet. Try again once you're online."
         ).assertIsDisplayed()
         compose.onNodeWithText("Move the debt").assertIsNotEnabled()
         compose.onNodeWithText("Try again").assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)

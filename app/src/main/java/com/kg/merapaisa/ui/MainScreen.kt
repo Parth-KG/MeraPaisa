@@ -989,9 +989,11 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
             onKey = viewModel::onMoveDebtKey,
             onTargetChange = viewModel::setMoveDebtTarget,
             onNoteChange = viewModel::setMoveDebtNote,
-            onConfirm = viewModel::confirmMoveDebt,
+            onConfirm = { viewModel.confirmMoveDebt(connected) },
             onDismiss = viewModel::closeMoveDebt,
-            onRetryRate = viewModel::retryMoveDebtRate
+            onRetryRate = viewModel::retryMoveDebtRate,
+            connected = connected,
+            onSaysChange = viewModel::setMoveDebtSays
         )
     }
 

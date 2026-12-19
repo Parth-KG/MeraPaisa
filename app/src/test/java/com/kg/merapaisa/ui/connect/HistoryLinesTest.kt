@@ -238,6 +238,17 @@ class HistoryLinesTest : TalkingPhones() {
     }
 
     @Test
+    fun `a move they read other words about keeps its new note here`() {
+        connect("r")
+        connect("s")
+        moves()
+        talk()
+        assertTrue("Sasti was told something else", line("parth", "m2", person = 2).noteStays)
+        assertFalse(line("parth", "m1").noteStays)
+        assertFalse("half of someone else's move says so anyway", line("rondu", "m1").noteStays)
+    }
+
+    @Test
     fun `the half of someone who isn't connected is struck out too`() {
         connect("r")
         change("parth") { copy(ledgers = ledgers + (3L to emptyMap())) }
