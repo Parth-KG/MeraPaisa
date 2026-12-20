@@ -407,6 +407,7 @@ class Simulator(
                 val before = h.phone
                 change(h, "applies $channel ${envelope.seq}", aboutMessage(h, channel, envelope.seq)) { it.receive(channel, envelope.seq, arrived, around) }
                 checkCompared(h, channel, envelope.seq, before, h.phone)
+                checkTold(h, before.sides.getValue(channel), h.phone.sides.getValue(channel), (arrived as? Arrived.Theirs)?.message?.op)
             }
             if (left-- == 0) return
             if (!answer.more || (got.envelopes.lastOrNull()?.seq == got.last)) {
@@ -457,6 +458,19 @@ class Simulator(
         val parts = log.getValue(channel).values.mapNotNull { (who, op) -> (op as? Op.History)?.takeIf { it.start == start }?.let { who to it } }.distinctBy { (who, it) -> who to it.part }
         val (yours, theirs) = parts.partition { it.first == you.name }
         return yours.map { it.second } to theirs.map { it.second.mirrored() as Op.History }
+    }
+
+    /**
+     * Nothing that somebody else did may change what is owed here without a word, and whatever can be disputed there
+     * can be. Where messages were missed, the comparing that follows says what is different.
+     */
+    private fun checkTold(h: Handset, before: Side, after: Side, op: Op?) {
+        val news = newsOf(before, after, op)
+        val changed = op is Op.Change && after.stage == Stage.Active && before.agreed.sumMinor != after.agreed.sumMinor
+        if (changed && news == null && after.personId >= 0) fail("$h isn't told of $op, which took ${before.agreed} to ${after.agreed}")
+        val how = news?.disputes ?: return
+        val asked = h.phone.disputeSeen(news.personId, news.uid, how == Dispute.Entry, news.seq, around)
+        if (asked !is Asked.Ok && after.pending.none { it.mentions(news.uid) }) fail("$h can't dispute $news")
     }
 
     /**

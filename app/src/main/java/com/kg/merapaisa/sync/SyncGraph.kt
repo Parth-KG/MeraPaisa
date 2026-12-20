@@ -2,13 +2,16 @@ package com.kg.merapaisa.sync
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import com.kg.merapaisa.BuildConfig
 import com.kg.merapaisa.data.AppDatabase
+import com.kg.merapaisa.notify.Notifications
 import com.kg.merapaisa.sync.crypto.KeyVault
 import com.kg.merapaisa.sync.pairing.Device
 import com.kg.merapaisa.sync.pairing.PairLink
 import com.kg.merapaisa.sync.pairing.Pairing
+import com.kg.merapaisa.sync.push.FirebaseWaking
 import com.kg.merapaisa.sync.relay.HttpCarrier
 import com.kg.merapaisa.sync.relay.RelayClient
 import com.kg.merapaisa.sync.rules.Refusal
@@ -50,14 +53,22 @@ class SyncGraph private constructor(private val context: Context) {
     /** For a tap that is known to come to nothing before it is tried. */
     fun refuse(personId: Long, why: Refusal) { _refused.value = Outcome.Refused(personId, why) }
 
+    val notifications = Notifications(context, db)
+    val waking = FirebaseWaking(context)
+
     val engine = SyncEngine(
         book = store,
         dao = db.syncDao(),
         people = db.personDao(),
         keys = KeyVault(context),
         notifier = WidgetLedgerNotifier(context),
-        alone = { SyncWorker.stop(context) },
-        relayFor = { RelayClient(it, HttpCarrier(BuildConfig.RELAY, BuildConfig.VERSION_NAME)) }
+        waking = waking,
+        tell = { news -> guarded({}) { notifications.tell(news) } },
+        alone = {
+            SyncWorker.stop(context)
+            waking.stop()
+        },
+        relayFor = { RelayClient(it, HttpCarrier(BuildConfig.RELAY, BuildConfig.VERSION_NAME), wakeId = { waking.id }) }
     )
 
     private val _lastTurn = MutableStateFlow<Ending?>(null)
@@ -65,8 +76,13 @@ class SyncGraph private constructor(private val context: Context) {
     /** How the last turn with the relay ended, for saying why something hasn't gone yet. */
     val lastTurn = _lastTurn.asStateFlow()
 
+    /** When the last turn that got through began, in time since the phone started. Whatever came before that is here. */
+    @Volatile
+    var fetchedAt = 0L
+        private set
+
     /** Outlives the screens: what is being sent goes on when the app is left. */
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /** Sends what is recorded, a moment later, so that a few entries in a row go together. */
     private val sending by lazy {
@@ -83,16 +99,27 @@ class SyncGraph private constructor(private val context: Context) {
     /** The app has come to the front. */
     fun onStart() {
         sending
-        scope.launch { if (sync() != Ending.Nobody) SyncWorker.everyHour(context) }
+        scope.launch { if (sync() != Ending.Nobody) stayInTouch() }
     }
 
-    suspend fun sync(ifWaiting: Boolean = false): Ending =
-        guarded({ Ending.Busy }) { engine.run(ifWaiting) }.also { _lastTurn.value = it }
+    /** With the app closed: this phone can be woken from here on, and looks for itself now and then. */
+    private fun stayInTouch() {
+        waking.start()
+        SyncWorker.nowAndThen(context, canBeWoken = waking.id != null)
+    }
 
-    /** A step of connecting with someone. From the first one on, this phone also looks every hour. */
+    suspend fun sync(ifWaiting: Boolean = false): Ending {
+        val began = SystemClock.elapsedRealtime()
+        return guarded({ Ending.Busy }) { engine.run(ifWaiting) }.also {
+            _lastTurn.value = it
+            if (it == Ending.CaughtUp && !ifWaiting) fetchedAt = began
+        }
+    }
+
+    /** A step of connecting with someone. From the first one on, this phone stays in touch. */
     suspend fun <T> pair(step: suspend Pairing.(Device) -> T): Stepped<T> {
         val stepped = guarded<Stepped<T>>({ Stepped.No(Ending.Busy) }) { engine.pair(step) }
-        if (engine.isNeeded()) SyncWorker.everyHour(context)
+        if (engine.isNeeded()) stayInTouch()
         return stepped
     }
 

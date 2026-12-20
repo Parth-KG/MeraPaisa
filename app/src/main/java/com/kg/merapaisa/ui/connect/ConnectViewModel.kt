@@ -123,7 +123,7 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
             side?.leaving == true -> ConnectStep.Leaving
             !isConnected(open.personId, channels) -> ConnectStep.Start
             open.again -> ConnectStep.Again
-            else -> connected(side, open.steady)
+            else -> connected(side, open.steady, notify = channels.none { it.personId == open.personId && !it.notify })
         }
         InviteState.Open ->
             if (row.kind == InviteKind.Qr.code) ConnectStep.Qr(row.inviteId, open.link?.takeIf { it.inviteId == row.inviteId }?.write(BuildConfig.PAIR_LINK))
@@ -140,8 +140,8 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
 
     private fun isConnected(personId: Long, channels: List<ChannelRow>) = channels.any { it.personId == personId && it.isOn }
 
-    private fun connected(side: Side?, steady: Boolean): ConnectStep.Connected = when {
-        side == null || side.comparing -> ConnectStep.Connected(comparing = true, steady = steady)
+    private fun connected(side: Side?, steady: Boolean, notify: Boolean): ConnectStep.Connected = when {
+        side == null || side.comparing -> ConnectStep.Connected(comparing = true, steady = steady, notify = notify)
         else -> {
             val shared = side.shown.entries.values
             val closings = shared.mapNotNull { it.closing?.uid }.toSet()
@@ -149,7 +149,8 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
                 matched = shared.count { it.counting != null },
                 compared = side.compared, steady = steady,
                 onlyHere = side.alone.keys.count { it !in closings && !side.isClosed(it) },
-                disputed = shared.count { it.open }, changeDisputed = shared.any { it.dispute == Dispute.Change }, heardAt = side.heardAt
+                disputed = shared.count { it.open }, changeDisputed = shared.any { it.dispute == Dispute.Change }, heardAt = side.heardAt,
+                notify = notify
             )
         }
     }
@@ -284,6 +285,23 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
             delay(everyMs)
         }
     }
+
+    // --- Notifications -------------------------------------------------------------------------
+
+    /** Whose name to ask with, whether this phone may tell of what others record. Null where it needn't be asked. */
+    val asksToNotify = combine(graph.notifications.unasked, connected, people.personsWithBalances(), sheet, _opening) { unasked, connected, persons, sheet, opening ->
+        if (!unasked || sheet != null || opening != null) null else persons.firstOrNull { it.id in connected }?.name
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    fun askedToNotify() = graph.notifications.asked()
+
+    fun notify(on: Boolean) {
+        val personId = open.value?.personId ?: return
+        viewModelScope.launch { db.syncDao().setNotify(personId, on) }
+    }
+
+    /** Whose history or connection is in front. What they do shows there, and needs no notification. */
+    fun reading(personId: Long, on: Boolean) = graph.notifications.reading(personId, on)
 
     // --- Everyone, in Settings ------------------------------------------------------------------
 

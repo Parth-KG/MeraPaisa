@@ -32,6 +32,7 @@ import com.kg.merapaisa.ui.SecondaryAction
 import com.kg.merapaisa.ui.SheetFoot
 import com.kg.merapaisa.ui.SheetFrame
 import com.kg.merapaisa.ui.dialogs.ActionRow
+import com.kg.merapaisa.ui.dialogs.SwitchRow
 import com.kg.merapaisa.ui.theme.MeraPaisaType
 import com.kg.merapaisa.ui.theme.Shapes
 import com.kg.merapaisa.ui.theme.Spacing
@@ -55,7 +56,11 @@ fun ConnectSheet(
     onCompare: () -> Unit,
     onAgain: () -> Unit,
     onRemove: () -> Unit,
+    onNotify: (Boolean) -> Unit,
+    onPhoneSettings: () -> Unit,
     onClose: () -> Unit,
+    /** Off for the whole app in the phone's settings, or never turned on. */
+    notificationsOff: Boolean = false,
     /** Where closing goes, named: Settings when it was opened from there, the ledger otherwise. */
     backLabel: String = "Back to your ledger"
 ) {
@@ -137,6 +142,8 @@ fun ConnectSheet(
                     Words(ConnectWords.connected(name, step, now))
                     if (step.steady) {
                         Gap()
+                        if (notificationsOff) ActionRow("Turn on notifications", "They're off for Mera Paisa in your phone's settings.", onClick = onPhoneSettings)
+                        else SwitchRow("Notifications", ConnectWords.notifiesOf(name), checked = step.notify, enabled = true, onCheckedChange = onNotify)
                         if (!step.comparing) ActionRow("Compare again", ConnectWords.comparesAgain(step.changeDisputed), onClick = onCompare)
                         ActionRow("Connect again", "For when $name has a new phone, or has installed Mera Paisa again.", onClick = onAgain)
                         ActionRow("Remove connection", "You both keep your ledgers as they are.", onClick = onRemove)

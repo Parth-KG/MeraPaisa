@@ -57,6 +57,7 @@ import com.kg.merapaisa.data.PersonWithBalance
 import com.kg.merapaisa.data.Transaction
 import com.kg.merapaisa.ui.DecisionDialog
 import com.kg.merapaisa.ui.MainViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.kg.merapaisa.ui.RowDivider
 import com.kg.merapaisa.ui.TextRowInset
 import com.kg.merapaisa.ui.format.AmountText
@@ -108,6 +109,11 @@ fun EntryHistoryScreen(person: PersonWithBalance, viewModel: MainViewModel, conn
     val ending by connecting.lastTurn.collectAsState()
     val shared = remember(person, entries, phone, ending, people) {
         historyOf(person, entries, phone, ending, people.associate { it.id to it.name }, System.currentTimeMillis())
+    }
+
+    LifecycleResumeEffect(person.id) {
+        connecting.reading(person.id, true)
+        onPauseOrDispose { connecting.reading(person.id, false) }
     }
 
     EntryHistoryContent(

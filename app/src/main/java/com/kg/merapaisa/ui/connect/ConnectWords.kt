@@ -179,4 +179,11 @@ internal object ConnectWords {
         BadLink.SamePhone -> "You're connected already" to
             "This link is from a phone you're connected with. If it's for someone else, they have to send theirs. To start again with the same person, remove the connection first."
     }
+
+    /** What turning notifications on brings. With the app lock on they name nobody. */
+    fun notifies(lockOn: Boolean): String =
+        "Mera Paisa can tell you when someone you're connected with records, changes or disputes an entry." +
+            if (lockOn) " Because your app lock is on, it says only that there's an update, never who it's from or how much." else ""
+
+    fun notifiesOf(name: String) = "When $name records, changes or deletes something. A dispute always reaches you."
 }

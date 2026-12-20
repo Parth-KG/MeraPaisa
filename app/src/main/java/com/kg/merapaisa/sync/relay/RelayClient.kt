@@ -55,14 +55,24 @@ data class InviteSeen(
 class RelayClient(
     private val keys: DeviceKeys,
     private val carrier: Carrier,
+    /** What Firebase calls this phone, where it can be woken. */
+    private val wakeId: () -> String? = { null },
     private val clock: () -> Long = System::currentTimeMillis
 ) {
     /** How far this phone's clock is from the relay's, once the relay has said so. */
     private var drift = 0L
 
     fun register() {
-        ask("POST", "/v1/devices", jsonObject("key" to keys.signingKey.json()), registers = false)
+        val push = wakeId()?.let { listOf("push" to howToWake(it)) }.orEmpty()
+        ask("POST", "/v1/devices", jsonObject("key" to keys.signingKey.json(), *push.toTypedArray()), registers = false)
     }
+
+    /** From now on the relay can wake this phone by [id] when something waits for it. */
+    fun wakeBy(id: String) {
+        ask("PUT", "/v1/devices/me/push", jsonObject("push" to howToWake(id)))
+    }
+
+    private fun howToWake(id: String) = jsonObject("kind" to "fcm".json(), "token" to id.json())
 
     /** Leaves every connection, and the relay forgets this phone. */
     fun unregister() {
@@ -83,10 +93,13 @@ class RelayClient(
 
     fun cancel(id: String): InviteSeen = ask("POST", "/v1/invites/$id/cancel").invite()
 
-    /** The relay numbers them in this order. The numbers come back with [sync], like everyone else's. */
-    fun post(channel: String, messages: List<Posting>) {
+    /**
+     * The relay numbers them in this order. The numbers come back with [sync], like everyone else's. [urgent] is for
+     * something a person did, which gets the other phone out of its sleep.
+     */
+    fun post(channel: String, messages: List<Posting>, urgent: Boolean = false) {
         val envelopes = jsonArray(messages.map { jsonObject("id" to it.id.json(), "body" to it.body.json()) })
-        ask("POST", "/v1/channels/$channel/envelopes", jsonObject("envelopes" to envelopes))
+        ask("POST", "/v1/channels/$channel/envelopes", jsonObject("envelopes" to envelopes, "urgent" to urgent.json()))
     }
 
     fun sync(cursors: Map<String, Long>): SyncAnswer {

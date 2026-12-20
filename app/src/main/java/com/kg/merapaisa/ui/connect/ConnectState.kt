@@ -82,7 +82,9 @@ sealed interface ConnectStep {
         /** Some of those are about a change, which comparing again lets go of. */
         val changeDisputed: Boolean = false,
         /** When something last came from their phone, or 0. */
-        val heardAt: Long = 0
+        val heardAt: Long = 0,
+        /** What they record is told in a notification. */
+        val notify: Boolean = true
     ) : ConnectStep
 }
 

@@ -433,6 +433,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun showHistory(personId: Long?) = _uiState.update { it.copy(historyPersonId = personId) }
 
+    /** A tapped notification is about [personId]. Their history comes to the front, but never over something half typed. */
+    fun openFromNotification(personId: Long) = _uiState.update {
+        val typing = it.showAddExpenseDialog || it.showSettleUp || it.moveToLedger != null
+        it.copy(historyPersonId = personId, showSettingsDialog = false, openGroupId = it.openGroupId.takeIf { typing })
+    }
+
     fun confirmDelete(personId: Long?) = _uiState.update { it.copy(pendingDeleteId = personId) }
 
     fun confirmDeleteGroup(groupId: Long?) = _uiState.update { it.copy(pendingGroupDeleteId = groupId) }

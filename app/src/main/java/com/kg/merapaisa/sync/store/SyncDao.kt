@@ -27,6 +27,10 @@ interface SyncDao {
     @Update
     suspend fun updateChannel(channel: ChannelRow)
 
+    /** Whether what they record is told in a notification. */
+    @Query("UPDATE sync_channels SET notify = :on WHERE personId = :personId")
+    suspend fun setNotify(personId: Long, on: Boolean)
+
     @Query("DELETE FROM sync_channels WHERE channelId = :channelId")
     suspend fun deleteChannel(channelId: String)
 

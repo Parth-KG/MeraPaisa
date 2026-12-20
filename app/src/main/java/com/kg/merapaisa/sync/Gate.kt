@@ -21,6 +21,7 @@ import com.kg.merapaisa.sync.rules.askToCompare
 import com.kg.merapaisa.sync.rules.comparedRead
 import com.kg.merapaisa.sync.rules.delete
 import com.kg.merapaisa.sync.rules.dispute
+import com.kg.merapaisa.sync.rules.disputeSeen
 import com.kg.merapaisa.sync.rules.endRead
 import com.kg.merapaisa.sync.rules.fix
 import com.kg.merapaisa.sync.rules.heardOf
@@ -187,6 +188,9 @@ class Gate(
 
     suspend fun dispute(personId: Long, uid: String, whole: Boolean): Outcome = tap { it.dispute(personId, uid, whole, around) }
 
+    /** Dispute from a notification, about the entry as message [seq] had left it. The notification says what came of it. */
+    suspend fun disputeSeen(personId: Long, uid: String, whole: Boolean, seq: Long): Outcome = quietly { it.disputeSeen(personId, uid, whole, seq, around) }
+
     suspend fun accept(personId: Long, uid: String): Outcome = tap { it.accept(personId, uid, around) }
 
     suspend fun withdraw(personId: Long, uid: String): Outcome = tap { it.withdraw(personId, uid, around) }
@@ -218,11 +222,13 @@ class Gate(
         Asked.Ok(phone.sideOf(personId)?.let { phone.with(it.channelId, step(it)) } ?: phone)
     }
 
-    private suspend fun tap(rule: (Phone) -> Asked): Outcome = book.transaction {
+    private suspend fun tap(rule: (Phone) -> Asked): Outcome = quietly(rule).also(::report)
+
+    private suspend fun quietly(rule: (Phone) -> Asked): Outcome = book.transaction {
         if (!book.hasAnyone()) return@transaction Outcome.Done
         val phone = book.load()
         keep(phone, rule(phone)).also { book.forgetFinished() }
-    }.also(::report)
+    }
 
     // --- The rows ------------------------------------------------------------------------------
 

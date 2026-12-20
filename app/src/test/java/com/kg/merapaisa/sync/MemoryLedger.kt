@@ -303,6 +303,9 @@ private class MemorySyncDao(private val ledger: MemoryLedger) : SyncDao {
             sides = now.sides + (channel.channelId to Side(channel.channelId, channel.personId!!, channel.inviter))
         )
     }
+    override suspend fun setNotify(personId: Long, on: Boolean) {
+        now = now.copy(channels = now.channels.mapValues { (id, it) -> if (now.sides.getValue(id).personId == personId) it.copy(notify = on) else it })
+    }
     override suspend fun updateChannel(channel: ChannelRow) {
         val side = now.sides.getValue(channel.channelId).copy(personId = channel.personId ?: NOBODY)
         now = now.copy(channels = now.channels + (channel.channelId to channel), sides = now.sides + (channel.channelId to side))

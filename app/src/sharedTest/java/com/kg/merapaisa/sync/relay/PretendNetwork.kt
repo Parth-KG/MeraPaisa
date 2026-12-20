@@ -56,7 +56,8 @@ class PretendNetwork(val relay: FakeRelay) : Carrier {
         val who = whoSigned(request, if (registering) body.string("key") else null)
         val id = path.getOrNull(1).orEmpty()
         return when ("${request.method} ${path[0]} ${path.getOrNull(2).orEmpty()}".trim()) {
-            "POST devices" -> jsonObject().also { relay.register(who) }
+            "POST devices" -> jsonObject().also { relay.register(who, body.wakeId()) }
+            "PUT devices push" -> jsonObject().also { relay.wakeBy(who, body.wakeId()) }
             "DELETE devices" -> jsonObject().also { relay.unregister(who) }
             "POST invites" -> relay.invite(who, body.string("id")!!, body.long("seconds")!!.toInt()).json()
             "GET invites" -> relay.look(who, id).json()
@@ -64,13 +65,15 @@ class PretendNetwork(val relay: FakeRelay) : Carrier {
             "POST invites accept" -> relay.accept(who, id).json()
             "POST invites decline" -> relay.decline(who, id).json()
             "POST invites cancel" -> relay.cancel(who, id).json()
-            "POST channels envelopes" -> relay.post(who, id, body.objects("envelopes")!!.map { FakeRelay.Posting(it.string("id")!!, it.string("body")!!) })
+            "POST channels envelopes" -> relay.post(who, id, body.objects("envelopes")!!.map { FakeRelay.Posting(it.string("id")!!, it.string("body")!!) }, body.bool("urgent")!!)
                 .let { numbers -> jsonObject("envelopes" to jsonArray(numbers.map { (id, seq) -> jsonObject("id" to id.json(), "seq" to seq.json()) })) }
             "POST channels leave" -> jsonObject().also { relay.leave(who, id) }
             "POST sync" -> relay.sync(who, (body["cursors"] as JsonObject).fields.mapValues { (it.value as JsonNumber).value }).json()
             else -> throw Refused(404, "no_such_route")
         }
     }
+
+    private fun JsonObject.wakeId(): String? = (this["push"] as? JsonObject)?.let { if (it.string("kind") == "fcm") it.string("token") else null }
 
     private fun whoSigned(request: Request, newKey: String?): String {
         val who = request.headers.getValue("mp-device")

@@ -1,5 +1,6 @@
 package com.kg.merapaisa
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
@@ -42,6 +43,9 @@ class MainActivity : FragmentActivity() {
      */
     private var pendingShareLink by mutableStateOf<String?>(null)
 
+    /** Whose history a tapped notification opens, held back by the app lock in the same way. */
+    private var pendingPerson by mutableStateOf<Long?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // The system splash window covers startup on its own; no artificial delay on top.
         val splash = installSplashScreen()
@@ -62,6 +66,11 @@ class MainActivity : FragmentActivity() {
             savedInstanceState != null -> savedInstanceState.getString(PENDING_LINK_KEY)
             fromHistory -> null
             else -> shareLinkFrom(intent)
+        }
+        pendingPerson = when {
+            savedInstanceState != null -> savedInstanceState.getLong(PERSON, 0).takeIf { it > 0 }
+            fromHistory -> null
+            else -> personFrom(intent)
         }
 
         // Start secure and relax later. The lock setting is read from disk, so for the first
@@ -137,6 +146,13 @@ class MainActivity : FragmentActivity() {
                                 }
                             }
 
+                            LaunchedEffect(pendingPerson) {
+                                pendingPerson?.let { person ->
+                                    pendingPerson = null
+                                    viewModel.openFromNotification(person)
+                                }
+                            }
+
                             MainScreen(viewModel = viewModel, connecting = connecting)
                         }
                     }
@@ -148,6 +164,7 @@ class MainActivity : FragmentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         pendingShareLink?.let { outState.putString(PENDING_LINK_KEY, it) }
+        pendingPerson?.let { outState.putLong(PERSON, it) }
     }
 
     /**
@@ -160,7 +177,11 @@ class MainActivity : FragmentActivity() {
         // Only a link replaces the one waiting. The widget or the launcher icon arrives here too,
         // and clearing it then dropped a link held for the fingerprint without a word.
         shareLinkFrom(intent)?.let { pendingShareLink = it }
+        personFrom(intent)?.let { pendingPerson = it }
     }
+
+    /** Any app can send this, and all it does is open a history, once the ledger is open. */
+    private fun personFrom(intent: Intent?): Long? = intent?.getLongExtra(PERSON, 0)?.takeIf { it > 0 }
 
     /**
      * The link text, or null if this intent is not one. The whole URI is passed on, fragment
@@ -181,7 +202,12 @@ class MainActivity : FragmentActivity() {
         SyncGraph.get(this).onStart()
     }
 
-    private companion object {
-        const val PENDING_LINK_KEY = "pending_share_link"
+    companion object {
+        private const val PENDING_LINK_KEY = "pending_share_link"
+        private const val PERSON = "person"
+
+        /** The app as a notification opens it, at [personId]'s history or where it was. */
+        fun opening(context: Context, personId: Long?): Intent =
+            Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN).apply { if (personId != null) putExtra(PERSON, personId) }
     }
 }

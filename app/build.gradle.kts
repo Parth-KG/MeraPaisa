@@ -1,3 +1,5 @@
+import com.android.build.api.variant.BuildConfigField
+import groovy.json.JsonSlurper
 import java.util.Properties
 
 plugins {
@@ -21,6 +23,25 @@ val keystoreProperties = Properties().apply {
  * released app's, so a test can't reach anyone's ledger.
  */
 val testRelay = "https://relay-dev.merapaisa.workers.dev"
+
+/**
+ * The Firebase project's settings file, as its console gives it. Nothing in it is secret, but it is about one
+ * project, so it stays out of git. An app built without it can't be woken, and looks for what is new by itself.
+ */
+val firebaseSettings = rootProject.file("local-files/google-services.json")
+
+/** What Firebase calls the app [id], as build config fields. All of them are empty where it doesn't know it. */
+fun firebaseFields(id: String): Map<String, String> {
+    val all = if (firebaseSettings.exists()) JsonSlurper().parse(firebaseSettings) as Map<*, *> else emptyMap<String, Any>()
+    fun Any?.at(vararg path: String) = path.fold(this) { it, key -> (it as? Map<*, *>)?.get(key) }
+    val client = (all["client"] as? List<*>).orEmpty().firstOrNull { it.at("client_info", "android_client_info", "package_name") == id }
+    val key = (client.at("api_key") as? List<*>)?.firstOrNull().at("current_key")
+    val found = mapOf(
+        "FIREBASE_APP" to client.at("client_info", "mobilesdk_app_id"), "FIREBASE_KEY" to key,
+        "FIREBASE_PROJECT" to all.at("project_info", "project_id"), "FIREBASE_SENDER" to all.at("project_info", "project_number")
+    )
+    return found.mapValues { (_, value) -> if (found.values.all { it is String }) value as String else "" }
+}
 
 android {
     namespace = "com.kg.merapaisa"
@@ -109,6 +130,22 @@ android {
         // The simulated phones run over memory here and over the real database on a device.
         getByName("test").java.srcDir("src/sharedTest/java")
         getByName("androidTest").java.srcDir("src/sharedTest/java")
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        firebaseFields(variant.applicationId.get()).forEach { (name, value) ->
+            variant.buildConfigFields?.put(name, BuildConfigField("String", "\"$value\"", null))
+        }
+    }
+}
+
+// A signed release that nothing can wake would look right and be quiet.
+if (keystoreProperties.getProperty("storeFile") != null) {
+    val known = firebaseFields("com.kg.merapaisa").getValue("FIREBASE_APP").isNotEmpty()
+    tasks.matching { it.name == "generateReleaseBuildConfig" }.configureEach {
+        doFirst { check(known) { "local-files/google-services.json is missing, or doesn't have com.kg.merapaisa in it" } }
     }
 }
 

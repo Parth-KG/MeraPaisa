@@ -6,6 +6,7 @@ import com.kg.merapaisa.sync.crypto.ChannelBox
 import com.kg.merapaisa.sync.crypto.DeviceKeys
 import com.kg.merapaisa.sync.crypto.Keys
 import com.kg.merapaisa.sync.pairing.Device
+import com.kg.merapaisa.sync.pairing.InviteState
 import com.kg.merapaisa.sync.pairing.PairLink
 import com.kg.merapaisa.sync.pairing.Pairing
 import com.kg.merapaisa.sync.pairing.at
@@ -16,14 +17,17 @@ import com.kg.merapaisa.sync.relay.RelayClient
 import com.kg.merapaisa.sync.relay.RelayRefused
 import com.kg.merapaisa.sync.relay.SyncAnswer
 import com.kg.merapaisa.sync.rules.Arrived
+import com.kg.merapaisa.sync.rules.News
 import com.kg.merapaisa.sync.rules.Phone
 import com.kg.merapaisa.sync.rules.Side
 import com.kg.merapaisa.sync.rules.Stage
 import com.kg.merapaisa.sync.rules.Surroundings
+import com.kg.merapaisa.sync.rules.Told
 import com.kg.merapaisa.sync.rules.caughtUp
 import com.kg.merapaisa.sync.rules.compareIfNeeded
 import com.kg.merapaisa.sync.rules.ended
 import com.kg.merapaisa.sync.rules.hasToSend
+import com.kg.merapaisa.sync.rules.newsOf
 import com.kg.merapaisa.sync.rules.receive
 import com.kg.merapaisa.sync.rules.stamped
 import com.kg.merapaisa.sync.rules.toSend
@@ -34,10 +38,12 @@ import com.kg.merapaisa.sync.store.Book
 import com.kg.merapaisa.sync.store.ChannelRow
 import com.kg.merapaisa.sync.store.SyncDao
 import com.kg.merapaisa.sync.wire.Message
+import com.kg.merapaisa.sync.wire.Op
 import com.kg.merapaisa.sync.wire.Reading
 import com.kg.merapaisa.sync.wire.decodeMessage
 import com.kg.merapaisa.sync.wire.encodeMessage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -70,6 +76,23 @@ sealed interface Stepped<out T> {
     data class No(val why: Ending) : Stepped<Nothing>
 }
 
+/** How the relay can wake this phone when something waits for it there. It is no part of the ledger, so no backup has it. */
+interface Waking {
+    /** What Firebase calls this phone, or null where nothing can wake it. */
+    val id: String?
+
+    /** When the relay was last told of [id], or 0. */
+    val toldAt: Long
+
+    fun told(at: Long)
+
+    object Never : Waking {
+        override val id = null
+        override val toldAt = 0L
+        override fun told(at: Long) = Unit
+    }
+}
+
 /**
  * Sends what waits and fetches what is new, for every connection at once, one turn at a time.
  *
@@ -83,6 +106,9 @@ class SyncEngine(
     private val keys: Keys,
     private val around: Surroundings = ThisPhone,
     private val notifier: LedgerChangeNotifier = LedgerChangeNotifier.None,
+    private val waking: Waking = Waking.Never,
+    /** What the people this phone is connected with have done, at the end of each turn that brought some. */
+    private val tell: suspend (List<News>) -> Unit = {},
     /** The last connection has gone, and the keys with it. */
     private val alone: () -> Unit = {},
     private val relayFor: (DeviceKeys) -> RelayClient
@@ -90,13 +116,14 @@ class SyncEngine(
     private val turn = Mutex()
     private var device: Device? = null
     private val pairing = Pairing(book, dao, people, around)
+    private val news = ArrayList<News>()
 
     /** One turn. With [ifWaiting], only when there is something to send. */
     suspend fun run(ifWaiting: Boolean = false): Ending = withDevice(
         unless = { (live().isEmpty() && !keys.hasKeys()) || (ifWaiting && dao.outboxCount() == 0) }
     ) {
         exchange()
-        if (pairing.look(this)) exchange()
+        if (look(pairing)) exchange()
     }
 
     /**
@@ -127,7 +154,7 @@ class SyncEngine(
     suspend fun isNeeded(): Boolean = live().isNotEmpty() || pairing.isWaiting()
 
     /** Only what became of a QR or a link, for a screen that waits for it. */
-    suspend fun look(): Ending = withDevice(unless = { !pairing.isWaiting() }) { if (pairing.look(this)) exchange() }
+    suspend fun look(): Ending = withDevice(unless = { !pairing.isWaiting() }) { if (look(pairing)) exchange() }
 
     /** Asks the relay for something between two turns, never during one. */
     private suspend fun withDevice(makes: Boolean = false, unless: suspend () -> Boolean, work: suspend Device.() -> Unit): Ending = turn.withLock {
@@ -136,6 +163,7 @@ class SyncEngine(
             val device = device ?: (if (makes) madeKeys() else keys.existing())?.let { Device(it, relayFor(it)) } ?: return@withContext withoutKeys()
             this@SyncEngine.device = device
             try {
+                device.sayHowToWake()
                 device.work()
                 if (live().isEmpty() && !pairing.isWaiting()) device.forget()
                 Ending.CaughtUp
@@ -145,7 +173,31 @@ class SyncEngine(
                 Ending.Offline
             } catch (e: RelayRefused) {
                 Ending.Busy
+            } finally {
+                // It is all in the database, whatever ended the turn.
+                if (news.isNotEmpty()) withContext(NonCancellable) { tell(news.toList().also { news.clear() }) }
             }
+        }
+    }
+
+    /** Now and then again too, in case the relay has lost it. */
+    private fun Device.sayHowToWake() {
+        val id = waking.id ?: return
+        if (around.now - waking.toldAt in 0..SAY_AGAIN_MS) return
+        try {
+            relay.wakeBy(id)
+            waking.told(around.now)
+        } catch (e: RelayRefused) {
+            // It can still fetch. If that is refused too, the turn ends there and says why.
+        }
+    }
+
+    /** True when a connection has come of a QR or a link. Somebody who waits for an answer is news. */
+    private suspend fun Device.look(pairing: Pairing): Boolean {
+        suspend fun asking() = dao.invites().filter { it.at == InviteState.Asking }
+        val before = asking().map { it.inviteId }
+        return pairing.look(this).also {
+            news += asking().filter { it.inviteId !in before }.map { News(it.personId, Told.Asking, uid = it.inviteId) }
         }
     }
 
@@ -231,9 +283,10 @@ class SyncEngine(
         val full = HashSet<String>()
         for ((id, open) in boxes) {
             val side = phone.sides[id] ?: continue
+            val urgent = side.toSend.filter { it.urgent }.map { it.envelopeId }.toSet()
             for (batch in batches(side, open.box)) {
                 try {
-                    relay.post(id, batch)
+                    relay.post(id, batch, urgent = batch.any { it.id in urgent })
                 } catch (e: RelayRefused) {
                     // Closed, or not ours any more: the fetch that comes next says so.
                     if (e.error == "full") full += id else if (e.error != "closed" && e.error != "not_connected") throw e
@@ -271,11 +324,11 @@ class SyncEngine(
             }
             // Only now is it known that nothing between these numbers was deleted before this phone came for it.
             if (!answer.more || got.envelopes.lastOrNull()?.seq == got.last) {
-                change { it.caughtUp(id, got.last, got.closed, around) }
+                hear(id) { it.caughtUp(id, got.last, got.closed, around) }
             }
         }
         for (id in answer.gone) {
-            change { it.caughtUp(id, 0, closed = true, around) }
+            hear(id) { it.caughtUp(id, 0, closed = true, around) }
             over(id)
         }
         return stuck
@@ -294,8 +347,17 @@ class SyncEngine(
                 Reading.Damaged, null -> Arrived.Theirs(null)
             }
         }
-        change { phone -> phone.with(id, phone.sides.getValue(id).updated()).receive(id, envelope.seq, arrived, around) }
+        hear(id, (arrived as? Arrived.Theirs)?.message?.op) { phone ->
+            phone.with(id, phone.sides.getValue(id).updated()).receive(id, envelope.seq, arrived, around)
+        }
         return true
+    }
+
+    /** Applies something that came on this connection, and keeps what there is to tell of it. */
+    private suspend fun hear(id: String, op: Op? = null, rule: (Phone) -> Phone) {
+        var before: Side? = null
+        val after = change { phone -> rule(phone.also { before = it.sides[id] }) }.sides[id]
+        newsOf(before ?: return, after ?: return, op)?.let { news += it }
     }
 
     /** The last phone to leave is what makes the relay delete everything, so this one says so too. */
@@ -339,5 +401,6 @@ class SyncEngine(
         const val MAX_MESSAGES = 32
         const val MAX_POST_CHARS = 131_072
         const val MAX_ROUNDS = 500
+        const val SAY_AGAIN_MS = 30L * 24 * 60 * 60 * 1000
     }
 }

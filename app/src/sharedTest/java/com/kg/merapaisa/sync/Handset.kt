@@ -7,6 +7,7 @@ import com.kg.merapaisa.sync.crypto.newRandomId
 import com.kg.merapaisa.sync.crypto.randomBytes
 import com.kg.merapaisa.sync.relay.PretendNetwork
 import com.kg.merapaisa.sync.relay.RelayClient
+import com.kg.merapaisa.sync.rules.News
 import com.kg.merapaisa.sync.rules.Side
 import com.kg.merapaisa.sync.rules.Surroundings
 import com.kg.merapaisa.sync.rules.greet
@@ -31,7 +32,20 @@ class Handset(
     var clockOff = 0L
     var isAlone = 0
 
-    val engine = SyncEngine(home.book, dao, home.people, keys, around, alone = { isAlone++ }) { RelayClient(it, network) { network.relay.now + clockOff } }
+    /** What its notifications are made of. */
+    val news = ArrayList<News>()
+
+    /** What Firebase calls it. */
+    var wakeId: String? = null
+    private val waking = object : Waking {
+        override val id get() = wakeId
+        override var toldAt = 0L
+        override fun told(at: Long) { toldAt = at }
+    }
+
+    val engine = SyncEngine(home.book, dao, home.people, keys, around, waking = waking, tell = { news += it }, alone = { isAlone++ }) {
+        RelayClient(it, network, { wakeId }) { network.relay.now + clockOff }
+    }
 
     val restoring = Restoring(home.book, dao, home.people, home.groups, around)
     val backups = BackupRepository(home.people, home.groups, connections = restoring) { step -> home.book.transaction(step) }
@@ -66,7 +80,7 @@ fun connect(a: Handset, personOfA: Long, b: Handset, personOfB: Long, network: P
     val invite = newRandomId()
     val channel = newRandomId()
     val secret = randomBytes(32)
-    val relays = listOf(a, b).map { phone -> RelayClient(phone.keys.getOrCreate(), network) { network.relay.now }.also { it.register() } }
+    val relays = listOf(a, b).map { phone -> RelayClient(phone.keys.getOrCreate(), network, clock = { network.relay.now }).also { it.register() } }
     relays[0].invite(invite, 600)
     relays[1].join(invite, channel, "sealed")
     relays[0].accept(invite)

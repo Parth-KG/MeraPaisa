@@ -297,7 +297,7 @@ private fun AddUpiIdRow(onClick: () -> Unit) {
 }
 
 @Composable
-private fun SwitchRow(
+internal fun SwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,

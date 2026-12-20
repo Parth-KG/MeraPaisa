@@ -355,7 +355,7 @@ private fun Phone.about(personId: Long, uid: String, step: (Side, Shared) -> Ask
 }
 
 /** Whether this line would do anything to the entry, as this phone sees it. */
-private fun Side.does(what: What, line: Line): Boolean =
+internal fun Side.does(what: What, line: Line): Boolean =
     shown.apply(Op.Change("", what, cursor, listOf(line)), By.Me, UNNUMBERED, Own()) != null
 
 /** Dispute. Not [whole] is only about what was last done to the entry, and what was there before counts. */
@@ -363,6 +363,19 @@ fun Phone.dispute(personId: Long, uid: String, whole: Boolean, around: Surroundi
     val line = Line.Dispute(uid, whole)
     if (!side.does(What.Dispute, line)) Asked.No(personId, if (entry.dispute == Dispute.None) Refusal.Nothing else Refusal.Disputed)
     else Asked.Ok(changing(side) { act(What.Dispute, listOf(line), around) })
+}
+
+/**
+ * Dispute from a notification, which was about the entry as message [seq] had left it. Anything done to it since is
+ * something this person hasn't been shown.
+ */
+fun Phone.disputeSeen(personId: Long, uid: String, whole: Boolean, seq: Long, around: Surroundings): Asked = about(personId, uid) { side, entry ->
+    when {
+        entry.now.seq != seq -> Asked.No(personId, Refusal.Nothing)
+        entry.dispute != Dispute.None -> Asked.No(personId, Refusal.Disputed)
+        side.pending.any { it.mentions(uid) } -> Asked.No(personId, Refusal.Nothing)
+        else -> dispute(personId, uid, whole, around)
+    }
 }
 
 /** Accepts what this person had disputed, as it is now. */

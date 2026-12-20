@@ -6,6 +6,7 @@ import com.kg.merapaisa.ui.connect.ConnectedPeopleScreen
 import com.kg.merapaisa.ui.connect.ConnectedWords
 import com.kg.merapaisa.ui.connect.NamingScreen
 import com.kg.merapaisa.ui.connect.NamingState
+import com.kg.merapaisa.ui.connect.NotifySheet
 import com.kg.merapaisa.ui.connect.OnPhones
 import com.kg.merapaisa.ui.connect.whyNotClear
 import com.kg.merapaisa.ui.connect.whyNotCurrency
@@ -690,10 +691,10 @@ fun BackupReviewMergeConnectedCase() = Backup(Fixtures.backupReviewMergeConnecte
 fun BackupDoneConnectedCase() = Backup(Fixtures.backupDoneConnected)
 
 @Composable
-private fun Connect(step: ConnectStep, entries: Int = 14, asksName: Boolean = false, problem: ConnectProblem? = null) = ConnectSheet(
+private fun Connect(step: ConnectStep, entries: Int = 14, asksName: Boolean = false, problem: ConnectProblem? = null, off: Boolean = false) = ConnectSheet(
     state = ConnectSheetState(1, "Asha", entries, if (asksName) "" else "Parth", asksName, step, problem = problem),
     onYourName = {}, onMake = {}, onSendAgain = {}, onStopShowing = {}, onAnswer = {}, onStopWaiting = {}, onReadOver = {},
-    onCompare = {}, onAgain = {}, onRemove = {}, onClose = {}
+    onCompare = {}, onAgain = {}, onRemove = {}, onNotify = {}, onPhoneSettings = {}, onClose = {}, notificationsOff = off
 )
 
 @Composable
@@ -1015,6 +1016,10 @@ val GalleryWindowCases: List<Pair<String, @Composable () -> Unit>> = listOf(
     "sheet-connected-comparing" to { Connect(ConnectStep.Connected(comparing = true)) },
     "sheet-connected-nothing-left" to { Connect(ConnectStep.Connected(compared = Compared(matched = 12))) },
     "sheet-connection" to { Connect(Fixtures.connection) },
+    "sheet-connection-quiet" to { Connect(Fixtures.connection.copy(notify = false)) },
+    "sheet-connection-notifications-off" to { Connect(Fixtures.connection, off = true) },
+    "sheet-notify" to { NotifySheet("Asha", lockOn = false, onTurnOn = {}, onClose = {}) },
+    "sheet-notify-locked" to { NotifySheet("Asha", lockOn = true, onTurnOn = {}, onClose = {}) },
     "sheet-connection-comparing" to { Connect(ConnectStep.Connected(comparing = true, steady = true)) },
     "sheet-connect-again" to { Connect(ConnectStep.Again) },
     "sheet-connect-asked-again" to { Connect(ConnectStep.Asked("", "Asha K", again = true)) },

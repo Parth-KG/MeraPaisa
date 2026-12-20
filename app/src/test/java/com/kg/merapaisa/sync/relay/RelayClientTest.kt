@@ -42,6 +42,32 @@ class RelayClientTest {
         askable.forEach { Run(it, HttpCarrier(address, "test"), null, phones).play() }
     }
 
+    @Test
+    fun `a phone says how to wake it, and the relay does when something comes for it`() {
+        val relay = FakeRelay(1_800_000_000_000L)
+        var wakeId: String? = "asha"
+        val network = PretendNetwork(relay)
+        val asha = RelayClient(newKeys(), network, { wakeId }) { relay.now }
+        val you = RelayClient(newKeys(), network, clock = { relay.now })
+        val invite = newRandomId()
+        val channel = newRandomId()
+        asha.register()
+        you.register()
+        asha.invite(invite, 600)
+        you.join(invite, channel, "sealed")
+        assertEquals("somebody wants to connect", listOf("asha" to true), relay.woken)
+        asha.accept(invite)
+        assertEquals("the other one can't be woken yet", 1, relay.woken.size)
+        you.wakeBy("you")
+        asha.post(channel, listOf(Posting(newRandomId(), "sealed")))
+        asha.post(channel, listOf(Posting(newRandomId(), "sealed")), urgent = true)
+        assertEquals(listOf("you" to false, "you" to true), relay.woken.drop(1))
+        wakeId = null
+        asha.register()
+        you.post(channel, listOf(Posting(newRandomId(), "sealed")), urgent = true)
+        assertEquals("it has forgotten her", 3, relay.woken.size)
+    }
+
     private class Run(
         val case: JsonObject,
         val carrier: Carrier,
@@ -55,7 +81,7 @@ class RelayClientTest {
         private fun nameOf(id: String?) = ids.entries.firstOrNull { it.value == id }?.key
         private fun phone(name: String) = phones.getOrPut(name) {
             val keys = newKeys()
-            keys.deviceId to RelayClient(keys, carrier) { relay?.now ?: System.currentTimeMillis() }
+            keys.deviceId to RelayClient(keys, carrier, clock = { relay?.now ?: System.currentTimeMillis() })
         }
 
         fun play() {

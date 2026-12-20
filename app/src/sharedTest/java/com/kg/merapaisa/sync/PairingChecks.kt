@@ -254,7 +254,7 @@ abstract class PairingChecks {
         }
         val keys = thief.keys.getOrCreate()
         val key = base64UrlEncode(randomBytes(32))
-        val client = RelayClient(keys, network) { relay.now }.also { it.register() }
+        val client = RelayClient(keys, network, clock = { relay.now }).also { it.register() }
         val honest = { link: PairLink -> arrayOf("secret" to link.secret, "key" to key, "from" to keys.signingKey, "name" to "Asha", "currency" to "INR") }
         val ways = listOf<(PairLink) -> Unit>(
             { client.join(it.inviteId, newRandomId(), "nonsense") },

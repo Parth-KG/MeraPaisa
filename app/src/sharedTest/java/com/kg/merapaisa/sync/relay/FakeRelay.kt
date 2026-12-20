@@ -16,7 +16,7 @@ class FakeRelay(
     private val maxSyncEnvelopes: Int = 256,
     private val maxSyncSize: Int = 262_144
 ) {
-    private class Device(var lastSeen: Long)
+    private class Device(var lastSeen: Long, var wakeId: String? = null)
     private class Invite(val creator: String, val createdAt: Long, val expiresAt: Long) {
         var state = "open"
         var joiner: String? = null
@@ -61,8 +61,23 @@ class FakeRelay(
         return channels[channel]?.takeIf { it.members[device]?.left == false } ?: throw Refused(403, "not_connected")
     }
 
-    fun register(device: String) {
-        devices.getOrPut(device) { Device(now) }.lastSeen = now
+    /** What was woken, by Firebase's name for it, and whether that was for something a person did. */
+    val woken = ArrayList<Pair<String, Boolean>>()
+
+    fun register(device: String, wakeId: String? = null) {
+        val known = devices.getOrPut(device) { Device(now) }
+        known.lastSeen = now
+        known.wakeId = wakeId
+    }
+
+    fun wakeBy(device: String, wakeId: String?) {
+        known(device)
+        if ((wakeId?.length ?: 0) > 4_096) throw Refused(400, "malformed")
+        devices.getValue(device).wakeId = wakeId
+    }
+
+    private fun wake(device: String?, urgent: Boolean) {
+        devices[device]?.wakeId?.let { woken += it to urgent }
     }
 
     fun unregister(device: String) {
@@ -113,6 +128,7 @@ class FakeRelay(
         invite.joinedAt = now
         invite.channel = channel
         invite.blob = blob
+        wake(invite.creator, urgent = true)
         return InviteSeen("joined")
     }
 
@@ -125,6 +141,7 @@ class FakeRelay(
         channels[channel] = Channel(mapOf(invite.creator to Member(), invite.joiner!! to Member()))
         invite.state = "accepted"
         invite.blob = null
+        wake(invite.joiner, urgent = true)
         return InviteSeen("accepted", channel = channel)
     }
 
@@ -140,7 +157,7 @@ class FakeRelay(
 
     // --- Messages ------------------------------------------------------------------------------
 
-    fun post(device: String, channel: String, envelopes: List<Posting>): Map<String, Long> {
+    fun post(device: String, channel: String, envelopes: List<Posting>, urgent: Boolean = false): Map<String, Long> {
         val into = channelOf(device, channel)
         if (into.closedAt != null) throw Refused(410, "closed")
         if (envelopes.isEmpty() || envelopes.map { it.id }.toSet().size != envelopes.size) throw Refused(400, "malformed")
@@ -150,6 +167,7 @@ class FakeRelay(
         envelopes.filter { e -> into.envelopes.none { it.id == e.id } }.forEach {
             into.envelopes += Stored(into.next++, it.id, device, now, it.body)
         }
+        into.members.filter { (id, member) -> id != device && !member.left }.keys.forEach { wake(it, urgent) }
         val ids = envelopes.map { it.id }.toSet()
         return into.envelopes.filter { it.id in ids }.associate { it.id to it.seq }
     }

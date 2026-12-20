@@ -37,7 +37,8 @@ internal object WhatLeaves {
                 "phone so only their phone can read it, and deleted once their phone has it, or after 30 days at most. A sealed copy " +
                 "can stay in Cloudflare's own backups for up to 7 days after that.",
             "The relay can see that two phones are connected, when they exchange updates, and roughly how big each one is. It never " +
-                "sees names, amounts, notes or currencies."
+                "sees names, amounts, notes or currencies.",
+            "Google's Firebase Cloud Messaging wakes the phone. Google sees that a notification was sent, never what it says."
         ),
         "Messages, backups and exports" to listOf(
             "Reminders, summaries, update links, backups and exports go where you send them, when you send them. Weekly backups, if " +

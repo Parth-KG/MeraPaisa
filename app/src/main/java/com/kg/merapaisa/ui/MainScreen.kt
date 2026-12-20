@@ -1,15 +1,21 @@
 package com.kg.merapaisa.ui
 
+import android.Manifest
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.kg.merapaisa.data.canOfferPayQr
 import com.kg.merapaisa.data.canShowPayQr
 import com.kg.merapaisa.data.normaliseCurrency
 import com.kg.merapaisa.data.upiPayLink
+import com.kg.merapaisa.sync.SyncGraph
 import com.kg.merapaisa.sync.rules.tied
 import com.kg.merapaisa.ui.connect.ConnectedPeopleScreen
 import com.kg.merapaisa.ui.connect.ConnectedWords
 import com.kg.merapaisa.ui.connect.NamingScreen
+import com.kg.merapaisa.ui.connect.NotifySheet
 import com.kg.merapaisa.ui.connect.whyNotCurrency
 import com.kg.merapaisa.ui.dialogs.OwnUpiSheet
 import com.kg.merapaisa.ui.dialogs.WhatLeavesScreen
@@ -261,12 +267,23 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
                     // and amounts on the home screen after the lock went on, until the
                     // next entry.
                     WidgetLedgerNotifier(appContext).onLedgerChanged()
+                    // And what is in the notification shade names people and amounts.
+                    if (on) SyncGraph.get(appContext).notifications.clear()
                 }
             }
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    // In front and unlocked, so whatever was only counted can be read here.
+    val notifications = remember { SyncGraph.get(context).notifications }
+    var notificationsOff by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        notifications.inFront = true
+        notificationsOff = !notifications.areAllowed
+        onPauseOrDispose { notifications.inFront = false }
+    }
+    val askToNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { notificationsOff = !it }
+
     // True while a full screen is laid over the ledger. The ledger stays composed underneath, so
     // its scroll position survives, but TalkBack must not read or reach it: it was still offering
     // the tabs and Settings from behind a person's history.
@@ -274,6 +291,7 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
         ui.split != null || ui.backup != null || ui.import != null || ui.update != null ||
         ui.walkthrough != null || openingLink != null
 
+    Box(modifier = Modifier.fillMaxSize()) {
     // A link opens over whatever screen it found.
     val underLink = ui.import != null || openingLink != null
 
@@ -1106,6 +1124,10 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
             // Only while it is in front of someone, not with the phone in a pocket.
             owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { connecting.keepLooking(lookEveryMs) }
         }
+        LifecycleResumeEffect(sheet.personId) {
+            connecting.reading(sheet.personId, true)
+            onPauseOrDispose { connecting.reading(sheet.personId, false) }
+        }
         val send: (String) -> Unit = { shareText(context, it, "Send the link with") }
         ConnectSheet(
             state = sheet,
@@ -1119,7 +1141,12 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
             onCompare = connecting::compareAgain,
             onAgain = connecting::connectAgain,
             onRemove = { removing = true },
+            onNotify = connecting::notify,
+            onPhoneSettings = {
+                context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+            },
             onClose = connecting::closeSheet,
+            notificationsOff = notificationsOff,
             backLabel = if (ui.showSettingsDialog) "Back to Settings" else "Back to your ledger"
         )
         if (removing) DecisionDialog(
@@ -1131,6 +1158,11 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
             onConfirm = { removing = false; connecting.remove() },
             onDismiss = { removing = false }
         )
+    }
+    val asksToNotify by connecting.asksToNotify.collectAsState()
+    asksToNotify?.takeIf { !covered && ui.firstOpenDone && ui.walkthrough == null && ui.selectedId == null }?.let { name ->
+        val lockOn by SecurityStore.isAppLockEnabled(context).collectAsState(initial = false)
+        NotifySheet(name, lockOn, onTurnOn = { if (Build.VERSION.SDK_INT >= 33) askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS) }, onClose = connecting::askedToNotify)
     }
     refused?.let { (why, name) -> RefusedSheet(why, name, onClose = connecting::readRefusal) }
     ui.import?.let { incoming ->
