@@ -1157,6 +1157,37 @@ class RulesTest : TalkingPhones() {
     }
 
     @Test
+    fun `half of a take-back whose other half goes alone stays, though the move doesn't count`() {
+        for (reversed in listOf(false, true)) with(RulesTest()) {
+            connect("r")
+            change("parth") { copy(ledgers = mapOf(3L to emptyMap())) }
+            fun friend() = phones.getValue("parth").ledgers.getValue(3).keys
+            moves(sasti = 3)
+            talk()
+            // Taken back and deleted before Rondu heard of the take-back.
+            tap("parth") { takeBack(takesBack(clock + 1).map { if (it.personId == 2L) it.copy(personId = 3) else it }, around) }
+            deletesMove(sasti = 3)
+            talk()
+            tap("rondu") { dispute(1, "m1", false, around) }
+            talk()
+            assertEquals(setOf("m2", "t2"), friend())
+            // The take-back is Rondu's as well now, with a turn of its own. Then Rondu lets the move be deleted.
+            adds("parth", "t1")
+            talk()
+            tap("rondu") { accept(1, "m1", around) }
+            talk()
+            assertEquals(setOf("t2"), friend())
+            // The halves don't match any more, so the ledger lets go of Rondu's half of the take-back alone.
+            val t1 = side("parth", "r").rows.getValue("t1")
+            if (reversed) tap("parth") {
+                reverse(1, t1.timestamp, listOf(Written(1, null, row("z", -t1.amountMinor, "Reversed", at = clock + 6)), Written(1, t1, t1.copy(moveId = ""))), around)
+            } else deletes("parth", "t1")
+            talk()
+            assertEquals("reversed: $reversed, the friend's half stays, as it does without a connection", setOf("t2"), friend())
+        }
+    }
+
+    @Test
     fun `a disputed delete that is accepted just as the two connect again goes whole, and leaves what was added since`() {
         for (heard in listOf(true, false)) {
             fun friends(written: List<Written>) = written.map { if (it.personId == 2L) it.copy(personId = 3) else it }

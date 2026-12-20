@@ -241,8 +241,13 @@ private fun Phone.looseHalves(turns: Turns): Map<String, List<Pair<Long, Row>>> 
     val moves = turns.keys.map { moveOf(it) }.toSet()
     val rows = ledgers.flatMap { (person, rows) -> rows.values.map { person to it } } +
         sides.values.flatMap { side -> side.alone.values.map { side.personId to it } }
+    // A half whose other half is gone stands for itself, as it does in the ledger. It went alone, or it was made
+    // something else of, and nothing that becomes of the move reaches it any more.
+    val paired = (rows.map { it.second } + aside.values.map { it.row }).filter { it.moveId in moves }
+        .groupingBy { it.turn() }.eachCount().filterValues { it > 1 }.keys
     val loose = LinkedHashMap<String, MutableList<Pair<Long, Row>>>()
-    rows.filter { (_, row) -> row.moveId in moves }.forEach { half -> turns.goesWith(half.second.turn())?.let { loose.getOrPut(it) { mutableListOf() } += half } }
+    rows.filter { (_, row) -> row.moveId in moves && (row.turn() in turns || row.turn() in paired) }
+        .forEach { half -> turns.goesWith(half.second.turn())?.let { loose.getOrPut(it) { mutableListOf() } += half } }
     return loose
 }
 
