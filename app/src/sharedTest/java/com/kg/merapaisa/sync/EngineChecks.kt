@@ -198,6 +198,23 @@ abstract class EngineChecks {
     }
 
     @Test
+    fun aConnectionThatWaitsForAnUpdateCanStillBeRemoved() {
+        val channel = connected()
+        you.records(ronduHere, 500)
+        everyoneCatchesUp(you, rondu)
+        val secret = you.keys.existing()!!.unwrap(you.home.run { you.dao.channel(channel)!!.wrappedKey }, channel)!!
+        val later = ChannelBox(channel, secret).seal("""{"v":99,"n":50,"t":"dance"}""".toByteArray(), you.keys.existing()!!)!!
+        relay.post(you.keys.existing()!!.deviceId, channel, listOf(FakeRelay.Posting("later-1", later)))
+        everyoneCatchesUp(rondu)
+        assertTrue(rondu.side(youThere).newer)
+        rondu.home.run { rondu.home.gate.remove(youThere) }
+        everyoneCatchesUp(rondu, you)
+        assertNull("it is over, and nothing is left to settle", rondu.home.load().sides[channel])
+        assertEquals(Stage.PeerLeft, you.side(ronduHere).stage)
+        assertEquals(500L to -500L, you.balance(ronduHere) to rondu.balance(youThere))
+    }
+
+    @Test
     fun removingItEndsItOnBothPhonesAndLeavesNothingAnywhere() {
         val channel = connected()
         you.records(ronduHere, 1_500, "Auto")

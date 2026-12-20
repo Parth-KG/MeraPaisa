@@ -281,11 +281,12 @@ class SyncEngine(
         return stuck
     }
 
-    /** False for a message that only a later version of the app can read. It stays where it is, with all after it. */
+    /** False where it waits for a later version of the app, the only one that can read this. It stays where it is, with all after it. */
     private suspend fun apply(id: String, envelope: Envelope, open: Open): Boolean {
         val arrived = if (envelope.body == null) Arrived.Own(envelope.id) else {
             when (val reading = open.box.open(envelope.body, open.peerKey)?.let { decodeMessage(it) }) {
-                Reading.Newer -> {
+                // Someone who is removing the connection has no use for it, and has to get past it to be done.
+                Reading.Newer -> if (book.transaction { book.load() }.sides.getValue(id).leaving) Arrived.Theirs(null) else {
                     change { phone -> phone.with(id, phone.sides.getValue(id).waitForUpdate()) }
                     return false
                 }
