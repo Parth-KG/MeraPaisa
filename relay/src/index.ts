@@ -5,15 +5,16 @@ import * as devices from "./devices";
 import { isRandomId, json, readBody, Refusal } from "./http";
 import * as invites from "./invites";
 import { MAX_POST_REQUEST, MAX_REQUEST } from "./limits";
+import type { Later } from "./wake";
 
 const ABOUT =
   "Mera Paisa's relay is working.\n\n" +
   "It passes sealed messages between phones that are connected in Mera Paisa, and can't read them.\n";
 
-/** One request, at [now]. The tests call this with a clock of their own. */
-export async function handle(request: Request, env: Env, now: number): Promise<Response> {
+/** One request, at [now]. What can wait until the phone has its answer goes to [later]. The tests give both. */
+export async function handle(request: Request, env: Env, now: number, later: Later): Promise<Response> {
   try {
-    return await route(request, env, now);
+    return await route(request, env, now, later);
   } catch (error) {
     if (error instanceof Refusal) return json({ error: error.code, ...error.details }, error.status);
     // The database was busy, or the day's allowance is used up. Either way the phone tries later.
@@ -21,7 +22,7 @@ export async function handle(request: Request, env: Env, now: number): Promise<R
   }
 }
 
-async function route(request: Request, env: Env, now: number): Promise<Response> {
+async function route(request: Request, env: Env, now: number, later: Later): Promise<Response> {
   const { method } = request;
   const path = new URL(request.url).pathname;
   if (method === "GET" && path === "/") return new Response(ABOUT, { headers: { "content-type": "text/plain; charset=utf-8" } });
@@ -49,15 +50,15 @@ async function route(request: Request, env: Env, now: number): Promise<Response>
     case "GET invites :id":
       return json(await invites.look(env, await who(), now, named()));
     case "POST invites :id join":
-      return json(await invites.join(env, await who(), now, named(), body));
+      return json(await invites.join(env, await who(), now, named(), body, later));
     case "POST invites :id accept":
-      return json(await invites.accept(env, await who(), now, named()));
+      return json(await invites.accept(env, await who(), now, named(), later));
     case "POST invites :id decline":
       return json(await invites.decline(env, await who(), now, named()));
     case "POST invites :id cancel":
       return json(await invites.cancel(env, await who(), now, named()));
     case "POST channels :id envelopes":
-      return json(await channels.post(env, await who(named()), now, named(), body));
+      return json(await channels.post(env, await who(named()), now, named(), body, later));
     case "POST channels :id leave":
       return json(await channels.leave(env, await who(named()), now, named()));
     case "POST sync":
@@ -68,6 +69,6 @@ async function route(request: Request, env: Env, now: number): Promise<Response>
 }
 
 export default {
-  fetch: (request, env) => handle(request, env, Date.now()),
+  fetch: (request, env, context) => handle(request, env, Date.now(), (work) => context.waitUntil(work)),
   scheduled: (_event, env) => cleanup(env, Date.now()),
 } satisfies ExportedHandler<Env>;

@@ -10,10 +10,19 @@ the packages in `package.json` build and test it. The Android app doesn't includ
 ## What it can see
 
 - A random-looking id for each phone, and which phones are connected to each other.
-- When messages are sent, and roughly how large each one is.
+- When messages are sent, roughly how large each one is, and whether it is something a person just did.
 - How to wake a phone, and the address a request comes from while it is being answered.
 
-It never sees names, amounts, notes or currencies, how many entries someone has, or who approved what.
+It never sees names, amounts, notes or currencies, how many entries someone has, or who disputed what.
+
+## Waking a phone
+
+A message for a phone that is asleep would wait there until that phone next looks. So the relay asks
+Google's Firebase Cloud Messaging to wake it, after the sender has its answer. Google is given the id
+that Firebase made for that copy of the app, and nothing else: no names, no amounts, not even that
+something was recorded. The phone then fetches its messages from here and opens them itself.
+
+Waking is never tried twice. Where it fails, or where no key is set up, phones find out when they next look.
 
 ## What it keeps, and for how long
 
@@ -23,6 +32,7 @@ It never sees names, amounts, notes or currencies, how many entries someone has,
 | A connection | when both phones have left it, or 30 days after one did |
 | A QR or link | a day after it stops working, or 7 days after someone used it |
 | A phone | when it asks, after 7 days with no connection, or after 180 days without a word |
+| The pass Google gives for an hour of wake-ups | replaced by the next one |
 
 Cloudflare can restore a database to any point in the last 7 days, so a sealed copy can exist for that
 much longer.
@@ -68,6 +78,9 @@ npm run check     # types
 ```
 
 `cases/` holds what the app's tests check too, so the two can't drift apart.
+
+Waking needs the key of a Google service account that may only send messages. It is a secret of the
+worker's, `FCM_KEY`, the whole JSON file as Google gives it. It is never in this folder or in git.
 
 There are two copies, each with a database of its own: `relay-dev` for test builds of the app, and
 `relay` for the released one. `npm run measure` puts a measuring build on `relay-dev`, sends it about

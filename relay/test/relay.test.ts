@@ -4,7 +4,7 @@ import signatures from "../cases/signatures.json";
 import { base32, deviceIdOf, fromBase64url, signedText } from "../src/auth";
 import { handle } from "../src/index";
 import { MAX_BODY, MAX_STORED, MAX_SYNC_ENVELOPES, MINUTE } from "../src/limits";
-import { connect, idOf, pair, Phone, rows, sealed, START } from "./phone";
+import { connect, idOf, noWait, pair, Phone, rows, sealed, START } from "./phone";
 
 describe("who is asking", () => {
   it.each(signatures)("agrees with the app about $method $path", async (v) => {
@@ -23,6 +23,7 @@ describe("who is asking", () => {
         }),
         env,
         Number(v.time),
+        noWait,
       );
     if (v.path !== "/v1/devices") {
       await env.DB.prepare("INSERT INTO devices (id, sign_key, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?3)")
@@ -49,10 +50,10 @@ describe("who is asking", () => {
 
     const signed = await a.request("POST", `/v1/channels/${idOf("c")}/leave`);
     const elsewhere = new Request("https://relay.test/v1/sync", { method: "POST", headers: signed.headers });
-    expect((await handle(elsewhere, env, a.now)).status).toBe(401);
+    expect((await handle(elsewhere, env, a.now, noWait)).status).toBe(401);
     const changed = new Request(signed.url, { method: "POST", headers: signed.headers, body: "{}" });
-    expect((await handle(changed, env, a.now)).status).toBe(401);
-    expect((await handle(signed, env, a.now)).status).toBe(200);
+    expect((await handle(changed, env, a.now, noWait)).status).toBe(401);
+    expect((await handle(signed, env, a.now, noWait)).status).toBe(200);
   });
 
   it("refuses a request with no signature, or a phone it doesn't know", async () => {
@@ -68,7 +69,7 @@ describe("who is asking", () => {
     const [a] = await pair();
     const ask = async (drift: number) => {
       const request = await a.request("POST", "/v1/sync", { cursors: {} });
-      const response = await handle(request, env, a.now + drift);
+      const response = await handle(request, env, a.now + drift, noWait);
       return { status: response.status, body: await response.json() };
     };
     expect((await ask(5 * MINUTE)).status).toBe(200);
@@ -278,7 +279,7 @@ describe("the rest", () => {
   it("says to try later when the database can't answer, and nothing more", async () => {
     const a = await Phone.make();
     const broken = { ...env, DB: { prepare: () => { throw new Error("D1_ERROR: private detail"); } } } as unknown as Env;
-    const response = await handle(await a.request("POST", "/v1/sync", { cursors: {} }), broken, a.now);
+    const response = await handle(await a.request("POST", "/v1/sync", { cursors: {} }), broken, a.now, noWait);
     expect([response.status, await response.json()]).toEqual([503, { error: "try_later" }]);
   });
 });

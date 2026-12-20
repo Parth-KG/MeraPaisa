@@ -10,6 +10,9 @@ export interface Answer {
 
 export const START = 1_800_000_000_000;
 
+/** For tests without a key to send wake-ups with, where nothing is left to do after the answer. */
+export const noWait = () => {};
+
 let registrations = 0;
 
 /** A name as an id: short names stand for 22-character ids. */
@@ -48,7 +51,7 @@ export class Phone {
   }
 
   async send(method: string, path: string, body?: unknown, change?: (headers: Headers) => void): Promise<Answer> {
-    const response = await handle(await this.request(method, path, body, change), env, this.now);
+    const response = await handle(await this.request(method, path, body, change), env, this.now, noWait);
     return { status: response.status, body: await response.json() };
   }
 

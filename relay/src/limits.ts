@@ -30,6 +30,9 @@ export const MAX_STORED = 10 * 1_048_576;
 export const MIN_INVITE_SECONDS = 60;
 export const MAX_INVITE_SECONDS = 24 * 60 * 60;
 
+/** How long Google is waited for, after the phone that sent something has its answer. */
+export const GOOGLE_PATIENCE = 10_000;
+
 /** How long things are kept when nobody comes for them. */
 export const KEEP_ENVELOPES = 30 * DAY;
 export const KEEP_CLOSED_CHANNELS = 30 * DAY;

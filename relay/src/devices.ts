@@ -7,7 +7,7 @@ interface Push {
   token: string | null;
 }
 
-/** How to wake a phone: `{"kind": "fcm", "token": ...}`, or null for one that only fetches. */
+/** How to wake a phone: `{"kind": "fcm", "token": ...}` with its Firebase installation id, or null for one that only fetches. */
 function readPush(value: unknown): Push {
   if (value === undefined || value === null) return { kind: null, token: null };
   if (!isObject(value) || value.kind !== "fcm" || !isText(value.token, 4_096)) throw malformed();

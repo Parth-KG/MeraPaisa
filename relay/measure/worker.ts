@@ -5,9 +5,9 @@ import relay from "../src/index";
  * sender, with a throwaway key made for the run. That is the most work any request will have to do.
  */
 export default {
-  async fetch(request, env: Env & { MEASURE_KEY: string }) {
+  async fetch(request, env: Env & { MEASURE_KEY: string }, context) {
     if (request.headers.get("x-measure") === "sign") await signForGoogle(env.MEASURE_KEY);
-    return relay.fetch(request, env);
+    return relay.fetch(request, env, context);
   },
 } satisfies ExportedHandler<Env & { MEASURE_KEY: string }>;
 

@@ -1,6 +1,7 @@
 import type { Device } from "./auth";
 import { DAY, MAX_CHANNELS, MAX_INVITE_SECONDS, MAX_INVITES_A_DAY, MAX_JOIN_BLOB, MIN_INVITE_SECONDS } from "./limits";
 import { isRandomId, isText, malformed, parseObject, Refusal } from "./http";
+import { type Later, otherOf, wake } from "./wake";
 
 type State = "open" | "joined" | "accepted" | "declined" | "cancelled";
 
@@ -64,7 +65,7 @@ export async function look(env: Env, device: Device, now: number, id: string) {
  * The first phone to join uses the invite up, whatever happens next. One UPDATE decides it, so two
  * phones at the same moment can't both win. The same phone asking again gets the same answer.
  */
-export async function join(env: Env, device: Device, now: number, id: string, body: ArrayBuffer) {
+export async function join(env: Env, device: Device, now: number, id: string, body: ArrayBuffer, later: Later) {
   const { channel, blob } = parseObject(body);
   if (!isRandomId(channel) || !isText(blob, MAX_JOIN_BLOB)) throw malformed();
   await refuseIfFull(env, device);
@@ -74,7 +75,10 @@ export async function join(env: Env, device: Device, now: number, id: string, bo
   )
     .bind(id, device.id, now, channel, blob)
     .run();
-  if (meta.changes > 0) return { state: "joined" };
+  if (meta.changes > 0) {
+    later(wake(env, now, otherOf(env, id, device.id), true));
+    return { state: "joined" };
+  }
 
   const invite = await find(env, id);
   if (!invite) throw new Refusal(404, "no_invite");
@@ -90,7 +94,7 @@ export async function join(env: Env, device: Device, now: number, id: string, bo
  * The joiner chose the channel's id. Were it one that exists, adding members to it would let two
  * strangers into someone's ledger, so the plain INSERT has to fail and take the whole batch with it.
  */
-export async function accept(env: Env, device: Device, now: number, id: string) {
+export async function accept(env: Env, device: Device, now: number, id: string, later: Later) {
   const invite = await mine(env, device, id);
   if (invite.state === "accepted") return { state: "accepted", channel: invite.channel_id };
   if (invite.state !== "joined") throw new Refusal(409, stateAt(invite, now));
@@ -118,7 +122,10 @@ export async function accept(env: Env, device: Device, now: number, id: string) 
     failure = error;
   }
   const after = await mine(env, device, id);
-  if (after.state === "accepted") return { state: "accepted", channel: after.channel_id };
+  if (after.state === "accepted") {
+    later(wake(env, now, otherOf(env, id, device.id), true));
+    return { state: "accepted", channel: after.channel_id };
+  }
   if (after.state !== "joined") throw new Refusal(409, after.state);
   if (await channelExists(env, invite.channel_id!)) throw new Refusal(409, "taken");
   throw failure ?? new Error("accept changed nothing");

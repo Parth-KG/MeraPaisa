@@ -12,15 +12,22 @@ import {
   MAX_SYNC_SIZE,
 } from "./limits";
 import { isObject, isRandomId, isText, malformed, parseObject, Refusal } from "./http";
+import { type Later, othersIn, wake } from "./wake";
 
 interface Envelope {
   id: string;
   body: string;
 }
 
-function readEnvelopes(body: ArrayBuffer): Envelope[] {
-  const { envelopes } = parseObject(body);
-  if (!Array.isArray(envelopes) || envelopes.length === 0) throw malformed();
+interface Post {
+  envelopes: Envelope[];
+  /** A person did something, and the other one should hear of it now. */
+  urgent: boolean;
+}
+
+function readPost(body: ArrayBuffer): Post {
+  const { envelopes, urgent = false } = parseObject(body);
+  if (!Array.isArray(envelopes) || envelopes.length === 0 || typeof urgent !== "boolean") throw malformed();
   if (envelopes.length > MAX_POST_ENVELOPES) throw new Refusal(413, "too_large");
   const seen = new Set<string>();
   let size = 0;
@@ -31,11 +38,11 @@ function readEnvelopes(body: ArrayBuffer): Envelope[] {
     size += item.body.length;
   }
   if (size > MAX_POST_SIZE) throw new Refusal(413, "too_large");
-  return envelopes as Envelope[];
+  return { envelopes: envelopes as Envelope[], urgent };
 }
 
 /**
- * Numbers sealed messages and keeps them for the other phone.
+ * Numbers sealed messages and keeps them for the other phone, which is woken to fetch them.
  *
  * Everything happens in one transaction: the messages take the channel's next numbers, in the order
  * they were sent, with no gaps. One already here keeps the number it has, so a phone that lost the
@@ -44,10 +51,10 @@ function readEnvelopes(body: ArrayBuffer): Envelope[] {
  * The bodies go to the database as one JSON value and are taken apart there. The database client
  * turns bytes into a list of numbers, which takes about forty times as long as passing text.
  */
-export async function post(env: Env, device: Device, now: number, channel: string, body: ArrayBuffer) {
+export async function post(env: Env, device: Device, now: number, channel: string, body: ArrayBuffer, later: Later) {
   if (!device.channel) throw new Refusal(403, "not_connected");
   if (device.channel.closed) throw new Refusal(410, "closed");
-  const envelopes = readEnvelopes(body);
+  const { envelopes, urgent } = readPost(body);
   if (device.sentToday + envelopes.length > MAX_SENT_A_DAY) throw new Refusal(429, "too_many_today");
 
   const ids = JSON.stringify(envelopes.map((e) => e.id));
@@ -82,6 +89,7 @@ export async function post(env: Env, device: Device, now: number, channel: strin
     const open = await env.DB.prepare("SELECT 1 FROM channels WHERE id = ?1 AND closed_at IS NULL").bind(channel).first();
     throw open ? new Refusal(507, "full") : new Refusal(410, "closed");
   }
+  later(wake(env, now, othersIn(env, channel, device.id), urgent));
   return { envelopes: numbered };
 }
 
