@@ -82,7 +82,7 @@ class HistoryLinesTest : TalkingPhones() {
         val (parth, rondu) = line("parth") to line("rondu")
         assertEquals("You dispute this, so it doesn't count.", parth.status)
         assertEquals("Parth disputes this, so it doesn't count.", rondu.status)
-        assertEquals(listOf("Accept"), parth.offers())
+        assertEquals("nothing has been put right, so there is nothing to accept", listOf("Stop disputing"), parth.offers())
         assertEquals(listOf("Fix it", "Withdraw"), rondu.offers())
         assertTrue(listOf(parth, rondu).all { !it.counts && it.disputed && it.disputes.isEmpty() })
         assertEquals("1 disputed", attentionOf(side("parth", "r")))
@@ -92,6 +92,7 @@ class HistoryLinesTest : TalkingPhones() {
         assertEquals("Rondu has fixed this. Accept it and it counts.", line("parth").status)
         assertEquals("You've fixed this. It counts once Parth accepts it.", line("rondu").status)
         assertEquals("the figure is the one to accept", -300L, line("parth").entry.amountMinor)
+        assertEquals(listOf("Accept"), line("parth").offers())
         tap("parth") { accept(1, "a", around) }
         talk()
         assertTrue(listOf("parth", "rondu").all { line(it).counts && !line(it).disputed })
@@ -110,6 +111,7 @@ class HistoryLinesTest : TalkingPhones() {
         tap("parth") { dispute(1, "a", false, around) }
         talk()
         assertEquals("Rondu changed ₹5 to ₹8. You dispute that, so ₹5 counts.", line("parth").status)
+        assertEquals(listOf("Stop disputing"), line("parth").offers())
         assertEquals("You changed ₹5 to ₹8. Parth disputes that, so ₹5 counts.", line("rondu").status)
         assertTrue(line("parth").counts && line("parth").disputed)
         assertEquals("the fix starts from what was disputed", 800L, line("rondu").toFix!!.amountMinor)
@@ -118,7 +120,24 @@ class HistoryLinesTest : TalkingPhones() {
         tap("rondu") { fix(1, "a", row("a", 600), around) }
         talk()
         assertEquals("Rondu changed it again, to ₹6. Until you accept that, ₹5 counts.", line("parth").status)
+        assertEquals(listOf("Accept"), line("parth").offers())
         assertEquals("You changed it again, to ₹6. Until Parth accepts that, ₹5 counts.", line("rondu").status)
+    }
+
+    @Test
+    fun `a dispute ended just as they put the entry right stays, and says why`() {
+        rondusEntry()
+        tap("parth") { dispute(1, "a", true, around) }
+        talk()
+        tap("rondu") { fix(1, "a", row("a", 300), around) }
+        post("rondu", "r")
+        // Parth's phone still shows the old figure.
+        tap("parth") { accept(1, "a", around) }
+        talk()
+        assertEquals(listOf("Your answer about “Lunch” wasn't used, because Rondu had changed it by then. Have another look at it."), history("parth").notices.single().lines)
+        assertEquals("Rondu has fixed this. Accept it and it counts.", line("parth").status)
+        assertEquals(listOf("Accept"), line("parth").offers())
+        assertTrue(listOf("parth", "rondu").none { line(it).counts })
     }
 
     @Test

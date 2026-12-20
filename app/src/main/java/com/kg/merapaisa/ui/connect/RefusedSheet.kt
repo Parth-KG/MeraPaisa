@@ -27,7 +27,7 @@ internal fun whyNot(why: Refusal, name: String): Pair<String, String> = when (wh
     Refusal.Comparing -> "Not just yet" to
         "Your phone and $name's are still comparing what they have, so only new entries can be recorded. Nothing has changed. Try again once that's done."
     Refusal.Disputed -> "This is disputed" to
-        "It has to be settled first: whoever made it can fix it or withdraw it, and the other can accept it. Nothing has changed."
+        "It has to be settled first: whoever made it can fix it or withdraw it, and the other can stop disputing it. Nothing has changed."
     Refusal.HalfOfMove -> "This is half of $name's move" to
         "Only $name can change or delete it. If it's wrong, dispute it. Nothing has changed."
     Refusal.TooLong -> "Too much for one entry" to

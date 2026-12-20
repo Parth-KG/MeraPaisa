@@ -216,7 +216,8 @@ private class Standing(val person: PersonWithBalance, val phone: Phone, val endi
     private fun actions(entry: Shared, counts: Boolean): List<LineAction> {
         fun action(step: Step, label: String) = LineAction(step, entry.uid, label)
         return when {
-            entry.dispute != Dispute.None && entry.fixer == By.Them -> listOf(action(Step.Accept, "Accept"))
+            // The same step, but until they have put something right there is nothing of theirs to accept.
+            entry.dispute != Dispute.None && entry.fixer == By.Them -> listOf(action(Step.Accept, if (entry.fixed) "Accept" else "Stop disputing"))
             entry.dispute != Dispute.None -> listOfNotNull(if (entry.now.row == null) null else action(Step.Fix, "Fix it"), action(Step.Withdraw, "Withdraw"))
             // A move goes for everyone in it, and it can be withdrawn from any of them.
             entry.hub && (entry.open || entry.broughtBack) -> listOf(action(Step.Withdraw, "Withdraw"))
@@ -344,7 +345,7 @@ private class Standing(val person: PersonWithBalance, val phone: Phone, val endi
             What.Reverse -> "Nothing was reversed, because $name changed some of it first."
             What.Same -> "You said two entries were the same one, but $name had changed theirs by then. Yours is still there."
             What.Dispute -> "Your dispute of $it wasn't used, because $name had changed or deleted it by then."
-            What.Accept -> "You accepted $it, but $name had changed it again by then. Have another look at it."
+            What.Accept -> "Your answer about $it wasn't used, because $name had changed it by then. Have another look at it."
             What.Withdraw -> "$first wasn't withdrawn, because $name had accepted it by then."
             What.Add, What.Move, What.TakeBack, What.PutBack -> "Something you recorded wasn't used, because $name did something first. Check the balance."
             // Nobody asked for it.
