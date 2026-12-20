@@ -538,6 +538,17 @@ abstract class GateChecks {
     }
 
     @Test
+    fun aGroupsDebtThatCantGoToSomeoneConnectedStaysInTheGroup() {
+        connect(RONDU)
+        goa()
+        // No field takes a name this long, but an old backup can hold one, and then no message can carry the note.
+        assertNull(home.run { home.trips.moveToLedger(GOA, "Goa ".repeat(150), listOf(RONDU, SASTI, FRIEND).map { MoveLine(it, 100, 100) }) })
+        assertEquals(Outcome.Refused(RONDU, Refusal.TooLong), home.told)
+        assertEquals(listOf(0L, 0L, 0L), balances())
+        assertEquals("nothing is paid in the group", emptyMap<Long, Long>(), paidInGoa())
+    }
+
+    @Test
     fun theDebtIsBackInTheGroupOnceADisputedEntryIsWithdrawn() {
         connect(RONDU)
         goa()

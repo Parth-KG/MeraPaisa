@@ -262,12 +262,13 @@ abstract class RestoringChecks {
             everyoneCatchesUp(you, rondu)
             assertEquals("$mode", 500L to 0L, you.balance(ronduHere) to you.balance(friend))
         }
-        // A file saved while it was disputed hasn't got either half of it.
-        you.restores(you.saves(), RestoreMode.Replace)
+        // A file saved while it was disputed hasn't got either half of it. The friend has another id in this one.
+        you.restores(you.saves(), RestoreMode.Replace) { it.elsewhere() }
+        ronduHere += 1_000
         everyoneCatchesUp(you, rondu)
         rondu.home.run { rondu.home.gate.accept(youThere, half) }
         everyoneCatchesUp(rondu, you)
-        assertEquals(0L to 500L, you.balance(ronduHere) to you.balance(friend))
+        assertEquals(0L to 500L, you.balance(ronduHere) to you.balance(friend + 1_000))
         assertEquals(0, rondu.balance(youThere))
     }
 
@@ -290,11 +291,17 @@ abstract class RestoringChecks {
         ronduHere += 1_000
         everyoneCatchesUp(you, rondu)
         bothAgree(500)
-        rondu.home.run { rondu.home.gate.dispute(youThere, rondu.side(youThere).shown.entries.keys.single(), whole = true) }
+        val entry = rondu.side(youThere).shown.entries.keys.single()
+        rondu.home.run { rondu.home.gate.dispute(youThere, entry, whole = true) }
         everyoneCatchesUp(rondu, you)
         assertEquals(1, payments(goa + 1_000))
         you.withdraws(ronduHere)
         assertEquals("the debt is back where it came from", 0, payments(goa + 1_000))
+        // Rondu had accepted it before that reached anyone. So it counts, and the group is paid.
+        rondu.home.run { rondu.home.gate.accept(youThere, entry) }
+        everyoneCatchesUp(rondu, you)
+        bothAgree(500)
+        assertEquals(1, payments(goa + 1_000))
     }
 
     // --- Merge -----------------------------------------------------------------------------------

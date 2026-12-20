@@ -353,6 +353,27 @@ class RulesTest : TalkingPhones() {
     }
 
     @Test
+    fun `a yes to their amount that came too late doesn't bring back your own once they approved that and it was deleted`() {
+        for ((kind, deleted) in listOf(Kind.Plain to false, Kind.Plain to true, Kind.Move to false)) with(RulesTest()) {
+            // The same entry with two amounts, so each is asked about the other's.
+            connect("r", mine = listOf(row("a", 500, kind = kind)), theirs = listOf(row("a", -700, kind = kind)))
+            val parths = offerTo("rondu").id
+            val rondus = offerTo("parth").id
+            // Rondu takes theirs back and approves Parth's, while Parth approves theirs.
+            no("rondu", rondus)
+            yes("rondu", parths)
+            yes("parth", rondus)
+            post("rondu", "r")
+            read("parth", "r")
+            assertEquals(500L, side("parth", "r").balanceMinor)
+            if (deleted) deletes("parth", "a")
+            talk()
+            assertEquals(if (deleted) listOf(0L, 0L) else listOf(500L, -500L), balances("r"))
+            assertEquals("only the yes came to nothing", listOf(What.Offer), side("parth", "r").undone.map { it.what })
+        }
+    }
+
+    @Test
     fun `a yes that came too late says nothing of the entry when the two compare`() {
         connect("r", mine = listOf(row("a", 500)))
         val offer = offerTo("rondu").id
@@ -468,6 +489,25 @@ class RulesTest : TalkingPhones() {
             assertEquals(setOf("a", "b"), side("rondu", "r").shown.entries.keys)
             assertTrue("a name is kept only while it is needed", side("rondu", "r").names.isEmpty())
         }
+    }
+
+    @Test
+    fun `something new they call what you call one of your own leaves yours alone, through a comparing too`() {
+        connect("r", theirs = listOf(row("a", -300, at = clock + 1)))
+        no("parth", offerTo("parth").id)
+        talk()
+        records("parth", row("a", 500, "Chai"))
+        talk()
+        assertEquals("Rondu's own 300 is still there", listOf(500L, -800L), balances("r"))
+        change("parth", "r") { askToCompare(around) }
+        talk()
+        assertEquals(listOf(500L, -800L), balances("r"))
+        assertEquals("Chai", side("rondu", "r").rows.getValue(entry("rondu", "a")!!.localUid).note)
+        tap("rondu") { offer(1, "a", around) }
+        talk()
+        yes("parth", offerTo("parth").id)
+        talk()
+        assertEquals(listOf(800L, -800L), balances("r"))
     }
 
     @Test
@@ -699,6 +739,14 @@ class RulesTest : TalkingPhones() {
     }
 
     @Test
+    fun `whether a move counts for everyone is only the mover's to say`() {
+        val half = Agreed(mapOf("m" to Shared("m", "m", Kind.Move, By.Them, Version(By.Them, 1, row("m", 500)))))
+        val stop = Op.Change("c", What.Count, seen = 5, lines = listOf(Line.Count("m", counts = false)))
+        assertNull(half.apply(stop, By.Me, 6, Own()))
+        assertEquals(0L, half.apply(stop, By.Them, 6, Own())!!.sumMinor)
+    }
+
+    @Test
     fun `what was closed here isn't matched when the histories are compared again`() {
         connect("r", mine = listOf(row("a", 500)), theirs = listOf(row("a", -700)))
         no("parth", offerTo("parth").id)
@@ -779,6 +827,22 @@ class RulesTest : TalkingPhones() {
         assertEquals(setOf("x", "m2"), phones.getValue("parth").ledgers.getValue(3).keys)
         assertTrue(phones.getValue("parth").aside.isEmpty())
         assertEquals(listOf(-100L, 100L), balances("r"))
+    }
+
+    @Test
+    fun `a file doesn't bring back the disputed half of someone who isn't connected`() {
+        connect("r")
+        change("parth") { copy(ledgers = mapOf(3L to mapOf("x" to row("x", 50)))) }
+        moves(sasti = 3)
+        talk()
+        val file = phones.getValue("parth").ledgers.getValue(3)
+        tap("rondu") { dispute(1, "m1", true, around) }
+        talk()
+        change("parth") { copy(ledgers = mapOf(3L to ledgers.getValue(3) + file)).added(this, around) }
+        assertEquals(listOf("x"), phones.getValue("parth").ledgers.getValue(3).keys.toList())
+        tap("rondu") { accept(1, "m1", around) }
+        talk()
+        assertEquals("only once when it counts again", 150L, phones.getValue("parth").ledgers.getValue(3).values.sumOf { it.amountMinor })
     }
 
     @Test
@@ -917,21 +981,23 @@ class RulesTest : TalkingPhones() {
 
     @Test
     fun `a delete taken back while the other person accepts it, and the two compare, is taken back`() {
-        connect("r")
-        connect("s")
-        moves()
-        talk()
-        deletesMove()
-        talk()
-        tap("rondu") { dispute(1, "m1", false, around) }
-        tap("sasti") { dispute(1, "m2", false, around) }
-        talk()
-        change("parth", "s") { askToCompare(around) }
-        post("parth", "s")
-        tap("sasti") { accept(1, "m2", around) }
-        tap("parth") { withdraw(1, "m1", around) }
-        talk()
-        assertEquals(listOf(-100L, 100L, 100L, -100L), everyone())
+        for (onlySasti in listOf(false, true)) with(RulesTest()) {
+            connect("r")
+            connect("s")
+            moves()
+            talk()
+            deletesMove()
+            talk()
+            if (!onlySasti) tap("rondu") { dispute(1, "m1", false, around) }
+            tap("sasti") { dispute(1, "m2", false, around) }
+            talk()
+            change("parth", "s") { askToCompare(around) }
+            post("parth", "s")
+            tap("sasti") { accept(1, "m2", around) }
+            tap("parth") { withdraw(2, "m2", around) }
+            talk()
+            assertEquals(listOf(-100L, 100L, 100L, -100L), everyone())
+        }
     }
 
     @Test
@@ -974,6 +1040,33 @@ class RulesTest : TalkingPhones() {
     }
 
     @Test
+    fun `a turn they approved later than the move goes by itself from then on`() {
+        // Parth moved it and took that back before the two connected, with someone who isn't connected.
+        val friends = listOf(half("m2", 100, "Moved from Rondu"), half("t2", -100, "Move from Rondu taken back", clock + 1))
+        connect("r", mine = listOf(half("m1", -100, "Moved to a friend"), half("t1", 100, "Move to a friend taken back", clock + 1)))
+        change("parth") { copy(ledgers = mapOf(3L to friends.associateBy { it.uid })) }
+        fun approves(uid: String) = yes("rondu", side("rondu", "r").toAnswer().single { it.uid == uid }.id)
+        fun friend() = phones.getValue("parth").ledgers.getValue(3).keys
+
+        approves("m1")
+        talk()
+        tap("rondu") { dispute(1, "m1", true, around) }
+        talk()
+        assertEquals("the taking back goes with it, since Rondu hasn't got that", emptySet<String>(), friend())
+        approves("t1")
+        talk()
+        tap("rondu") { dispute(1, "t1", true, around) }
+        tap("rondu") { accept(1, "m1", around) }
+        talk()
+        assertEquals(setOf("m2"), friend())
+        tap("parth") { withdraw(1, "t1", around) }
+        talk()
+        assertEquals("only the taking back is gone", setOf("m2"), friend())
+        assertEquals(listOf(-100L, 100L), balances("r"))
+        assertTrue(phones.getValue("parth").aside.isEmpty())
+    }
+
+    @Test
     fun `half of a disputed move that they still have isn't asked about as something new`() {
         connect("r")
         connect("s")
@@ -1010,6 +1103,45 @@ class RulesTest : TalkingPhones() {
         talk()
         assertEquals(listOf(-100L, 100L, 100L, -100L), everyone())
         assertTrue(phones.getValue("parth").aside.isEmpty())
+    }
+
+    @Test
+    fun `a move that counts again just as someone in it is being compared counts for them too`() {
+        connect("r")
+        connect("s")
+        moves()
+        talk()
+        deletesMove()
+        talk()
+        tap("rondu") { dispute(1, "m1", false, around) }
+        post("rondu", "r")
+        change("sasti", "s") { askToCompare(around) }
+        post("sasti", "s")
+        // Parth's phone hears of the dispute, and of the comparing before it could tell Sasti.
+        read("parth", "r")
+        read("parth", "s")
+        talk()
+        assertEquals(listOf(-100L, 100L, 100L, -100L), everyone())
+        assertTrue(side("sasti", "s").toAnswer().isEmpty())
+    }
+
+    @Test
+    fun `a disputed delete that is accepted just as the two compare takes the half of someone who isn't connected along`() {
+        connect("r")
+        change("parth") { copy(ledgers = mapOf(3L to emptyMap())) }
+        moves(sasti = 3)
+        talk()
+        deletesMove(sasti = 3)
+        talk()
+        tap("rondu") { dispute(1, "m1", false, around) }
+        talk()
+        assertEquals(setOf("m2"), phones.getValue("parth").ledgers.getValue(3).keys)
+        change("parth", "r") { askToCompare(around) }
+        post("parth", "r")
+        tap("rondu") { accept(1, "m1", around) }
+        talk()
+        assertEquals(listOf(0L, 0L), balances("r"))
+        assertTrue(phones.getValue("parth").ledgers.getValue(3).isEmpty())
     }
 
     @Test
@@ -1144,6 +1276,24 @@ class RulesTest : TalkingPhones() {
     }
 
     @Test
+    fun `nobody is asked to add their half of a move that was withdrawn`() {
+        connect("r")
+        change("parth") { copy(ledgers = mapOf(2L to emptyMap())) }
+        moves()
+        talk()
+        val before = phones.getValue("parth").ledgers.getValue(2)
+        change("parth") { copy(ledgers = ledgers - 2L) }
+        connect("s", mine = before.values.toList())
+        assertEquals("m2", offerTo("sasti", "s").uid)
+        tap("rondu") { dispute(1, "m1", true, around) }
+        talk()
+        tap("parth") { withdraw(1, "m1", around) }
+        talk()
+        assertEquals(listOf(0L, 0L, 0L, 0L), everyone())
+        assertTrue(side("sasti", "s").toAnswer().isEmpty())
+    }
+
+    @Test
     fun `withdrawing a move waits while someone in it is still being compared`() {
         connect("r")
         connect("s")
@@ -1202,6 +1352,16 @@ class RulesTest : TalkingPhones() {
         records("rondu", row("d", -10))
         talk()
         assertEquals(listOf(570L, -810L), balances("r"))
+    }
+
+    @Test
+    fun `after Remove connection nothing waits for an answer any more`() {
+        connect("r", mine = listOf(row("a", 500)), theirs = listOf(row("b", -300)))
+        assertEquals(listOf(2, 2), members.getValue("r").map { side(it, "r").agreed.offers.size })
+        change("parth") { remove("r", around) }
+        talk()
+        assertTrue(members.getValue("r").all { side(it, "r").agreed.offers.isEmpty() })
+        assertEquals(listOf(500L, -300L), balances("r"))
     }
 
     @Test
@@ -1285,6 +1445,50 @@ class RulesTest : TalkingPhones() {
     }
 
     @Test
+    fun `a message that never came makes the two compare, even when both count the same`() {
+        connect("r")
+        records("parth", row("a", 500))
+        post("parth", "r")
+        val (_, _, message) = log.getValue("r").last()
+        for ((number, compares) in listOf(message.number to false, message.number + 1 to true)) {
+            val rondu = side("rondu", "r").run { receive(cursor + 1, Arrived.Theirs(message.copy(number = number)), Out(), around) }
+            assertEquals(-500L, rondu.balanceMinor)
+            assertEquals(compares, rondu.wantsCompare)
+        }
+    }
+
+    @Test
+    fun `an entry deleted just as the two compare isn't asked about again`() {
+        for (who in listOf("parth", "rondu")) with(RulesTest()) {
+            connect("r")
+            records("parth", row("a", 500))
+            talk()
+            change("parth", "r") { askToCompare(around) }
+            post("parth", "r")
+            deletes(who, "a")
+            talk()
+            assertEquals(listOf(0L, 0L), balances("r"))
+            assertTrue(members.getValue("r").all { side(it, "r").toAnswer().isEmpty() && side(it, "r").rows.isEmpty() })
+        }
+    }
+
+    @Test
+    fun `a dispute accepted just as the two compare is over`() {
+        connect("r")
+        records("parth", row("a", 500))
+        talk()
+        tap("rondu") { dispute(1, "a", true, around) }
+        talk()
+        assertEquals(listOf(0L, 0L), balances("r"))
+        change("parth", "r") { askToCompare(around) }
+        post("parth", "r")
+        tap("rondu") { accept(1, "a", around) }
+        talk()
+        assertEquals(listOf(500L, -500L), balances("r"))
+        assertTrue(members.getValue("r").none { entry(it, "a")!!.open })
+    }
+
+    @Test
     fun `a comparing makes good what was missed while it ran`() {
         connect("r")
         change("parth", "r") { askToCompare(around) }
@@ -1334,6 +1538,20 @@ class RulesTest : TalkingPhones() {
         talk()
         assertEquals(listOf(70L, -70L), balances("r"))
         assertTrue(members.getValue("r").all { entry(it, "a")!!.open })
+    }
+
+    @Test
+    fun `a file doesn't bring back what is disputed`() {
+        connect("r")
+        records("parth", row("a", 500))
+        talk()
+        val file = side("parth", "r").rows
+        tap("rondu") { dispute(1, "a", true, around) }
+        talk()
+        change("parth") { with("r", sides.getValue("r").run { copy(rows = rows + file) }).added(this, around) }
+        talk()
+        assertEquals(listOf(0L, 0L), balances("r"))
+        assertTrue(members.getValue("r").all { entry(it, "a")!!.open && side(it, "r").toAnswer().isEmpty() })
     }
 
     @Test

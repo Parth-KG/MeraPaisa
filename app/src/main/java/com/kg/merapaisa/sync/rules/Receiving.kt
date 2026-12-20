@@ -85,10 +85,15 @@ private fun Side.apply(op: Op, seq: Long, sent: Outgoing?, out: Out, around: Sur
     }
 }
 
-/** They approved half of a move that has been taken back meanwhile. The other half is gone, so this one goes too. */
+/**
+ * They approved half of a move that has been taken back meanwhile. The other half is gone, so this one goes too.
+ * One that had only given way to what they offered is still this person's.
+ */
 private fun Side.withoutLate(before: Side, out: Out, around: Surroundings): Side {
+    val gaveWay = before.pending.filter { it.op is Op.Answer }.flatMap { it.own.rows.values }.map { it.uid }.toSet()
     val late = agreed.offers.values.filter { offer ->
-        offer.mine && offer.state == OfferState.Approved && before.agreed.offers[offer.id]?.open == true && offer.row.uid !in before.rows && offer.row.uid !in out.rows
+        offer.mine && offer.state == OfferState.Approved && before.agreed.offers[offer.id]?.open == true &&
+            offer.row.uid !in before.rows && offer.row.uid !in out.rows && offer.row.uid !in gaveWay
     }
     return if (late.isEmpty()) this else act(What.Withdraw, late.map { Line.Withdraw(it.uid) }, around)
 }
@@ -113,8 +118,10 @@ private fun Side.numberOwn(op: Op, seq: Long, sent: Outgoing, around: Surroundin
         val tooLate = op.yes.filter { agreed.offers[it]?.open == true && next.offers[it]?.state != OfferState.Approved ||
             agreed.offers[it]?.open == false && agreed.offers[it]?.state != OfferState.Approved }
         val answered = changing { copy(agreed = next, outbox = outbox - sent).marking(agreed) }
-        // This phone's own version of it had given way to theirs, unless that was the one they approved.
-        val back = tooLate.filter { next.offers[it]?.state != OfferState.Void }.mapNotNull { sent.own.rows[it] }.filter { it.uid !in answered.rows }
+        // This phone's own version of it had given way to theirs. Where they approved that one, it is for both
+        // of them since, and can have been deleted again.
+        val approved = next.offers.values.filter { it.mine && it.state == OfferState.Approved }.map { it.row.uid }.toSet()
+        val back = tooLate.mapNotNull { sent.own.rows[it] }.filter { it.uid !in answered.rows && it.uid !in approved }
         val there = answered.copy(rows = answered.rows + back.associateBy { it.uid })
         val kept = back.map { it.uid }.filter { it !in there.offered && it !in there.marks }
         tooLate.fold(there.copy(marks = there.marks + kept.associateWith { Mark.Kept })) { side, id ->
