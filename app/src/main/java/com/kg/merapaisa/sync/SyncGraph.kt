@@ -43,6 +43,8 @@ class SyncGraph private constructor(private val context: Context) {
     /** The app's one way into the ledger. */
     val gate = Gate(db.personDao(), db.groupDao(), store, tell = { _refused.value = it as? Outcome.Refused })
 
+    val restoring = Restoring(store, db.syncDao(), db.personDao(), db.groupDao())
+
     fun readRefusal() { _refused.value = null }
 
     /** For a tap that is known to come to nothing before it is tried. */

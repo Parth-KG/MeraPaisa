@@ -81,9 +81,13 @@ internal fun Side.act(
     covers: List<String> = emptyList()
 ): Side {
     val op = Op.Change(around.newId(), what, cursor, lines, covers)
-    if (connected) return changing { send(op, around, urgent = true, own = own) }
+    if (connected) return closing(own).changing { send(op, around, urgent = true, own = own) }
     return cut(around).changing { copy(agreed = agreed.apply(op, By.Me, UNNUMBERED, own) ?: agreed) }
 }
+
+/** Rows from a backup aren't marked yet, and they are this phone's own again if what closes them is deleted. */
+internal fun Side.closing(own: Own): Side =
+    if (own.closes.keys.all { it in marks }) this else copy(marks = own.closes.keys.associateWith { Mark.Kept } + marks)
 
 /**
  * Takes everything this phone has done into what is agreed, for when its order among the other phone's
@@ -288,7 +292,7 @@ fun Side.replaced(rows: Map<String, Row>, cleared: Set<String>, around: Surround
         return copy(rows = rows + left.rows, cleared = cleared, marks = known, names = named, agreed = left)
     }
     // A disputed entry stays disputed, whatever the backup says of it.
-    val out = shown.entries.values.filter { it.dispute == Dispute.Entry || it.held == false && it.now.row != null }
+    val out = shown.entries.values.filter { it.isOutside }
     val ledger = rows - out.flatMap { listOfNotNull(it.localUid, it.closing?.uid) }.toSet()
     val entries = out + shown.entries.values.filter { it.counting != null && it.localUid in ledger }.map { entry ->
         entry.copy(
@@ -302,6 +306,17 @@ fun Side.replaced(rows: Map<String, Row>, cleared: Set<String>, around: Surround
         outbox = outbox.filter { !it.aboutEntries || it.number > 0 }.map { if (it.aboutEntries) it.copy(taken = true) else it }
     )
     return restored.copy(rows = ledger + restored.shown.rows).lose(around, again = true)
+}
+
+/**
+ * A file brought [new] entries. What was deleted comes back as an entry of its own, and what is disputed doesn't
+ * come back by it. The other phone is asked about them in a comparing.
+ */
+internal fun Side.added(new: Collection<Row>, around: Surroundings): Side {
+    val known = (agreed.entries.values + shown.entries.values).flatMap { listOfNotNull(it.uid, it.localUid, it.closing?.uid) }.toSet() +
+        agreed.offers.values.map { it.row.uid } + names.keys + names.values + marks.keys + everClosed
+    val added = new.filter { it.uid !in outside }.map { if (it.uid in known) it.copy(uid = around.newUid()) else it }
+    return if (added.isEmpty()) this else copy(rows = rows + added.associateBy { it.uid }).askToCompare(around)
 }
 
 internal fun Side.lose(around: Surroundings, again: Boolean = false): Side =

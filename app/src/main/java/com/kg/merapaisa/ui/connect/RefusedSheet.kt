@@ -42,13 +42,30 @@ internal fun whyNot(why: Refusal, name: String): Pair<String, String> = when (wh
         "This would change only your side. Remove the connection with $name first."
 }
 
+/** The same for Clear history, said before it is asked rather than after. */
+internal fun whyNotClear(why: Refusal, name: String): Pair<String, String> = when (why) {
+    Refusal.NotWhileConnected -> "You and $name are connected" to
+        "Clearing would change only your side. Remove the connection with $name first."
+    else -> "Something here is disputed" to
+        "Settle what's disputed with $name first, and then you can clear the rest."
+}
+
+/** Why [name]'s currency stays as it is, under the currencies in Edit person. */
+internal fun whyNotCurrency(why: Refusal, name: String, currency: String): String = when (why) {
+    Refusal.NotWhileConnected -> "You and $name are connected, and both phones count in $currency. To change it, remove the connection first."
+    else -> "Something with $name is disputed. Settle that first, and then you can change the currency."
+}
+
+@Composable
+fun RefusedSheet(why: Refusal, name: String, onClose: () -> Unit) = RefusedSheet(whyNot(why, name), onClose)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RefusedSheet(why: Refusal, name: String, onClose: () -> Unit) {
+fun RefusedSheet(words: Pair<String, String>, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scroll = rememberScrollState()
-    val (title, body) = whyNot(why, name)
+    val (title, body) = words
     SheetFrame(onDismissRequest = onClose, sheetState = sheetState) {
         Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(scroll).padding(horizontal = Spacing.lg)) {
             Text(title, style = MeraPaisaType.screenTitle, color = LocalAppTheme.current.textPrimary)

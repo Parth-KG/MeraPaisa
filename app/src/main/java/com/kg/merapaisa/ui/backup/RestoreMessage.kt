@@ -10,7 +10,12 @@ import com.kg.merapaisa.data.RestorePlan
  * photos to people already here said "Added 0 people, 0 entries", which read as if nothing had
  * happened; it now says the photos were added.
  */
-internal fun restoreDoneMessage(plan: RestorePlan): Pair<String, String> {
+internal fun restoreDoneMessage(
+    plan: RestorePlan,
+    /** Who is connected and hears of this, and the connections that have nobody in the ledger now (v4.0.0). */
+    asked: List<String> = emptyList(),
+    alone: List<String> = emptyList()
+): Pair<String, String> {
     val inserted = plan.inserts
     val photos = plan.photosForPeopleAlreadyHere
     val photoSentence = when (photos) {
@@ -36,6 +41,7 @@ internal fun restoreDoneMessage(plan: RestorePlan): Pair<String, String> {
             append(" ${skipped.transactions} ${if (one) "entry was" else "entries were"} already here and ${if (one) "was" else "were"} left alone.")
         }
         if (photoSentence.isNotEmpty()) append(" ").append(photoSentence)
+        afterRestore(plan.mode, asked, alone).takeIf { it.isNotEmpty() }?.let { append(" ").append(it) }
     }
     return "Ledger restored" to detail
 }

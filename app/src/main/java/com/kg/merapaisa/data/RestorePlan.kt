@@ -105,10 +105,12 @@ fun planRestore(
     existing: BackupSnapshot,
     incoming: BackupSnapshot,
     mode: RestoreMode,
-    localSelfId: Long
+    localSelfId: Long,
+    /** Entries this phone has that don't count while they are disputed. Added, they would count after all (v4.0.0). */
+    disputed: List<Transaction> = emptyList()
 ): RestorePlan = when (mode) {
     RestoreMode.Replace -> planReplace(existing, incoming)
-    RestoreMode.Merge -> planMerge(existing, incoming, localSelfId)
+    RestoreMode.Merge -> planMerge(existing, incoming, localSelfId, disputed)
 }
 
 /**
@@ -138,8 +140,10 @@ private fun planReplace(existing: BackupSnapshot, incoming: BackupSnapshot) = Re
 private fun planMerge(
     existing: BackupSnapshot,
     incoming: BackupSnapshot,
-    localSelfId: Long
+    localSelfId: Long,
+    disputed: List<Transaction>
 ): RestorePlan {
+    val entriesHere = existing.transactions + disputed
     // New ids are allocated above everything already in use, so an id in the backup can never
     // collide with an unrelated row that happens to share it.
     var nextPersonId = ((existing.persons.maxOfOrNull { it.id } ?: 0L) + 1)
@@ -174,7 +178,7 @@ private fun planMerge(
     // sign turned), or when it was cleared here. Only within one currency: someone converted since
     // the backup has the old entries in the old currency, which cannot be put on her as they are.
     val hereSign = HashMap<String, MutableMap<Long, Int>>()
-    existing.transactions.forEach { t ->
+    entriesHere.forEach { t ->
         hereSign.getOrPut(t.uid) { HashMap() }[t.personId] = java.lang.Long.signum(t.amountMinor)
     }
     val clearedHereByUid = existing.retiredUids
@@ -282,14 +286,14 @@ private fun planMerge(
     // the accepted cost of restoring the same old backup twice safely. And for an entry here that
     // the file does not know by uid (one that came in from a CSV, say), whose contents a file entry
     // matches exactly, so that restoring a CSV and then the backup it came from adds nothing twice.
-    val hereUids = existing.transactions.map { it.personId to it.uid }.toHashSet()
+    val hereUids = entriesHere.map { it.personId to it.uid }.toHashSet()
     val clearedHere = existing.retiredUids.filter { it.reason == RETIRED_CLEARED }.map { it.personId to it.uid }.toHashSet()
     val fileUids = incoming.transactions.filter { it.uid !in minted }.map { it.uid }.toHashSet()
     val hereByContentOnly = HashMap<String, Int>()
-    existing.transactions.filter { it.uid !in fileUids }.forEach {
+    entriesHere.filter { it.uid !in fileUids }.forEach {
         hereByContentOnly.merge(transactionKey(it.personId, it.timestamp, it.amountMinor, it.note), 1, Int::plus)
     }
-    val existingTransactionKeys = existing.transactions
+    val existingTransactionKeys = entriesHere
         .map { transactionKey(it.personId, it.timestamp, it.amountMinor, it.note) }
         .toHashSet()
 

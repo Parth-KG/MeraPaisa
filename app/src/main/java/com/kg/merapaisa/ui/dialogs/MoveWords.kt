@@ -12,6 +12,7 @@ import com.kg.merapaisa.data.planReverse
 import com.kg.merapaisa.data.wholeMoves
 import com.kg.merapaisa.ui.format.SignStyle
 import com.kg.merapaisa.ui.format.amountString
+import com.kg.merapaisa.ui.format.listed
 
 /** What a decision says: its title, its body and, for a deletion, the word on the button. */
 internal data class Question(val title: String, val body: String, val confirm: String = "Delete")
@@ -121,7 +122,7 @@ internal class MoveWords(
                 val from = if (takenBack[0].move.id == own) "this move" else "a move among them"
                 parts += "${theirs(takenBack[0])} from $from is taken back too."
             }
-            else -> parts += "Moves among them are taken back for the others too: ${list(takenBack.map(::theirs))}."
+            else -> parts += "Moves among them are taken back for the others too: ${listed(takenBack.map(::theirs), MOST_NAMED)}."
         }
         when (putBack.size) {
             0 -> Unit
@@ -129,13 +130,13 @@ internal class MoveWords(
                 val which = if (putBack[0].move.id == own) "The move" else "A move taken back among them"
                 parts += "$which counts again: ${theirs(putBack[0])} is put back too."
             }
-            else -> parts += "Moves taken back among them count again: ${list(putBack.map(::theirs))} are put back too."
+            else -> parts += "Moves taken back among them count again: ${listed(putBack.map(::theirs), MOST_NAMED)} are put back too."
         }
         val undone = undoings.map { it.move.id }.toSet()
         val movedOn = takenBack.filter { movedOnSince(it.otherId, it.move, linked, undone) }.map { it.otherId }.distinct()
         when {
             movedOn.size == 1 -> parts += "${name(movedOn[0])} has moved debts on since, and those stay."
-            movedOn.size > 1 -> parts += "${list(movedOn.map(::name))} have moved debts on since, and those stay."
+            movedOn.size > 1 -> parts += "${listed(movedOn.map(::name), MOST_NAMED)} have moved debts on since, and those stay."
         }
         return parts.joinToString(" ")
     }
@@ -222,13 +223,5 @@ internal class MoveWords(
         const val CANT_UNDO = "This can't be undone."
         const val FROM_BOTH = "Delete from both"
         const val MOST_NAMED = 3
-
-        /** "A", "A and B", "A, B and C", then "A, B and 2 more": a confirm stays readable at any length. */
-        fun list(items: List<String>): String {
-            val shown = if (items.size <= MOST_NAMED) items else {
-                items.take(MOST_NAMED - 1) + "${items.size - MOST_NAMED + 1} more"
-            }
-            return if (shown.size == 1) shown[0] else shown.dropLast(1).joinToString(", ") + " and " + shown.last()
-        }
     }
 }

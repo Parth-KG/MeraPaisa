@@ -61,7 +61,9 @@ fun EditPersonDialog(
     converting: Boolean,
     conversionError: String?,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, String, Boolean) -> Unit
+    onSave: (String, String, String, String, String, Boolean) -> Unit,
+    /** Why their currency stays as it is, or null when it can change. */
+    currencyFixed: String? = null
 ) {
     val theme = LocalAppTheme.current
     val context = LocalContext.current
@@ -156,7 +158,7 @@ fun EditPersonDialog(
             SheetHeading("Currency")
             CurrencyChips(
                 selected = selectedCurrency,
-                enabled = !converting,
+                enabled = !converting && currencyFixed == null,
                 onSelect = { code ->
                     when {
                         code == selectedCurrency -> Unit
@@ -174,6 +176,16 @@ fun EditPersonDialog(
                     }
                 }
             )
+
+            if (currencyFixed != null) {
+                Spacer(Modifier.height(Spacing.sm))
+                Text(
+                    currencyFixed,
+                    style = MeraPaisaType.label,
+                    color = theme.textSecondary,
+                    modifier = Modifier.padding(horizontal = Spacing.lg)
+                )
+            }
 
             if (selectedCurrency != person.currency) {
                 Spacer(Modifier.height(Spacing.sm))

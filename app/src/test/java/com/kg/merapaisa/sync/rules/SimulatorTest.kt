@@ -49,7 +49,7 @@ class SimulatorTest {
 
     @Test
     fun `they still agree after a month away, an old backup or a comparing`() =
-        assertSeen(simulate(trouble = true), COMMON + "restored" + "refused Comparing")
+        assertSeen(simulate(trouble = true), COMMON + "restored" + "merged" + "refused Comparing")
 
     private companion object {
         const val ENOUGH = 20

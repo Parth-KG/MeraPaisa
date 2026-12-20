@@ -15,6 +15,8 @@ import com.kg.merapaisa.BuildConfig
 import com.kg.merapaisa.data.AppDatabase
 import com.kg.merapaisa.data.backupFileName
 import com.kg.merapaisa.repository.BackupRepository
+import com.kg.merapaisa.sync.SyncGraph
+import com.kg.merapaisa.ui.backup.notInTheBackup
 import java.util.concurrent.TimeUnit
 
 /**
@@ -65,7 +67,9 @@ class AutoExportWorker(
 
         return try {
             val db = AppDatabase.getDatabase(context)
-            val repository = BackupRepository(db, db.personDao(), db.groupDao(), photos = AppPhotoStore(context))
+            val repository = BackupRepository(
+                db, db.personDao(), db.groupDao(), photos = AppPhotoStore(context), connections = SyncGraph.get(context).restoring
+            )
             val json = repository.exportJson(now, BuildConfig.VERSION_NAME)
 
             val uri = BackupWriter.write(context, treeUri, backupFileName(BackupWriter.stamp(now)), json)
@@ -77,7 +81,7 @@ class AutoExportWorker(
 
             val pruned = BackupWriter.prune(context, treeUri)
             val note = if (pruned > 0) " ${pruned} older ${if (pruned == 1) "backup" else "backups"} removed." else ""
-            finish(context, now, "Saved a backup.$note", Result.success())
+            finish(context, now, "Saved a backup." + notInTheBackup(repository.disputedCount()) + note, Result.success())
         } catch (e: Exception) {
             // A transient failure (storage busy, provider not ready) is worth one more go.
             finish(

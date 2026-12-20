@@ -2,6 +2,8 @@ package com.kg.merapaisa.ui.gallery
 
 import androidx.compose.runtime.remember
 import com.kg.merapaisa.ui.connect.ConnectWords
+import com.kg.merapaisa.ui.connect.whyNotClear
+import com.kg.merapaisa.ui.connect.whyNotCurrency
 import com.kg.merapaisa.ui.dialogs.TakeBackChoice
 import com.kg.merapaisa.ui.dialogs.ReverseQuestion
 import com.kg.merapaisa.ui.dialogs.MoveWords
@@ -649,6 +651,15 @@ fun BackupReviewMergeCase() = Backup(Fixtures.backupReviewMerge)
 fun BackupDoneCase() = Backup(Fixtures.backupDone)
 
 @Composable
+fun BackupReviewConnectedCase() = Backup(Fixtures.backupReviewConnected)
+
+@Composable
+fun BackupReviewMergeConnectedCase() = Backup(Fixtures.backupReviewMergeConnected)
+
+@Composable
+fun BackupDoneConnectedCase() = Backup(Fixtures.backupDoneConnected)
+
+@Composable
 private fun Connect(step: ConnectStep, entries: Int = 14, asksName: Boolean = false, problem: ConnectProblem? = null) = ConnectSheet(
     state = ConnectSheetState(1, "Asha", entries, if (asksName) "" else "Parth", asksName, step, problem = problem),
     onYourName = {}, onMake = {}, onSendAgain = {}, onStopShowing = {}, onAnswer = {}, onStopWaiting = {}, onReadOver = {}, onReview = {},
@@ -711,6 +722,9 @@ fun ImportConfirmCase() = Import(Fixtures.importConfirming)
 
 @Composable
 fun ImportHeldBackCase() = Import(Fixtures.importHeldBack)
+
+@Composable
+fun ImportFromConnectedCase() = Import(Fixtures.importFromConnected)
 
 @Composable
 fun ImportDoneCase() = Import(Fixtures.importDone)
@@ -816,6 +830,9 @@ val GalleryCases: List<Pair<String, @Composable () -> Unit>> = listOf(
     "backup-review" to { BackupReviewCase() },
     "backup-review-merge" to { BackupReviewMergeCase() },
     "backup-done" to { BackupDoneCase() },
+    "backup-review-connected" to { BackupReviewConnectedCase() },
+    "backup-review-merge-connected" to { BackupReviewMergeConnectedCase() },
+    "backup-done-connected" to { BackupDoneConnectedCase() },
     "first-connection" to { FirstConnectionCase() },
     "first-connection-agreeing" to { FirstConnectionAgreeingCase() },
     "first-connection-nothing-left" to { FirstConnectionNothingLeftCase() },
@@ -827,6 +844,7 @@ val GalleryCases: List<Pair<String, @Composable () -> Unit>> = listOf(
     "import-paste" to { ImportPasteCase() },
     "import-confirm" to { ImportConfirmCase() },
     "import-held-back" to { ImportHeldBackCase() },
+    "import-from-connected" to { ImportFromConnectedCase() },
     "import-done" to { ImportDoneCase() },
     "update-available" to { UpdateAvailableCase() },
     "update-downloading" to { UpdateDownloadingCase() },
@@ -922,6 +940,16 @@ val GalleryWindowCases: List<Pair<String, @Composable () -> Unit>> = listOf(
             conversionError = null,
             onDismiss = {},
             onSave = { _, _, _, _, _, _ -> }
+        )
+    },
+    "sheet-edit-person-connected" to {
+        EditPersonDialog(
+            person = Fixtures.asha.person,
+            converting = false,
+            conversionError = null,
+            onDismiss = {},
+            onSave = { _, _, _, _, _, _ -> },
+            currencyFixed = whyNotCurrency(Refusal.NotWhileConnected, "Asha", "INR")
         )
     },
     "sheet-own-upi" to {
@@ -1273,6 +1301,7 @@ val GalleryWindowCases: List<Pair<String, @Composable () -> Unit>> = listOf(
             onDismiss = {}
         )
     },
+    "dialog-clear-blocked" to { RefusedSheet(whyNotClear(Refusal.NotWhileConnected, "Asha"), onClose = {}) },
     "dialog-import-deletions" to {
         DecisionDialog(
             title = "Delete 2 entries here?",

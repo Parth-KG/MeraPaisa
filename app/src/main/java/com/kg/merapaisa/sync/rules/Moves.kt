@@ -1,8 +1,10 @@
 package com.kg.merapaisa.sync.rules
 
+import com.kg.merapaisa.sync.wire.Kind
 import com.kg.merapaisa.sync.wire.Line
 import com.kg.merapaisa.sync.wire.MAX_LINES
 import com.kg.merapaisa.sync.wire.Op
+import com.kg.merapaisa.sync.wire.Standing
 import com.kg.merapaisa.sync.wire.What
 
 /** Applies a message to the connection it came on, and then to any move it has something to say about. */
@@ -12,7 +14,7 @@ fun Phone.receive(channelId: String, seq: Long, arrived: Arrived, around: Surrou
     // A comparing says nothing of what was deleted before it.
     val compared = side.stage == Stage.Matching && next.stage == Stage.Active
     val here = if (compared) keeping(side, next) else this
-    return here.with(channelId, next).let { if (compared) it.goneAfter(side, next, turns(), around) else it }.settleMoves(around)
+    return here.with(channelId, next).let { if (compared) it.goneAfter(side, next, turns(), around).deletedSince(side, around) else it }.settleMoves(around)
 }
 
 private fun Phone.outOf(personId: Long): Out {
@@ -33,6 +35,23 @@ private fun Phone.goneAfter(before: Side, after: Side, were: Turns, around: Surr
     if (accepted.isEmpty()) return this
     val gone = looseHalves(were).filterKeys { it in accepted && it !in turns() }
     return gone.values.flatten().fold(this) { phone, (person, row) -> phone.writeHere(person, row.uid, null, around) }
+}
+
+/**
+ * Both had their half of a move when the histories went out, and it has been deleted here since: whoever said
+ * that it shouldn't be has accepted it. So the one who was being compared, and hadn't heard of it, is told.
+ */
+private fun Phone.deletedSince(before: Side, around: Surroundings): Phone {
+    val id = before.channelId
+    val counted = before.ownHistory?.run { localUids.filterIndexed { i, _ -> entries[i].standing == Standing.Counts } }.orEmpty().toSet() - before.rows.keys
+    if (counted.isEmpty()) return this
+    val others = copy(sides = sides - id).turns()
+    val gone = sides.getValue(id).shown.entries.values.filter { half ->
+        half.hub && half.dispute == Dispute.None && half.now.row != null && half.localUid in counted &&
+            others.goesWith(half.turn)?.let { others.getValue(it) }.orEmpty().none { (_, other) -> other.open || other.counting != null }
+    }
+    return gone.map { Line.Remove(it.uid) }.chunked(MAX_LINES)
+        .fold(this) { phone, some -> phone.with(id, phone.sides.getValue(id).act(What.Delete, some, around)) }
 }
 
 /**
@@ -58,6 +77,41 @@ fun Phone.remove(channelId: String, around: Surroundings): Phone {
     if (side.ended || side.leaving) return this
     // What was recorded before it goes first. What the two were comparing needs no answer any more.
     return with(channelId, side.send(Op.Leave, around, urgent = true)).settleMoves(around)
+}
+
+/** Everything that is out of this ledger while it is disputed, with whose it is. */
+fun Phone.outside(): List<Pair<Long, Row>> =
+    sides.values.flatMap { side -> side.outside.values.map { side.personId to it } } + heldAside().map { it.personId to it.row }
+
+/** How many entries that is. What only closes another one here is part of it. */
+fun Phone.disputedCount(): Int = sides.values.sumOf { side -> side.shown.entries.values.count { it.isOutside } } + heldAside().size
+
+/** Halves of disputed moves. Those of deleted ones are kept too, and belong to nobody's ledger any more. */
+private fun Phone.heldAside(): List<Aside> {
+    val turns = turns()
+    return aside.values.filter { half -> turns[half.turn]?.any { (_, it) -> it.now.row != null } == true }
+}
+
+/**
+ * A file has added to this ledger, which was as in [before] and still has all of that. A turn of a move that a
+ * connection still knows of was deleted, so what the file brings of it is an entry like any other.
+ */
+fun Phone.added(before: Phone, around: Surroundings): Phone {
+    val known = before.turns().keys.map { moveOf(it) }.toSet()
+    val outside = before.outside().map { (person, row) -> person to row.uid }.toSet()
+    fun Row.alone() = if (moveId.isEmpty() || moveId !in known) this else copy(moveId = "", kind = Kind.Plain)
+    val with = copy(
+        ledgers = ledgers.mapValues { (person, rows) ->
+            val had = before.ledgers[person].orEmpty()
+            had + (rows - had.keys).values.filter { person to it.uid !in outside }
+                .map { row -> row.alone().let { if (before.aside[it.uid]?.personId == person) it.copy(uid = around.newUid()) else it } }.associateBy { it.uid }
+        },
+        sides = sides.mapValues { (id, side) ->
+            val had = before.sides.getValue(id).rows
+            side.copy(rows = had).added((side.rows - had.keys).values.map { it.alone() }, around)
+        }
+    )
+    return with.settleMoves(around)
 }
 
 internal fun Phone.with(channelId: String, side: Side): Phone = copy(sides = sides + (channelId to side))

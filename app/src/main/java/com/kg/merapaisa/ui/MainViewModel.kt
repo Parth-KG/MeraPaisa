@@ -23,6 +23,7 @@ import com.kg.merapaisa.UpiStore
 import com.kg.merapaisa.BackupStore
 import com.kg.merapaisa.BuildConfig
 import com.kg.merapaisa.FirstOpenStore
+import com.kg.merapaisa.ui.backup.notInTheBackup
 import com.kg.merapaisa.ui.whatsnew.FirstOpen
 import com.kg.merapaisa.ui.whatsnew.firstOpen
 import com.kg.merapaisa.ui.whatsnew.seenAfter
@@ -94,7 +95,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         personDao = AppDatabase.getDatabase(application).personDao(),
         groupDao = AppDatabase.getDatabase(application).groupDao(),
         notifier = WidgetLedgerNotifier(application),
-        photos = AppPhotoStore(application)
+        photos = AppPhotoStore(application),
+        connections = graph.restoring
     )
     private val exchangeRates = ExchangeRateApi()
 
@@ -832,7 +834,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun offerConfirmation(payload: SharePayload) {
         val claimed = payload.senderName.trim()
-        val candidates = personsForMatching()
+        val tied = repository.tied()
+        val (held, candidates) = personsForMatching().partition { it.id in tied }
         // Currency is part of the match, not just the name. The import screen only offers people in
         // the payload's currency, so matching on name alone could preselect somebody who is not in
         // that list, leaving the dialog looking like nothing was chosen while "Record it" was live,
@@ -842,6 +845,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.name.trim().equals(claimed, ignoreCase = true) &&
                 normaliseCurrency(it.currency) == payload.currency
         }
+        // Nobody is suggested when it seems to be from someone connected, least of all a second one of them.
+        val isHeld = match == null && held.any { it.name.trim().equals(claimed, ignoreCase = true) }
         _uiState.update {
             it.copy(
                 import = ImportFlowState.Confirming(
@@ -849,7 +854,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     targetPersonId = match?.id,
                     // Sanitised: this becomes a person's name if accepted, and it is
                     // attacker-chosen text. Matching above still uses the raw value.
-                    newPersonName = if (match == null) claimedNameForDisplay(claimed) else null
+                    newPersonName = if (match == null && !isHeld) claimedNameForDisplay(claimed) else null,
+                    tied = tied
                 )
             )
         }
@@ -962,6 +968,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // Appending is the whole of the correct behaviour here, not a fallback.
                 repository.importPayload(personId, confirming.payload, now)
             }
+            // They have connected, or something was disputed, while this was on screen. A sheet says so.
+            val tied = if (outcome == null) repository.tied() else emptyMap()
             _uiState.update { state ->
                 // Only if the flow is still the one that started this write. The dialog blocks
                 // dismissal while busy, but a second route to closing it (a later release adding
@@ -969,6 +977,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // import pop back up on top of whatever the user moved on to.
                 val still = state.import as? ImportFlowState.Confirming
                 if (still?.payload?.payloadId != confirming.payload.payloadId) state
+                else if (outcome == null) state.copy(import = still.copy(busy = false, targetPersonId = null, plan = null, selected = emptySet(), tied = tied))
                 else state.copy(import = ImportFlowState.Done(outcome, name))
             }
         }
@@ -1043,16 +1052,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         out.flush()
                     } ?: error("could not open the file for writing")
                 }
-                bytes.size
+                bytes.size to backupRepository.disputedCount()
             }
             _uiState.update {
                 it.copy(
                     backup = result.fold(
-                        onSuccess = { size ->
+                        onSuccess = { (size, disputed) ->
                             BackupFlowState.Done(
                                 "Backup saved",
-                                "Everything is in that file: people and their photos, entries, groups and expenses. " +
-                                    "Keep it somewhere that is not this phone. (${maxOf(1, (size + 1023) / 1024)} KB)"
+                                "Everything is in that file: people and their photos, entries, groups and expenses." +
+                                    notInTheBackup(disputed) + " Keep it somewhere that is not this phone. (${maxOf(1, (size + 1023) / 1024)} KB)"
                             )
                         },
                         onFailure = { e ->
@@ -1155,6 +1164,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         appVersion: String?
     ) {
         val plan = backupRepository.plan(incoming, RestoreMode.Merge)
+        val connected = backupRepository.connectedPeople()
         _uiState.update {
             it.copy(backup = BackupFlowState.Reviewing(
                 source = source,
@@ -1162,7 +1172,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 exportedAt = exportedAt,
                 appVersion = appVersion,
                 mode = RestoreMode.Merge,
-                plan = plan
+                plan = plan,
+                connected = connected
             ))
         }
     }
@@ -1186,13 +1197,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(backup = reviewing.copy(busy = true)) }
 
         viewModelScope.launch {
-            val result = runCatching { backupRepository.apply(reviewing.plan) }
+            val result = runCatching { backupRepository.apply(reviewing.plan) }.map { alone ->
+                // It is done by now, whatever becomes of the words for it.
+                val asked = if (reviewing.mode == RestoreMode.Merge) reviewing.asked
+                else runCatching { backupRepository.connectedPeople().values.toList() }.getOrDefault(emptyList())
+                com.kg.merapaisa.ui.backup.restoreDoneMessage(reviewing.plan, asked, alone.map { claimedNameForDisplay(it) })
+            }
             _uiState.update {
                 it.copy(backup = result.fold(
-                    onSuccess = {
-                        val (title, detail) = com.kg.merapaisa.ui.backup.restoreDoneMessage(reviewing.plan)
-                        BackupFlowState.Done(title, detail)
-                    },
+                    onSuccess = { (title, detail) -> BackupFlowState.Done(title, detail) },
                     onFailure = { e ->
                         BackupFlowState.Unreadable(
                             "The restore did not finish",
@@ -1246,7 +1259,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     "If it was moved or deleted, pick it again with Change folder."
                 else {
                     val pruned = BackupWriter.prune(context, uri)
-                    "Saved a backup." +
+                    "Saved a backup." + notInTheBackup(backupRepository.disputedCount()) +
                         if (pruned > 0) " $pruned older ${if (pruned == 1) "backup" else "backups"} removed." else ""
                 }
             }

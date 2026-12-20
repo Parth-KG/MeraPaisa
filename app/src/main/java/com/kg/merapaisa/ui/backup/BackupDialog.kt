@@ -36,6 +36,7 @@ import com.kg.merapaisa.ui.DecisionDialog
 import com.kg.merapaisa.ui.RestoreSource
 import com.kg.merapaisa.ui.RowDivider
 import com.kg.merapaisa.ui.TextRowInset
+import com.kg.merapaisa.ui.format.listed
 import com.kg.merapaisa.ui.theme.MeraPaisaType
 import com.kg.merapaisa.ui.theme.Shapes
 import com.kg.merapaisa.ui.theme.Spacing
@@ -355,7 +356,7 @@ private fun ReviewScreen(
         if (state.mode == RestoreMode.Merge && plan.secondPeople.isNotEmpty()) {
             item {
                 val names = plan.secondPeople
-                val who = if (names.size == 1) names.single() else names.dropLast(1).joinToString(", ") + " and " + names.last()
+                val who = listed(names)
                 Paragraph(
                     if (names.size == 1) {
                         "$who comes back as a second person. The same entries are here in another " +
@@ -378,6 +379,10 @@ private fun ReviewScreen(
                     colour = theme.textPrimary
                 )
             }
+        }
+
+        beforeRestore(state.mode, state.asked)?.let { sentence ->
+            item { Paragraph(sentence, colour = theme.textPrimary) }
         }
 
         if (plan.changesNothing) {

@@ -130,9 +130,7 @@ private fun Side.hearChange(op: Op.Change, seq: Long, around: Surroundings): Sid
     }
     val closes = if (op.what == What.Settle) closingAll(agreed, rows.values.first(), around) else Own()
     val next = agreed.apply(op, By.Them, seq, closes.copy(rows = rows)) ?: return this
-    // Rows from a backup aren't marked yet, and they are this phone's own again if that Settle up is deleted.
-    val unmarked = closes.closes.keys.filter { it !in marks }
-    return changing { copy(agreed = next, marks = marks + unmarked.associateWith { Mark.Kept }) }
+    return closing(closes).changing { copy(agreed = next) }
 }
 
 /**

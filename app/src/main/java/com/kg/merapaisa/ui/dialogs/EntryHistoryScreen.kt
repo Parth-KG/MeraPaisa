@@ -1,5 +1,7 @@
 package com.kg.merapaisa.ui.dialogs
 
+import com.kg.merapaisa.ui.connect.RefusedSheet
+import com.kg.merapaisa.ui.connect.whyNotClear
 import com.kg.merapaisa.ui.format.entrySpoken
 import com.kg.merapaisa.ui.ButtonLabel
 import androidx.activity.compose.BackHandler
@@ -368,7 +370,9 @@ fun EntryHistoryContent(
         )
     }
 
-    if (showClearConfirm) {
+    if (showClearConfirm && shared.tied != null) {
+        RefusedSheet(whyNotClear(shared.tied, person.name), onClose = { showClearConfirm = false })
+    } else if (showClearConfirm) {
         // What is owed survives a clear: the balance is derived from these rows, so clearing them
         // carries the outstanding amount across as one opening entry. Saying so is the difference
         // between a warning somebody reads and one they guess at. The figure is written into the

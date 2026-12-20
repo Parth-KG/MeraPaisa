@@ -192,6 +192,10 @@ data class Side(
     val offered: Set<String> get() =
         (agreed.offers.values + shown.offers.values).filter { it.open && it.mine }.map { it.row.uid }.toSet()
 
+    /** Rows that this phone has and doesn't count, because they are disputed, by their own uid. */
+    val outside: Map<String, Row>
+        get() = shown.entries.values.filter { it.isOutside }.flatMap { listOfNotNull(it.now.row, it.closing) }.associateBy { it.uid }
+
     /** A Settle up or a Reverse has closed it here, and nothing about it is left to settle. */
     fun isClosed(localUid: String): Boolean = marks[localUid] == Mark.Closed || localUid in shown.closed
 

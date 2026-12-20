@@ -101,6 +101,9 @@ data class Shared(
     /** Somebody has still to settle whether it counts. */
     val open: Boolean get() = dispute != Dispute.None || (held == false && now.row != null)
 
+    /** Its row is out of the ledger for as long as that takes. */
+    val isOutside: Boolean get() = dispute == Dispute.Entry || (held == false && now.row != null)
+
     /** It was deleted, and counts all the same, because the delete of a move that it went with is disputed. */
     val broughtBack: Boolean get() = held == true && now.row == null
 

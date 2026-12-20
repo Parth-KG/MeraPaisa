@@ -26,6 +26,7 @@ import com.kg.merapaisa.sync.wire.What
 import com.kg.merapaisa.sync.wire.decodeMessage
 import com.kg.merapaisa.sync.wire.encodeMessage
 import com.kg.merapaisa.sync.store.GroupPayment
+import com.kg.merapaisa.sync.store.toTransaction
 import kotlin.random.Random
 
 /**
@@ -573,7 +574,7 @@ class Simulator(
         val person = if (random.nextInt(12) == 0) FRIEND else side.personId
         // A move that counts is rare enough, so it doesn't stay alone for long.
         if (random.nextInt(6) == 0 && h.phone.sides.values.any { s -> s.personId > 0 && s.rows.values.any { it.moveId.isNotEmpty() } }) return takeBack(h)
-        when (random.nextInt(if (trouble) 38 else 35)) {
+        when (random.nextInt(if (trouble) 39 else 35)) {
             in 0..3 -> newRow(amount()).let { row -> does(h, "records", "$row for $person") { recordEntries(listOf(row.entry(person))) } }
             4 -> (h.phone.sides.values.filter { it.connected }.map { it.personId } + FRIEND).map { newRow(amount()).entry(it) }
                 .let { rows -> does(h, "records", "a split $rows") { recordEntries(rows) } }
@@ -620,7 +621,30 @@ class Simulator(
                 }
                 count("restored")
             }
+            38 -> if (random.nextInt(4) == 0 && side.stage != Stage.Pairing) merge(h, side)
         }
+    }
+
+    /** What an old backup has and the ledger hasn't comes back, and what is disputed stays out. */
+    private fun merge(h: Handset, side: Side) {
+        val (channel, person) = side.channelId to side.personId
+        val outside = h.phone.outside().map { (whose, row) -> whose to row.uid }.toSet()
+        val back = h.oldLedgers.getValue(channel).values.filter { it.uid !in side.rows && (person to it.uid) !in outside }
+        if (back.isEmpty()) return
+        // Half of a move that was gone counts again without the other one, as it does in any ledger.
+        h.turns.entries.removeAll { (_, halves) -> halves.values.any { uid -> back.any { it.uid == uid } } }
+        val was = h.phone.ledger(person)
+        write(h, "merges ${back.map { it.uid }} into $channel", { before, after -> after.ledger(person).keys - before.ledger(person).keys }) {
+            book.transaction {
+                val before = book.load()
+                people.insertTransactions(back.map { it.toTransaction(person) })
+                val written = book.load()
+                book.save(written, written.added(before, around))
+            }
+        }
+        val came = h.phone.ledger(person).values.sumOf { it.amountMinor } - was.values.sumOf { it.amountMinor }
+        if (came != back.sumOf { it.amountMinor }) fail("$h merged $back, and $came came")
+        count("merged")
     }
 
     private fun dispute(h: Handset, side: Side) {

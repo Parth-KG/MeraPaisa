@@ -137,6 +137,7 @@ class MemoryLedger(private val around: Surroundings? = null) : PersonDao {
             expenses = now.expenses - gone,
             shares = now.shares.filterValues { it.personId != person.id && it.expenseId !in gone },
             aside = now.aside.filterValues { it.personId != person.id },
+            sides = now.sides.mapValues { (_, side) -> if (side.personId == person.id) side.copy(personId = NOBODY) else side },
             invites = now.invites.filterValues { it.personId != person.id }
         )
     }
@@ -162,13 +163,13 @@ class MemoryLedger(private val around: Surroundings? = null) : PersonDao {
     override suspend fun getTransactionsSinceNow(personId: Long, since: Long): List<Transaction> = unused()
     override suspend fun getAppliedPayload(payloadId: String): AppliedPayload? = unused()
     override suspend fun insertAppliedPayload(record: AppliedPayload): Unit = unused()
-    override suspend fun getAllPersonsForBackup(): List<Person> = unused()
-    override suspend fun getAllAppliedPayloadsForBackup(): List<AppliedPayload> = unused()
-    override suspend fun insertPersons(persons: List<Person>): Unit = unused()
+    override suspend fun getAllPersonsForBackup() = now.persons.values.sortedBy { it.id }
+    override suspend fun getAllAppliedPayloadsForBackup(): List<AppliedPayload> = emptyList()
+    override suspend fun insertPersons(persons: List<Person>) = persons.forEach { insertPerson(it) }
     override suspend fun insertAppliedPayloads(records: List<AppliedPayload>): Unit = unused()
-    override suspend fun deleteAllPersons(): Unit = unused()
-    override suspend fun deleteAllTransactions(): Unit = unused()
-    override suspend fun deleteAllAppliedPayloads(): Unit = unused()
+    override suspend fun deleteAllPersons() = now.persons.values.toList().forEach { deletePerson(it) }
+    override suspend fun deleteAllTransactions() = delete { true }
+    override suspend fun deleteAllAppliedPayloads() {}
 
     private companion object {
         /** What `newEntryUid` gives. */
@@ -239,13 +240,13 @@ private class MemoryGroups(private val ledger: MemoryLedger) : GroupDao {
     override fun expenseCountSharedBy(personId: Long): Flow<Int> = unused()
     override suspend fun paidByMember(groupId: Long): List<PersonAmount> = unused()
     override suspend fun owedByMember(groupId: Long): List<PersonAmount> = unused()
-    override suspend fun getAllGroupsForBackup(): List<Group> = unused()
-    override suspend fun getAllGroupMembersForBackup(): List<GroupMember> = unused()
-    override suspend fun getAllExpensesForBackup(): List<Expense> = unused()
-    override suspend fun getAllExpenseSharesForBackup(): List<ExpenseShare> = unused()
-    override suspend fun insertGroups(groups: List<Group>): Unit = unused()
-    override suspend fun insertExpenses(expenses: List<Expense>): Unit = unused()
-    override suspend fun deleteAllGroups(): Unit = unused()
+    override suspend fun getAllGroupsForBackup() = now.groups.values.toList()
+    override suspend fun getAllGroupMembersForBackup() = now.members.toList()
+    override suspend fun getAllExpensesForBackup() = now.expenses.values.toList()
+    override suspend fun getAllExpenseSharesForBackup() = now.shares.values.toList()
+    override suspend fun insertGroups(groups: List<Group>) = groups.forEach { insertGroup(it) }
+    override suspend fun insertExpenses(expenses: List<Expense>) { now = now.copy(expenses = now.expenses + expenses.associateBy { it.id }) }
+    override suspend fun deleteAllGroups() = now.groups.keys.toList().forEach { deleteGroup(it) }
 }
 
 /** The connections as plain data. The entries are in the ledger and nowhere else, as they are in the app. */
@@ -303,7 +304,10 @@ private class MemorySyncDao(private val ledger: MemoryLedger) : SyncDao {
             sides = now.sides + (channel.channelId to Side(channel.channelId, channel.personId!!, channel.inviter))
         )
     }
-    override suspend fun updateChannel(channel: ChannelRow) { now = now.copy(channels = now.channels + (channel.channelId to channel)) }
+    override suspend fun updateChannel(channel: ChannelRow) {
+        val side = now.sides.getValue(channel.channelId).copy(personId = channel.personId ?: NOBODY)
+        now = now.copy(channels = now.channels + (channel.channelId to channel), sides = now.sides + (channel.channelId to side))
+    }
     override suspend fun deleteChannel(channelId: String) { now = now.copy(channels = now.channels - channelId, sides = now.sides - channelId) }
     override suspend fun invites() = now.invites.values.filter { it.personId in now.persons }
     override suspend fun invite(inviteId: String) = invites().firstOrNull { it.inviteId == inviteId }

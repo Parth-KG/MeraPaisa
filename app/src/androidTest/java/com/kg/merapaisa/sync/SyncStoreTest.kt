@@ -46,7 +46,7 @@ class SyncStoreTest {
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val arguments = InstrumentationRegistry.getArguments()
-    private val runs = arguments.getString("simulatorRuns")?.toLong() ?: 12L
+    private val runs = arguments.getString("simulatorRuns")?.toLong() ?: 20L
     private val first = arguments.getString("simulatorSeed")?.toLong() ?: 0L
 
     private fun simulate(trouble: Boolean) {

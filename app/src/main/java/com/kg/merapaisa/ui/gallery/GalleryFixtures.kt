@@ -21,6 +21,7 @@ import com.kg.merapaisa.data.ShareScope
 import com.kg.merapaisa.data.SharedEntry
 import com.kg.merapaisa.data.Transaction
 import com.kg.merapaisa.data.Transfer
+import com.kg.merapaisa.sync.rules.Refusal
 import com.kg.merapaisa.sync.rules.Row
 import com.kg.merapaisa.ui.BackupFlowState
 import com.kg.merapaisa.ui.ImportFlowState
@@ -28,6 +29,7 @@ import com.kg.merapaisa.ui.MoveDebtFlowState
 import com.kg.merapaisa.ui.RestoreSource
 import com.kg.merapaisa.ui.ShareFlowState
 import com.kg.merapaisa.ui.UpdateFlowState
+import com.kg.merapaisa.ui.backup.restoreDoneMessage
 import com.kg.merapaisa.ui.connect.FirstConnectionState
 import com.kg.merapaisa.ui.connect.OfferLine
 
@@ -359,6 +361,16 @@ object Fixtures {
             )
         }
 
+    /** Replacing the ledger of a phone that is connected with two people, and what it says once that is done. */
+    val backupReviewConnected: BackupFlowState.Reviewing
+        get() = backupReviewMerge.let {
+            it.copy(mode = RestoreMode.Replace, plan = it.plan.copy(mode = RestoreMode.Replace, photosForPeopleAlreadyHere = 0, secondPeople = emptyList()), connected = connected)
+        }
+    val backupReviewMergeConnected get() = backupReviewMerge.copy(connected = connected)
+    val backupDoneConnected: BackupFlowState.Done
+        get() = restoreDoneMessage(backupReviewConnected.plan, asked = listOf("Asha"), alone = listOf("Bilal")).let { (title, detail) -> BackupFlowState.Done(title, detail) }
+    private val connected = mapOf(asha.id to "Asha", bilal.id to "Bilal")
+
     val backupDone = BackupFlowState.Done(
         "Ledger restored",
         "Your ledger now matches the file exactly. Added 7 people, 38 entries."
@@ -450,6 +462,9 @@ object Fixtures {
                 selected = plan.defaultSelection
             )
         }
+
+    /** The same link from someone connected, whose entries come by themselves. */
+    val importFromConnected get() = importConfirming.copy(targetPersonId = null, plan = null, selected = emptySet(), tied = mapOf(asha.id to Refusal.NotWhileConnected, bilal.id to Refusal.Disputed))
 
     val importDone = ImportFlowState.Done(
         ImportOutcome.Reconciled(added = 1, updated = 1, removed = 0, netMinor = 1_250_00),

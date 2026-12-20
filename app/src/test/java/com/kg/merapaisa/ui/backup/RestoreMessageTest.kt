@@ -59,4 +59,32 @@ class RestoreMessageTest {
         assertEquals("Ledger restored", title)
         assertEquals("Your ledger now matches the file exactly. Added 7 people, 38 entries.", detail)
     }
+
+    @Test
+    fun `with someone connected the preview and the message say what their phone does`() {
+        assertEquals(null, beforeRestore(RestoreMode.Merge, emptyList()))
+        assertEquals("You're connected with Asha, so they're asked about the entries this adds.", beforeRestore(RestoreMode.Merge, listOf("Asha")))
+        assertEquals(
+            "You're connected with Asha and Bilal. Once this is done, your phones compare, and anything only one of you has waits for a yes.",
+            beforeRestore(RestoreMode.Replace, listOf("Asha", "Bilal"))
+        )
+        assertEquals(
+            "Added 0 people, 2 entries. Asha and Bilal are asked about the new entries.",
+            restoreDoneMessage(plan(RestoreMode.Merge, entries = 2), listOf("Asha", "Bilal")).second
+        )
+        assertEquals(
+            "Your ledger now matches the file exactly. Added 1 person, 2 entries. Your phone now compares with Asha's, and anything " +
+                "only one of you has waits for a yes. This file has nobody for your connection with Bilal. Choose who they are in " +
+                "Settings, under Connected people.",
+            restoreDoneMessage(plan(RestoreMode.Replace, people = 1, entries = 2), listOf("Asha"), alone = listOf("Bilal")).second
+        )
+    }
+
+    @Test
+    fun `a saved backup says what it leaves out, and still counts as saved`() {
+        assertEquals("", notInTheBackup(0))
+        assertEquals(" 1 disputed entry isn't in it, because it doesn't count.", notInTheBackup(1))
+        assertEquals(" 2 disputed entries aren't in it, because they don't count.", notInTheBackup(2))
+        assertEquals(true, lastRunSucceeded("Saved a backup." + notInTheBackup(2)))
+    }
 }

@@ -23,6 +23,10 @@ class SyncEngineTest : EngineChecks() {
     override fun handset(name: String) = memoryHandset(name, network)
 }
 
+class RestoringTest : RestoringChecks() {
+    override fun handset(name: String) = memoryHandset(name, network)
+}
+
 class PairingTest : PairingChecks() {
     override fun handset(name: String) = memoryHandset(name, network)
 }

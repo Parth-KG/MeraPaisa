@@ -31,8 +31,8 @@ abstract class TalkingPhones {
         talk()
     }
 
-    /** Both remove it and then make a new one, with [between] in the middle. */
-    protected fun connectAgain(channel: String, between: () -> Unit = {}) {
+    /** Both remove it and then make a new one, with [between] in the middle and [meanwhile] before either has heard of the other. */
+    protected fun connectAgain(channel: String, meanwhile: () -> Unit = {}, between: () -> Unit = {}) {
         members.getValue(channel).forEach { change(it) { ended(channel, Stage.Left, around) } }
         between()
         log.getValue(channel).clear()
@@ -41,6 +41,7 @@ abstract class TalkingPhones {
                 Side(channel, personId, inviter, rows = rows, cleared = cleared).following(this).let { if (inviter) it.greet("Parth", "INR", around) else it }
             }
         }
+        meanwhile()
         talk()
     }
 

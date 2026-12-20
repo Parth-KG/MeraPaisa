@@ -6,6 +6,7 @@ import com.kg.merapaisa.data.RestoreMode
 import com.kg.merapaisa.data.ReconcilePlan
 import com.kg.merapaisa.data.RestorePlan
 import com.kg.merapaisa.data.SharePayload
+import com.kg.merapaisa.sync.rules.Refusal
 
 /**
  * Which list is on screen. Each name is also the tab's label.
@@ -182,7 +183,9 @@ sealed interface ImportFlowState {
          */
         val plan: ReconcilePlan? = null,
         /** The uids ticked to apply. Seeded from [ReconcilePlan.defaultSelection]. */
-        val selected: Set<String> = emptySet()
+        val selected: Set<String> = emptySet(),
+        /** Who it can't be filed against, and why (v4.0.0). */
+        val tied: Map<Long, Refusal> = emptyMap()
     ) : ImportFlowState {
         val canApply: Boolean
             get() = !busy && (targetPersonId != null || !newPersonName.isNullOrBlank())
@@ -247,8 +250,14 @@ sealed interface BackupFlowState {
         val appVersion: String?,
         val mode: RestoreMode,
         val plan: RestorePlan,
-        val busy: Boolean = false
+        val busy: Boolean = false,
+        /** Who this phone is connected with (v4.0.0). */
+        val connected: Map<Long, String> = emptyMap()
     ) : BackupFlowState {
+        /** Of those, whose phone hears of what this does. */
+        val asked: List<String>
+            get() = (if (mode == RestoreMode.Replace) connected else connected.filterKeys { id -> plan.transactions.any { it.personId == id } }).values.toList()
+
         /**
          * True when Replace would destroy groups the file cannot put back.
          *

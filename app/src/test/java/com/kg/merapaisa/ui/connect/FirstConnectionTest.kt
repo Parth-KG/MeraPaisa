@@ -1,5 +1,7 @@
 package com.kg.merapaisa.ui.connect
 
+import com.kg.merapaisa.data.Person
+import com.kg.merapaisa.data.PersonWithBalance
 import com.kg.merapaisa.sync.rules.Agreed
 import com.kg.merapaisa.sync.rules.By
 import com.kg.merapaisa.sync.rules.Offer
@@ -11,6 +13,7 @@ import com.kg.merapaisa.sync.rules.Side
 import com.kg.merapaisa.sync.rules.Stage
 import com.kg.merapaisa.sync.rules.Version
 import com.kg.merapaisa.sync.wire.Kind
+import com.kg.merapaisa.ui.share.heldBack
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -144,5 +147,28 @@ class FirstConnectionTest {
             assertTrue(title.isNotBlank() && !title.endsWith("."))
             assertTrue("$why: $body", "Nothing has changed" in body || why == Refusal.Nothing || why == Refusal.NotWhileConnected)
         }
+    }
+
+    @Test
+    fun `clearing a history and changing a currency say why not`() {
+        assertEquals("Clearing would change only your side. Remove the connection with Asha first.", whyNotClear(Refusal.NotWhileConnected, "Asha").second)
+        assertEquals("Something here is disputed", whyNotClear(Refusal.Disputed, "Asha").first)
+        assertEquals("You and Asha are connected, and both phones count in INR. To change it, remove the connection first.", whyNotCurrency(Refusal.NotWhileConnected, "Asha", "INR"))
+        assertTrue("disputed" in whyNotCurrency(Refusal.Disputed, "Asha", "INR"))
+    }
+
+    @Test
+    fun `an update link says why somebody isn't in the list`() {
+        val why = mapOf(1L to Refusal.NotWhileConnected, 2L to Refusal.NotWhileConnected, 3L to Refusal.Disputed)
+        fun people(vararg ids: Pair<Long, String>) = ids.map { (id, name) -> PersonWithBalance(Person(id = id, name = name), 0) }
+        assertEquals(emptyList<String>(), heldBack(emptyList(), why))
+        assertEquals(listOf("Asha isn't here because you're connected, so what they record reaches you by itself."), heldBack(people(1L to "Asha"), why))
+        assertEquals(
+            listOf(
+                "Asha and Bilal aren't here because you're connected, so what they record reaches you by itself.",
+                "Sasti isn't here because something between you is disputed. Settle that first, in their history."
+            ),
+            heldBack(people(1L to "Asha", 2L to "Bilal", 3L to "Sasti"), why)
+        )
     }
 }

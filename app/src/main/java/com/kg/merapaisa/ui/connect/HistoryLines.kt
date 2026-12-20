@@ -15,6 +15,7 @@ import com.kg.merapaisa.sync.rules.Side
 import com.kg.merapaisa.sync.rules.Stage
 import com.kg.merapaisa.sync.rules.mentions
 import com.kg.merapaisa.sync.rules.moveOf
+import com.kg.merapaisa.sync.rules.tied
 import com.kg.merapaisa.sync.rules.toAnswer
 import com.kg.merapaisa.sync.rules.turn
 import com.kg.merapaisa.sync.rules.whyItStays
@@ -69,7 +70,12 @@ data class HistoryNotice(val lines: List<String>, val steps: List<NoticeStep> = 
 /** [GotIt] is for what came to nothing, and [EndRead] for a connection that is over. */
 enum class NoticeStep(val label: String) { GoThrough("Go through them"), ConnectAgain("Connect again"), GotIt("Got it"), EndRead("Got it") }
 
-data class SharedHistory(val lines: List<HistoryLine>, val notices: List<HistoryNotice> = emptyList())
+data class SharedHistory(
+    val lines: List<HistoryLine>,
+    val notices: List<HistoryNotice> = emptyList(),
+    /** Why this history can't be cleared, or null when it can. */
+    val tied: Refusal? = null
+)
 
 /** The history of someone, with what the two phones have to say about it. With nobody connected it is just the entries. */
 internal fun historyOf(person: PersonWithBalance, entries: List<Transaction>, phone: Phone?, ending: Ending?, people: Map<Long, String>, now: Long): SharedHistory {
@@ -78,7 +84,7 @@ internal fun historyOf(person: PersonWithBalance, entries: List<Transaction>, ph
     val here = entries.map(words::lineOf)
     val uids = entries.map { it.uid }.toSet()
     val away = words.away().filter { it.entry.uid !in uids }
-    return SharedHistory((here + away).sortedByDescending { it.entry.timestamp }, words.notices())
+    return SharedHistory((here + away).sortedByDescending { it.entry.timestamp }, words.notices(), phone.tied(person.id))
 }
 
 /** What Balances says beside which way the balance runs, or null. */

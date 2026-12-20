@@ -103,15 +103,25 @@ class Gate(
         }
     }
 
-    /** For what would rewrite one side alone: clearing a history, another currency, an update link. */
-    suspend fun <T : Any> unlessConnected(personId: Long, step: suspend () -> T): T? {
+    /** Whose ledger can't be rewritten here alone, and why. */
+    suspend fun tied(): Map<Long, Refusal> = book.transaction {
+        if (!book.hasAnyone()) return@transaction emptyMap()
+        val phone = book.load()
+        (phone.sides.values.map { it.personId } + phone.aside.values.map { it.personId }).toSet().mapNotNull { id -> phone.tied(id)?.let { id to it } }.toMap()
+    }
+
+    /**
+     * For what would rewrite one side alone: clearing a history, another currency, an update link. The last only
+     * adds and corrects entries, so [rewrites] is false for it.
+     */
+    suspend fun <T : Any> unlessConnected(personId: Long, rewrites: Boolean = true, step: suspend () -> T): T? {
         var why: Refusal? = null
         val done = book.transaction {
             if (!book.hasAnyone()) return@transaction step()
             val phone = book.load()
             why = phone.tied(personId)
             if (why != null) return@transaction null
-            val after = phone.rewritten(personId)
+            val after = if (rewrites) phone.rewritten(personId) else phone
             if (after != phone) book.save(phone, after)
             step()
         }

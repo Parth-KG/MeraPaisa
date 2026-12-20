@@ -661,6 +661,44 @@ class RulesTest : TalkingPhones() {
     }
 
     @Test
+    fun `a Reverse that says it covers something disputed does nothing`() {
+        fun lunch(dispute: Dispute) = Agreed(mapOf("a" to Shared("a", "a", Kind.Plain, By.Me, Version(By.Me, 1, row("a", 500)), dispute = dispute)))
+        val reverse = Op.Change("c", What.Reverse, seen = 5, lines = listOf(Line.Put("z", -500, clock, "")), covers = listOf("a"))
+        assertNull(lunch(Dispute.Entry).apply(reverse, By.Them, 6, Own()))
+        assertEquals(0L, lunch(Dispute.None).apply(reverse, By.Them, 6, Own())!!.sumMinor)
+    }
+
+    @Test
+    fun `what a file brought and a Settle up closed before they compared can be offered once that is deleted`() {
+        for (who in listOf("parth", "rondu")) with(RulesTest()) {
+            connect("r", listOf(row("a", 500)), listOf(row("a", -500)))
+            change("parth") { with("r", sides.getValue("r").let { it.copy(rows = it.rows + ("file" to row("file", 300))) }).added(this, around) }
+            settles(who)
+            post(who, "r")
+            read("parth", "r")
+            talk()
+            assertEquals(listOf(0L, 0L), balances("r"))
+            deletes(who, "z")
+            talk()
+            assertEquals(listOf(800L, -500L), balances("r"))
+            assertEquals(Mark.Kept, side("parth", "r").marks["file"])
+            tap("parth") { offer(1, "file", around) }
+            talk()
+            yes("rondu", offerTo("rondu").id)
+            talk()
+            assertEquals(listOf(800L, -800L), balances("r"))
+        }
+    }
+
+    @Test
+    fun `half of a move is only the mover's to delete`() {
+        val half = Agreed(mapOf("m" to Shared("m", "m", Kind.Move, By.Them, Version(By.Them, 1, row("m", 500)))))
+        val delete = Op.Change("c", What.Delete, seen = 5, lines = listOf(Line.Remove("m")))
+        assertNull(half.apply(delete, By.Me, 6, Own()))
+        assertEquals(0L, half.apply(delete, By.Them, 6, Own())!!.sumMinor)
+    }
+
+    @Test
     fun `what was closed here isn't matched when the histories are compared again`() {
         connect("r", mine = listOf(row("a", 500)), theirs = listOf(row("a", -700)))
         no("parth", offerTo("parth").id)
@@ -848,6 +886,33 @@ class RulesTest : TalkingPhones() {
         tap("rondu") { accept(1, "m1", around) }
         talk()
         assertEquals(listOf(0L, 0L, 0L, 0L), everyone())
+    }
+
+    @Test
+    fun `a delete that is accepted while someone else in the move connects again stands for everyone`() {
+        connect("r")
+        connect("s")
+        moves()
+        tap("parth") { takeBack(takesBack(clock + 1), around) }
+        talk()
+        connectAgain("s", between = { deletesMove() }, meanwhile = {
+            post("parth", "r")
+            read("rondu", "r")
+            tap("rondu") { dispute(1, "t1", false, around) }
+            post("rondu", "r")
+            read("parth", "r")
+            while (side("parth", "s").outbox.none { it.op is Op.Pairs }) for (who in listOf("parth", "sasti")) { post(who, "s"); read(who, "s") }
+            assertEquals(setOf("m2", "t2"), side("parth", "s").rows.keys)
+            tap("rondu") { accept(1, "t1", around) }
+            post("rondu", "r")
+            read("parth", "r")
+            assertEquals("the histories Parth and Sasti are comparing still have it", emptySet<String>(), side("parth", "s").rows.keys)
+        })
+        assertEquals("Sasti hears that it was deleted", emptySet<String>(), side("sasti", "s").rows.keys)
+        assertEquals("and it stays so for Rondu", emptySet<String>(), side("rondu", "r").rows.keys + side("parth", "r").rows.keys + side("parth", "s").rows.keys)
+        tap("sasti") { dispute(1, "m2", false, around) }
+        talk()
+        assertEquals("who can still say that it shouldn't have been", 4, listOf("parth" to "r", "parth" to "s", "rondu" to "r", "sasti" to "s").count { (who, on) -> side(who, on).rows.size == 2 })
     }
 
     @Test

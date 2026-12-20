@@ -190,7 +190,9 @@ class SyncEngine(
     // --- One turn ------------------------------------------------------------------------------
 
     private suspend fun Device.exchange() {
-        val boxes = live().mapNotNull { row ->
+        // With nobody in the ledger to write anything for, a connection waits at the relay until it has someone again.
+        val sides = book.transaction { book.load() }.sides
+        val boxes = live().filter { sides[it.channelId]?.waitsForSomeone == false }.mapNotNull { row ->
             keys.unwrap(row.wrappedKey, row.channelId)?.let { row.channelId to Open(ChannelBox(row.channelId, it), row.peerSignKey) }
         }.toMap()
         // The relay won't take more on these for now, and these hold something only a later version reads.

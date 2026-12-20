@@ -22,6 +22,7 @@ import com.kg.merapaisa.sync.Gate
 import com.kg.merapaisa.sync.Outcome
 import com.kg.merapaisa.sync.rules.Asked
 import com.kg.merapaisa.sync.rules.Phone
+import com.kg.merapaisa.sync.rules.Refusal
 import com.kg.merapaisa.sync.rules.Surroundings
 import com.kg.merapaisa.sync.rules.Written
 import com.kg.merapaisa.sync.rules.delete
@@ -51,8 +52,8 @@ class PersonRepository(
         gate?.through(step, ask) ?: (step() to Outcome.Done)
 
     /** Null, and nothing written, for someone connected: it would rewrite one of the two ledgers alone. */
-    private suspend fun <T : Any> alone(personId: Long, step: suspend () -> T): T? =
-        if (gate == null) step() else gate.unlessConnected(personId, step)
+    private suspend fun <T : Any> alone(personId: Long, rewrites: Boolean = true, step: suspend () -> T): T? =
+        if (gate == null) step() else gate.unlessConnected(personId, rewrites, step)
 
     /** Everyone with their balance: direct entries only, since groups are kept apart. */
     fun personsWithBalances(): Flow<List<PersonWithBalance>> =
@@ -268,6 +269,9 @@ class PersonRepository(
     suspend fun personsForImport(): List<PersonWithBalance> =
         dao.getPersonsWithBalancesNow()
 
+    /** Who no link can be filed against, and why: their entries come by themselves, or some are disputed (v4.0.0). */
+    suspend fun tied(): Map<Long, Refusal> = gate?.tied().orEmpty()
+
     /**
      * The entries the next link for this person would carry.
      *
@@ -351,8 +355,10 @@ class PersonRepository(
      * the year 5000; left alone, such an entry would sit at the top of the history forever and
      * poison the watermark for every later share. Clamping only ever moves a timestamp backwards
      * to the present, so a genuine entry is untouched.
+     *
+     * Null, and nothing written, for someone connected.
      */
-    suspend fun importPayload(personId: Long, payload: SharePayload, now: Long): ImportOutcome {
+    suspend fun importPayload(personId: Long, payload: SharePayload, now: Long): ImportOutcome? {
         val entries = payload.mirrored().map {
             Transaction(
                 personId = personId,
@@ -366,7 +372,7 @@ class PersonRepository(
                 fromShare = true
             )
         }
-        return dao.applyPayload(personId, payload, entries, now)
+        return alone(personId, rewrites = false) { dao.applyPayload(personId, payload, entries, now) }
             .also { if (it is ImportOutcome.Applied) notifier.onLedgerChanged() }
     }
 
@@ -410,10 +416,9 @@ class PersonRepository(
          */
         selected: Set<String>?,
         now: Long
-    ): ImportOutcome {
+    ): ImportOutcome? = alone(personId, rewrites = false) {
         val plan = previewReconcile(personId, payload, now)
         val write: ReconcileWrite = plan.writesFor(personId, selected ?: plan.defaultSelection)
-        return dao.applyReconcile(personId, payload, write, now)
-            .also { if (it is ImportOutcome.Reconciled && !it.changedNothing) notifier.onLedgerChanged() }
-    }
+        dao.applyReconcile(personId, payload, write, now)
+    }.also { if (it is ImportOutcome.Reconciled && !it.changedNothing) notifier.onLedgerChanged() }
 }

@@ -46,6 +46,7 @@ import com.kg.merapaisa.data.ReconcilePlan
 import com.kg.merapaisa.data.SharePayload
 import com.kg.merapaisa.data.claimedNameForDisplay
 import com.kg.merapaisa.data.normaliseCurrency
+import com.kg.merapaisa.sync.rules.Refusal
 import com.kg.merapaisa.ui.ImportFlowState
 import com.kg.merapaisa.ui.RowDivider
 import com.kg.merapaisa.ui.TextRowInset
@@ -53,6 +54,7 @@ import com.kg.merapaisa.ui.UnreadableReason
 import com.kg.merapaisa.ui.betaLabel
 import com.kg.merapaisa.ui.format.AmountText
 import com.kg.merapaisa.ui.format.amountString
+import com.kg.merapaisa.ui.format.listed
 import com.kg.merapaisa.ui.theme.MeraPaisaType
 import com.kg.merapaisa.ui.theme.Shapes
 import com.kg.merapaisa.ui.theme.Spacing
@@ -237,7 +239,7 @@ private fun ConfirmingScreen(
 
     // Only people in the payload's currency: importing into another would mean inventing an
     // exchange rate the sender never agreed to, so those are not offered at all.
-    val eligible = persons.filter { normaliseCurrency(it.currency) == payload.currency }
+    val (held, eligible) = persons.filter { normaliseCurrency(it.currency) == payload.currency }.partition { it.id in state.tied }
 
     // Ticked deletions take entries out of this ledger. That is the one destructive thing on the
     // screen, so it is asked as a question rather than folded into "Record it".
@@ -324,7 +326,11 @@ private fun ConfirmingScreen(
             }
         }
 
-        if (eligible.isEmpty() && newName == null) {
+        heldBack(held, state.tied).forEach { sentence ->
+            item { Column(Modifier.padding(top = Spacing.md)) { Paragraph(sentence) } }
+        }
+
+        if (eligible.isEmpty() && held.isEmpty() && newName == null) {
             item {
                 Paragraph("Nobody you track uses ${payload.currency}, so this has to go to someone new.")
             }
@@ -393,6 +399,24 @@ private fun ConfirmingScreen(
             onDismiss = { confirmingDeletions = false }
         )
     }
+}
+
+/** Why people in the link's currency aren't in the list: their entries come by themselves, or have to be settled first. */
+internal fun heldBack(people: List<PersonWithBalance>, why: Map<Long, Refusal>): List<String> {
+    val (connected, disputed) = people.partition { why[it.id] == Refusal.NotWhileConnected }
+    fun name(them: List<PersonWithBalance>) = listed(them.map { it.name })
+    return listOfNotNull(
+        when (connected.size) {
+            0 -> null
+            1 -> "${name(connected)} isn't here because you're connected, so what they record reaches you by itself."
+            else -> "${name(connected)} aren't here because you're connected, so what they record reaches you by itself."
+        },
+        when (disputed.size) {
+            0 -> null
+            1 -> "${name(disputed)} isn't here because something between you is disputed. Settle that first, in their history."
+            else -> "${name(disputed)} aren't here because something with each of them is disputed. Settle that first, in their histories."
+        }
+    )
 }
 
 /**

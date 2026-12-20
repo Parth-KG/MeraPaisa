@@ -716,4 +716,22 @@ class RestorePlanTest {
         assertEquals(0, plan.groups.size)
         assertEquals(6L, plan.expenses.single().groupId)
     }
+
+    // --- Disputed entries (v4.0.0) ---------------------------------------------------------------
+
+    @Test
+    fun `an entry that is disputed isn't added back, by its uid or by what it says`() {
+        val file = backup()
+        val here = emptyLedger().plus(merge(emptyLedger(), file))
+        val chai = here.transactions.single { it.note == "Chai" }
+        val without = here.copy(transactions = here.transactions - chai)
+        assertEquals(listOf("Chai"), merge(without, file).transactions.map { it.note })
+
+        val csv = file.copy(transactions = file.transactions.map { it.copy(uid = "csv" + it.id) }, mintedUids = file.transactions.map { "csv" + it.id }.toSet())
+        for (incoming in listOf(file, csv)) {
+            val plan = planRestore(without, incoming, RestoreMode.Merge, SELF_ID, disputed = listOf(chai))
+            assertEquals(emptyList<String>(), plan.transactions.map { it.note })
+            assertEquals("it is here, only not counted", 3, plan.alreadyPresent.transactions)
+        }
+    }
 }

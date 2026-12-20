@@ -2,6 +2,7 @@ package com.kg.merapaisa.sync
 
 import com.kg.merapaisa.data.Person
 import com.kg.merapaisa.data.Transaction
+import com.kg.merapaisa.repository.BackupRepository
 import com.kg.merapaisa.sync.crypto.newRandomId
 import com.kg.merapaisa.sync.crypto.randomBytes
 import com.kg.merapaisa.sync.relay.PretendNetwork
@@ -32,6 +33,9 @@ class Handset(
     var isAlone = 0
 
     val engine = SyncEngine(home.book, dao, home.people, keys, around, alone = { isAlone++ }) { RelayClient(it, network) { network.relay.now + clockOff } }
+
+    val restoring = Restoring(home.book, dao, home.people, home.groups, around)
+    val backups = BackupRepository(home.people, home.groups, connections = restoring) { step -> home.book.transaction(step) }
 
     fun turn(ifWaiting: Boolean = false): Ending = home.run { engine.run(ifWaiting) }
 

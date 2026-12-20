@@ -6,6 +6,8 @@ import com.kg.merapaisa.data.canOfferPayQr
 import com.kg.merapaisa.data.canShowPayQr
 import com.kg.merapaisa.data.normaliseCurrency
 import com.kg.merapaisa.data.upiPayLink
+import com.kg.merapaisa.sync.rules.tied
+import com.kg.merapaisa.ui.connect.whyNotCurrency
 import com.kg.merapaisa.ui.dialogs.OwnUpiSheet
 import com.kg.merapaisa.ui.dialogs.ownUpiPrompt
 import androidx.compose.foundation.rememberScrollState
@@ -124,6 +126,7 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
     val ui by viewModel.uiState.collectAsState()
     val ledgerReady by viewModel.ledgerReady.collectAsState()
     val connected by connecting.connected.collectAsState()
+    val sharedPhone by connecting.phone.collectAsState()
     val connectSheet by connecting.sheet.collectAsState()
     val openingLink by connecting.opening.collectAsState()
     val review by connecting.review.collectAsState()
@@ -509,7 +512,8 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
                         currency = currency,
                         convertBalance = shouldConvert
                     ) { viewModel.editPerson(null) }
-                }
+                },
+                currencyFixed = sharedPhone?.tied(editingPerson.id)?.let { whyNotCurrency(it, editingPerson.name, normaliseCurrency(editingPerson.currency)) }
             )
         }
         if (historyPerson != null) {
