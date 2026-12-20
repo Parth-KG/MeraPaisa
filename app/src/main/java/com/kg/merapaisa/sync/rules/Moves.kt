@@ -229,12 +229,7 @@ internal fun Phone.takeOut(channelId: String, entry: Shared, around: Surrounding
     val without = lines.groupBy({ it.first }, { it.second }).entries.fold(this) { phone, (channel, theirs) ->
         theirs.chunked(MAX_LINES).fold(phone) { p, some -> p.with(channel, p.sides.getValue(channel).act(What.Withdraw, some, around)) }
     }
-    if (entry.now.row == null) return Asked.Ok(without)
-    // Nor is anyone still asked to add their half of it.
-    return Asked.Ok(sides.values.filter { it.connected }.fold(without) { phone, side ->
-        val offers = side.shown.offers.values.filter { it.open && it.mine && it.row.moveId == move && it.row.timestamp >= timeOf(entry.turn) }.map { it.id }.toSet()
-        if (offers.isEmpty()) phone else phone.with(side.channelId, phone.sides.getValue(side.channelId).answer(emptySet(), offers, around))
-    })
+    return Asked.Ok(without)
 }
 
 /** Halves that are only in this phone's own ledger, by the turn they go with. */

@@ -5,10 +5,10 @@ import com.kg.merapaisa.sync.crypto.ChannelBox
 import com.kg.merapaisa.sync.relay.FakeRelay
 import com.kg.merapaisa.sync.relay.PretendNetwork
 import com.kg.merapaisa.sync.relay.Reply
+import com.kg.merapaisa.sync.rules.Compared
 import com.kg.merapaisa.sync.rules.Dispute
 import com.kg.merapaisa.sync.rules.Phone
 import com.kg.merapaisa.sync.rules.Stage
-import com.kg.merapaisa.sync.rules.toAnswer
 import com.kg.merapaisa.sync.rules.remove
 import com.kg.merapaisa.sync.store.Book
 import org.junit.Assert.assertEquals
@@ -90,7 +90,7 @@ abstract class EngineChecks {
     }
 
     @Test
-    fun theFirstComparingOffersWhatTheOtherDoesNotHave() {
+    fun whatOnlyOneOfThemHadCountsOnBothOnceTheyHaveCompared() {
         ronduHere = you.add("Rondu")
         youThere = rondu.add("Parth")
         you.records(ronduHere, 10_000, "Cab", at = start - 5_000)
@@ -98,10 +98,11 @@ abstract class EngineChecks {
         rondu.records(youThere, 3_000, "Tea", at = start - 3_000)
         connect(you, ronduHere, rondu, youThere, network)
         everyoneCatchesUp(you, rondu)
-        assertEquals(listOf("Tea"), you.side(ronduHere).toAnswer().map { it.words })
-        you.approveAll(ronduHere)
-        everyoneCatchesUp(you, rondu)
         bothAgree(7_000)
+        assertEquals(Compared(matched = 1, theirs = 1), you.side(ronduHere).compared)
+        assertEquals(Compared(matched = 1, mine = 1), rondu.side(youThere).compared)
+        assertEquals(Outcome.Done, you.home.run { you.home.gate.comparedRead(ronduHere) })
+        assertEquals(null, you.restarted().side(ronduHere).compared)
     }
 
     @Test
@@ -114,9 +115,7 @@ abstract class EngineChecks {
         }
         connect(you, ronduHere, rondu, youThere, network)
         everyoneCatchesUp(you, rondu)
-        assertEquals(words.size, rondu.side(youThere).toAnswer().size)
-        rondu.approveAll(youThere)
-        everyoneCatchesUp(rondu, you)
+        assertEquals(Compared(theirs = words.size), rondu.side(youThere).compared)
         bothAgree(words.indices.sumOf { 100L + it })
     }
 

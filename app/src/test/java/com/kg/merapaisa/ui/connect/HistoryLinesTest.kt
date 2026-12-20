@@ -1,5 +1,6 @@
 package com.kg.merapaisa.ui.connect
 
+import com.kg.merapaisa.data.OPENING_UID_PREFIX
 import com.kg.merapaisa.data.Person
 import com.kg.merapaisa.data.PersonWithBalance
 import com.kg.merapaisa.sync.Ending
@@ -7,6 +8,7 @@ import com.kg.merapaisa.sync.memoryHome
 import com.kg.merapaisa.sync.rules.Asked
 import com.kg.merapaisa.sync.rules.By
 import com.kg.merapaisa.sync.rules.Dispute
+import com.kg.merapaisa.sync.rules.Mark
 import com.kg.merapaisa.sync.rules.Phone
 import com.kg.merapaisa.sync.rules.Refusal
 import com.kg.merapaisa.sync.rules.Simulator
@@ -14,17 +16,18 @@ import com.kg.merapaisa.sync.rules.Stage
 import com.kg.merapaisa.sync.rules.TalkingPhones
 import com.kg.merapaisa.sync.rules.ThisTest
 import com.kg.merapaisa.sync.rules.accept
-import com.kg.merapaisa.sync.rules.decline
+import com.kg.merapaisa.sync.rules.addForBoth
+import com.kg.merapaisa.sync.rules.comparedRead
 import com.kg.merapaisa.sync.rules.dispute
 import com.kg.merapaisa.sync.rules.endRead
 import com.kg.merapaisa.sync.rules.fix
-import com.kg.merapaisa.sync.rules.offer
 import com.kg.merapaisa.sync.rules.remove
 import com.kg.merapaisa.sync.rules.sayTheSame
 import com.kg.merapaisa.sync.rules.settleHere
 import com.kg.merapaisa.sync.rules.withdraw
 import com.kg.merapaisa.sync.store.toRow
 import com.kg.merapaisa.sync.store.toTransaction
+import com.kg.merapaisa.sync.wire.Kind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -179,22 +182,44 @@ class HistoryLinesTest : TalkingPhones() {
     }
 
     @Test
-    fun `what only one of you has says so, and can be asked about again`() {
+    fun `what only one of you had counts on both, and the history says so until it is read`() {
         connect("r", mine = listOf(row("a", 500), row("b", 200, at = clock - 40L * 24 * 3_600_000)), theirs = listOf(row("c", 900, at = clock - 90L * 24 * 3_600_000)))
-        assertEquals("Rondu is asked to add this. It counts only here until then.", line("parth").status)
-        assertEquals(Refusal.EntryWaits, line("parth").stays)
-        assertEquals(listOf("Rondu has an entry you don't."), history("parth").notices.single().lines)
-        assertEquals(listOf(NoticeStep.GoThrough), history("parth").notices.single().steps)
-        assertEquals("1 to go through", attentionOf(side("parth", "r")))
+        assertNull(line("parth").status)
+        assertEquals(listOf("Dispute this entry"), line("parth", "c").menu())
+        assertEquals(listOf("Dispute this entry"), line("rondu").menu())
+        assertNull("nobody has anything to go through", attentionOf(side("parth", "r")))
+        val notice = history("parth").notices.single()
+        assertEquals(
+            listOf("1 entry that only Rondu had now counts on both phones, and so do 2 of yours. If it's wrong or here twice, you can dispute it."), notice.lines
+        )
+        assertEquals(listOf(NoticeStep.ComparedRead), notice.steps)
+        change("parth", "r") { comparedRead() }
+        assertEquals(emptyList<HistoryNotice>(), history("parth").notices)
+        assertEquals("the other one reads it on their own phone", 1, history("rondu").notices.size)
+    }
 
-        val asked = line("parth").actions.single()
-        assertEquals("Stop asking", asked.label)
-        tap("parth") { decline(1, setOf(asked.id), around) }
-        assertEquals("You've stopped asking Rondu to add this. That's settled once you're online.", line("parth").status)
-        talk()
+    @Test
+    fun `where the balances agreed, what only one has says so, and can be added for the other`() {
+        connect("r", mine = listOf(row("a", 500), row("b", 200)), theirs = listOf(row("c", -700, at = clock - 90L * 24 * 3_600_000)))
         assertEquals("Only on your phone.", line("parth").status)
-        assertEquals(listOf("Ask Rondu to add it"), line("parth").offers())
+        assertEquals(listOf("Add it for Rondu too"), line("parth").offers())
         assertNull(line("parth").stays)
+        assertEquals(
+            listOf("Your balances agree already, so nothing else was added: 2 entries stay only on your phone, and 1 only on Rondu's."), history("parth").notices.single().lines
+        )
+        tap("parth") { addForBoth(1, "a", around) }
+        assertNull(line("parth").status)
+        talk()
+        assertEquals(listOf("Dispute this entry"), line("rondu").menu())
+        assertEquals(-1_200L, side("rondu", "r").balanceMinor)
+    }
+
+    @Test
+    fun `an opening balance and the entries folded into it say which phone has what`() {
+        connect("r", mine = listOf(row("a", 500), row("b", 200)), theirs = listOf(row("${OPENING_UID_PREFIX}1", -700, at = clock - 1, kind = Kind.Opening)), cleared = setOf("a", "b"))
+        assertEquals("Only on your phone. Rondu counts it in an opening balance.", line("parth").status)
+        assertTrue(line("parth").offers().isEmpty())
+        assertEquals("Only on your phone. Parth has the entries it stands for.", line("rondu", "${OPENING_UID_PREFIX}1").status)
     }
 
     @Test
@@ -442,7 +467,7 @@ class HistoryLinesTest : TalkingPhones() {
                 val change = phone.dispute(person, entry.uid, false, ThisTest) is Asked.Ok
                 val either = Step.Dispute to entry.uid in offered || Step.DisputeChange to entry.uid in offered
                 if (whole || change) assertTrue(say("a dispute of $entry"), either)
-                if (entry.kind != com.kg.merapaisa.sync.wire.Kind.Move) {
+                if (entry.kind != Kind.Move) {
                     if (whole) there(Step.Dispute)
                     if (change) there(Step.DisputeChange)
                 }
@@ -456,8 +481,7 @@ class HistoryLinesTest : TalkingPhones() {
         Step.Accept -> accept(person, action.id, ThisTest)
         Step.Withdraw -> withdraw(person, action.id, ThisTest)
         Step.Fix -> fix(person, action.id, line.toFix!!.toRow().copy(note = "Fixed"), ThisTest)
-        Step.Ask -> offer(person, action.id, ThisTest)
-        Step.StopAsking -> decline(person, setOf(action.id), ThisTest)
+        Step.AddForBoth -> addForBoth(person, action.id, ThisTest)
         Step.SameOne -> sayTheSame(person, action.id, action.mine, ThisTest)
         Step.Count -> settleHere(person, action.id, true, ThisTest)
         Step.Drop -> settleHere(person, action.id, false, ThisTest)
@@ -475,10 +499,8 @@ class HistoryLinesTest : TalkingPhones() {
 
     @Test
     fun `what undoing something has to name is who else has it, and what was closed on this phone alone`() {
-        connect("r", mine = listOf(row("old", 70)))
-        talk()
-        no("rondu", offerTo("rondu").id)
-        talk()
+        connect("r", mine = listOf(row("old", 70), row("older", -70)))
+        assertEquals(Mark.Kept, side("parth", "r").marks["old"])
         records("parth", row("a", 200))
         talk()
         assertEquals(setOf(1L to "a"), history("parth").phones.both)
@@ -486,7 +508,7 @@ class HistoryLinesTest : TalkingPhones() {
         settles("parth")
         talk()
         val phones = history("parth").phones
-        assertTrue("the entry only this phone has is closed, and so is what closed it", "old" in phones.closedHere && phones.closedHere.size == 2)
+        assertTrue("the entries only this phone has are closed", phones.closedHere.containsAll(setOf("old", "older")))
         assertEquals(2, phones.both.size)
     }
 }

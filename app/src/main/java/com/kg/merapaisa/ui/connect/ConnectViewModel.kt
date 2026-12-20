@@ -30,7 +30,6 @@ import com.kg.merapaisa.sync.rules.Dispute
 import com.kg.merapaisa.sync.rules.Refusal
 import com.kg.merapaisa.sync.rules.Side
 import com.kg.merapaisa.sync.rules.Stage
-import com.kg.merapaisa.sync.rules.toAnswer
 import com.kg.merapaisa.sync.store.ChannelRow
 import com.kg.merapaisa.sync.store.InviteRow
 import com.kg.merapaisa.sync.store.NOBODY
@@ -148,8 +147,8 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
             val closings = shared.mapNotNull { it.closing?.uid }.toSet()
             ConnectStep.Connected(
                 matched = shared.count { it.counting != null },
-                toAnswer = side.toAnswer().size, asked = side.shown.offers.values.count { it.open && it.mine },
-                steady = steady, onlyHere = side.alone.keys.count { it !in side.offered && it !in closings && !side.isClosed(it) },
+                compared = side.compared, steady = steady,
+                onlyHere = side.alone.keys.count { it !in closings && !side.isClosed(it) },
                 disputed = shared.count { it.open }, changeDisputed = shared.any { it.dispute == Dispute.Change }, heardAt = side.heardAt
             )
         }
@@ -184,6 +183,7 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
 
     fun closeSheet() {
         sheetInvite()?.let { if (it.at == InviteState.Asking) later += it.inviteId }
+        sheet.value?.let { now -> if ((now.step as? ConnectStep.Connected)?.let { !it.steady && it.compared != null } == true) comparedRead(now.personId) }
         open.value = null
     }
 
@@ -340,24 +340,6 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
 
     // --- The two histories ---------------------------------------------------------------------
 
-    private val reviewing = MutableStateFlow<Long?>(null)
-
-    val review = combine(reviewing, sides, people.personsWithBalances()) { id, sides, persons ->
-        val person = persons.firstOrNull { it.id == id } ?: return@combine null
-        sides[id]?.takeIf { it.connected && it.stage == Stage.Active }?.let { firstConnectionOf(it, person.name, normaliseCurrency(person.currency)) }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-
-    fun openReview(personId: Long) {
-        open.value = null
-        reviewing.value = personId
-    }
-
-    fun closeReview() { reviewing.value = null }
-
-    fun approve(offers: Set<String>) { tap(reviewing.value ?: return) { approve(it, offers) } }
-
-    fun decline(offers: Set<String>) { tap(reviewing.value ?: return) { decline(it, offers) } }
-
     /** The gate says by itself why something couldn't be done. */
     private fun tap(personId: Long, step: suspend Gate.(Long) -> Outcome) {
         viewModelScope.launch {
@@ -375,8 +357,7 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
             Step.DisputeChange -> dispute(it, action.id, whole = false)
             Step.Accept -> accept(it, action.id)
             Step.Withdraw -> withdraw(it, action.id)
-            Step.Ask -> offer(it, action.id)
-            Step.StopAsking -> decline(it, setOf(action.id))
+            Step.AddForBoth -> addForBoth(it, action.id)
             Step.SameOne -> sayTheSame(it, theirs = action.id, mine = action.mine)
             Step.Count -> settleHere(it, action.id, count = true)
             Step.Drop -> settleHere(it, action.id, count = false)
@@ -388,6 +369,9 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
 
     /** They have read what came to nothing. */
     fun heardOf(personId: Long, changes: Set<String>) = tap(personId) { heardOf(it, changes) }
+
+    /** They have read what comparing did. */
+    fun comparedRead(personId: Long) = tap(personId) { comparedRead(it) }
 
     fun sayWhyNot(personId: Long, why: Refusal) = graph.refuse(personId, why)
 

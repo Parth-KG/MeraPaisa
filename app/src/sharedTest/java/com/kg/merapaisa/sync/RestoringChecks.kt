@@ -16,9 +16,9 @@ import com.kg.merapaisa.data.newEntryUid
 import com.kg.merapaisa.sync.relay.FakeRelay
 import com.kg.merapaisa.sync.relay.PretendNetwork
 import com.kg.merapaisa.sync.rules.By
+import com.kg.merapaisa.sync.rules.Compared
 import com.kg.merapaisa.sync.rules.Refusal
 import com.kg.merapaisa.sync.rules.Stage
-import com.kg.merapaisa.sync.rules.toAnswer
 import com.kg.merapaisa.sync.wire.Kind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -62,7 +62,6 @@ abstract class RestoringChecks {
         .also { assertEquals(Outcome.Done, it) }
 
     private fun Handset.notes(personId: Long) = home.run { home.people.getTransactionsForPersonNow(personId) }.map { it.note }.sorted()
-    private fun Handset.isAsked(personId: Long) = side(personId).toAnswer().map { it.words }.sorted()
 
     private fun bothAgree(minor: Long) {
         assertEquals("on yours", minor, you.balance(ronduHere))
@@ -85,7 +84,7 @@ abstract class RestoringChecks {
     // --- Replace ---------------------------------------------------------------------------------
 
     @Test
-    fun afterAReplaceThePhonesCompareAndWhatOnlyOneHasWaitsForAYes() {
+    fun afterAReplaceThePhonesCompareAndWhatOnlyTheOtherHasComesBack() {
         connected()
         you.records(ronduHere, 500, "Lunch")
         everyoneCatchesUp(you, rondu)
@@ -99,15 +98,31 @@ abstract class RestoringChecks {
         assertEquals("what is in the file, and nothing else", 500, you.balance(ronduHere))
         assertTrue(you.side(ronduHere).comparing)
         everyoneCatchesUp(you, rondu)
-        assertEquals(listOf("Cab", "Tea"), you.isAsked(ronduHere))
-        assertEquals(emptyList<String>(), rondu.isAsked(youThere))
-        you.approveAll(ronduHere)
-        everyoneCatchesUp(you, rondu)
         bothAgree(850)
+        assertEquals(Compared(theirs = 2), you.side(ronduHere).compared)
     }
 
     @Test
-    fun whatOnlyTheFileHasWaitsOnTheOtherPhone() {
+    fun whatOnlyTheFileHasCountsOnTheOtherPhoneToo() {
+        val before = you.add("Rondu")
+        you.records(before, 300, "Cab")
+        val file = you.saves()
+        you.deletes(before, "Cab")
+        ronduHere = before
+        youThere = rondu.add("Parth")
+        connect(you, ronduHere, rondu, youThere, network)
+        everyoneCatchesUp(you, rondu)
+        you.records(ronduHere, 500, "Lunch")
+        everyoneCatchesUp(you, rondu)
+        bothAgree(500)
+        you.restores(file, RestoreMode.Replace)
+        everyoneCatchesUp(you, rondu)
+        bothAgree(800)
+        assertEquals(Compared(theirs = 1, mine = 1), rondu.side(youThere).compared)
+    }
+
+    @Test
+    fun whatTheOtherPersonDeletedStaysDeletedWhateverAFileSays() {
         connected()
         you.records(ronduHere, 500, "Lunch")
         you.records(ronduHere, 300, "Cab")
@@ -117,11 +132,8 @@ abstract class RestoringChecks {
         everyoneCatchesUp(rondu, you)
         you.restores(file, RestoreMode.Replace)
         everyoneCatchesUp(you, rondu)
-        assertEquals(800L to -500L, you.balance(ronduHere) to rondu.balance(youThere))
-        assertEquals(listOf("Cab"), rondu.isAsked(youThere))
-        rondu.approveAll(youThere)
-        everyoneCatchesUp(rondu, you)
-        bothAgree(800)
+        bothAgree(500)
+        assertEquals(Compared(gone = 1), you.side(ronduHere).compared)
     }
 
     @Test
@@ -163,10 +175,6 @@ abstract class RestoringChecks {
         assertFalse("kept in another currency", links(dollars))
         assertTrue(links(ronduHere))
         assertFalse("only once", links(you.add("Someone")))
-        everyoneCatchesUp(you, rondu)
-        assertEquals("what Rondu recorded meanwhile counts at once, as ever", 50, you.balance(ronduHere))
-        assertEquals(listOf("Lunch"), you.isAsked(ronduHere))
-        you.approveAll(ronduHere)
         everyoneCatchesUp(you, rondu)
         bothAgree(550)
     }
@@ -307,7 +315,7 @@ abstract class RestoringChecks {
     // --- Merge -----------------------------------------------------------------------------------
 
     @Test
-    fun theOtherPersonIsAskedAboutWhatAMergeBringsAndTwiceIsOnce() {
+    fun whatAMergeBringsGoesToTheOtherPhoneAndTwiceIsOnce() {
         connected()
         you.records(ronduHere, 500, "Lunch")
         you.records(ronduHere, 300, "Cab")
@@ -322,15 +330,11 @@ abstract class RestoringChecks {
         everyoneCatchesUp(you, rondu)
         you.restores(file, RestoreMode.Merge)
         assertEquals(listOf("Cab", "Lunch"), you.notes(ronduHere))
-        assertEquals(-500, rondu.balance(youThere))
-        assertEquals(listOf("Cab"), rondu.isAsked(youThere))
-        rondu.approveAll(youThere)
-        everyoneCatchesUp(rondu, you)
         bothAgree(800)
     }
 
     @Test
-    fun aMergeBeforeTheDeleteWasHeardOfKeepsBothApart() {
+    fun aMergeBeforeTheDeleteWasHeardOfLeavesOneOnBoth() {
         connected()
         you.records(ronduHere, 300, "Cab")
         everyoneCatchesUp(you, rondu)
@@ -338,9 +342,9 @@ abstract class RestoringChecks {
         you.deletes(ronduHere, "Cab")
         you.restores(file, RestoreMode.Merge)
         everyoneCatchesUp(you, rondu)
-        // Rondu can still say that it shouldn't have been deleted, or say yes to the one that came back.
-        assertEquals(300L to 0L, you.balance(ronduHere) to rondu.balance(youThere))
-        assertEquals(listOf("Cab"), rondu.isAsked(youThere))
+        // The one that came back is another entry, which goes over after the delete has.
+        bothAgree(300)
+        assertEquals(Compared(theirs = 1), rondu.side(youThere).compared)
     }
 
     @Test
@@ -361,7 +365,7 @@ abstract class RestoringChecks {
         you.home.run { you.backups.apply(plan) }
         assertEquals(listOf("Bus", "Lunch", "Tea"), you.notes(ronduHere))
         everyoneCatchesUp(you, rondu)
-        assertEquals(listOf("Bus"), rondu.isAsked(youThere))
+        assertEquals(listOf("Bus", "Lunch", "Tea"), rondu.notes(youThere))
     }
 
     @Test

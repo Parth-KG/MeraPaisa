@@ -55,8 +55,8 @@ class SimulatorTest {
         const val ENOUGH = 20
         val COMMON = listOf("records", "edits", "deletes", "settles up", "reverses", "moves", "takes back", "puts back", "is paid") +
             listOf("disputes an entry", "disputes a change", "disputes a move", "accepts", "fixes", "withdraws", "says the same") +
-            listOf("approves", "declines", "takes an offer back", "offers again", "counts it here", "deletes it here") +
-            listOf("EntryWaits", "OffersWait", "Disputed", "HalfOfMove").map { "refused $it" } +
+            listOf("adds for both", "counts it here", "deletes it here", "left as they were", "added from the other phone", "two amounts") +
+            listOf("Disputed", "HalfOfMove").map { "refused $it" } +
             listOf("removed", "deleted a person", "connected again", "connected another phone", "moved from the group", "undone in the group", "died halfway", "both the same", "ended alike")
     }
 }

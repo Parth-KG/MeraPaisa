@@ -78,7 +78,7 @@ abstract class GateChecks {
     private val channels = mapOf(RONDU to "r", SASTI to "s")
     private val theirCount = HashMap<Long, Long>()
 
-    /** Connected, with [both] on both phones and [here] on this one alone, which they declined. */
+    /** Connected, with [both] on both phones and [here] on this one alone. */
     private fun connect(person: Long, both: List<Row> = emptyList(), here: List<Row> = emptyList(), maker: By = By.Nobody) {
         val channel = channels.getValue(person)
         home.connect(Side(channel, person, inviter = true, rows = (both + here).associateBy { it.uid }))

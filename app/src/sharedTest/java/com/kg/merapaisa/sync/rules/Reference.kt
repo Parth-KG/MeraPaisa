@@ -21,12 +21,13 @@ data class Look(
  * The same rules a second time, from the design and not from the app: what two phones should make of the
  * messages the relay has numbered. It starts where a comparing ended, and goes on until the next.
  */
-class Reference(private val you: String, private val them: String, entries: Map<String, Look>, moves: Set<String>, waiting: Map<String, Pair<String, Long>>, offerers: Map<String, String>) {
+class Reference(private val you: String, private val them: String, entries: Map<String, Look>, moves: Set<String>, versions: Map<String, List<Said>>) {
 
-    private class Said(val by: String?, val seq: Long, val amount: Long?)
+    /** An amount, or a delete, and who said it. */
+    data class Said(val by: String?, val seq: Long, val amount: Long?)
 
-    private class Thing(val maker: String?, val move: Boolean, first: Said) {
-        val said = mutableListOf(first)
+    private class Thing(val maker: String?, val move: Boolean, vararg first: Said) {
+        val said = first.toMutableList()
         var disputed = ""
         var fixed = false
         var held: Boolean? = null
@@ -43,21 +44,16 @@ class Reference(private val you: String, private val them: String, entries: Map<
     }
 
     private val things = HashMap<String, Thing>()
-    private class Waits(val owner: String, val uid: String, val amount: Long, val since: Long)
-
-    private val offers = HashMap<String, Waits>()
     private val squared = HashMap<String, Long>()
 
     init {
         entries.forEach { (uid, look) ->
-            things[uid] = Thing(look.maker, uid in moves, Said(look.maker, 0, look.latest)).also {
+            things[uid] = Thing(look.maker, uid in moves, *versions.getValue(uid).toTypedArray()).also {
                 it.disputed = look.disputed
                 it.fixed = look.fixed
                 it.held = look.held
-                if (look.latest == null && look.counts != null) it.said.add(0, Said(look.maker, 0, look.counts))
             }
         }
-        waiting.forEach { (id, offer) -> offers[id] = Waits(offerers.getValue(id), offer.first, offer.second, 0) }
     }
 
     fun looks(): Map<String, Look> = things.mapValues { (_, t) -> Look(t.maker, t.counts(), t.said.last().amount, t.disputed, t.fixed, t.held) }
@@ -66,34 +62,11 @@ class Reference(private val you: String, private val them: String, entries: Map<
 
     /** Whether the message did anything at all. */
     fun read(seq: Long, who: String, told: Op): Boolean = when (val op = if (who == you) told else told.mirrored()) {
-        is Op.Answer -> answered(seq, who, op)
         is Op.Change -> changed(seq, who, op)
         else -> true
     }
 
-    private fun answered(seq: Long, who: String, op: Op.Answer): Boolean {
-        for (id in op.yes) {
-            val offer = offers[id] ?: continue
-            val uid = offer.uid
-            if (offer.owner == who || uid in things) continue
-            things[uid] = Thing(offer.owner, id in movesOffered, Said(offer.owner, offer.since, offer.amount)).also { it.touched[who] = seq }
-            offers.values.removeAll { it.uid == uid }
-        }
-        op.no.forEach { offers.remove(it) }
-        return true
-    }
-
-    /** Those of them that are part of a move. */
-    val movesOffered = HashSet<String>()
-
     private fun changed(seq: Long, who: String, op: Op.Change): Boolean {
-        if (op.what == What.Offer) {
-            val put = op.lines.single() as Line.Put
-            if (put.uid in things || offers.values.any { it.owner == who && it.uid == put.uid }) return false
-            if (put.kind == Kind.Move) movesOffered += op.id
-            offers[op.id] = Waits(who, put.uid, put.amountMinor, seq)
-            return true
-        }
         val balance = op.what == What.Settle || op.what == What.Reverse
         if (balance && (squared[other(who)] ?: 0) > op.seen) return false
         for (uid in op.covers) {

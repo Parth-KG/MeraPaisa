@@ -9,7 +9,6 @@ import com.kg.merapaisa.sync.store.ChannelRow
 import com.kg.merapaisa.sync.store.HistoryPartRow
 import com.kg.merapaisa.sync.store.InviteRow
 import com.kg.merapaisa.sync.store.MarkRow
-import com.kg.merapaisa.sync.store.OfferRow
 import com.kg.merapaisa.sync.store.OutboxRow
 import com.kg.merapaisa.sync.store.SharedEntryRow
 import com.kg.merapaisa.sync.store.SyncDao
@@ -28,13 +27,12 @@ import com.kg.merapaisa.sync.store.UndoneRow
         ChannelRow::class,
         SharedEntryRow::class,
         MarkRow::class,
-        OfferRow::class,
         UndoneRow::class, AsideRow::class,
         HistoryPartRow::class,
         OutboxRow::class,
         InviteRow::class
     ],
-    version = 15,
+    version = 16,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -58,7 +56,7 @@ abstract class AppDatabase : RoomDatabase() {
                 ).addMigrations(
                     MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8,
                     MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12,
-                    MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15
+                    MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16
                 ).build()
                 INSTANCE = instance
                 instance

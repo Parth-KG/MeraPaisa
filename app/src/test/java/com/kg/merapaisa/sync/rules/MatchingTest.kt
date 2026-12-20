@@ -64,11 +64,11 @@ class MatchingTest {
         assertEquals(listOf(0 to 0, 1 to 1), match(two, listOf(entry("c", 500), entry("d", 500, noon + hour))).same)
     }
 
-    /** Changed on one phone after a link carried it. Both amounts are shown, and nothing else may take it. */
+    /** Changed on one phone after a link carried it. It is still that entry, and no other with the same amount. */
     @Test
-    fun `an entry with two amounts is left for people to decide`() {
-        val pairs = match(listOf(entry("a", 500)), listOf(entry("a", 700), entry("b", 500)))
-        assertTrue(pairs.same.isEmpty())
+    fun `an entry with two amounts is one entry`() {
+        val pairs = match(listOf(entry("a", 500)), listOf(entry("b", 500), entry("a", 700)))
+        assertEquals(listOf(0 to 1), pairs.same)
         assertTrue(pairs.inviterKeeps.isEmpty() && pairs.joinerKeeps.isEmpty())
     }
 
@@ -81,7 +81,7 @@ class MatchingTest {
         }
     }
 
-    /** Offering these would count them twice: the opening balance there stands for them already. */
+    /** Adding either for the other person would count them twice: the opening balance stands for them already. */
     @Test
     fun `what the other phone folded into an opening balance is kept out`() {
         val pairs = match(
@@ -90,12 +90,15 @@ class MatchingTest {
             clearedByJoiner = setOf("a", "b")
         )
         assertEquals(listOf(0, 1), pairs.inviterKeeps)
-        assertTrue(pairs.joinerKeeps.isEmpty())
-        assertEquals(listOf(0), match(listOf(entry("open", 500, kind = Kind.Opening)), listOf(entry("a", 500)), clearedByInviter = setOf("a")).joinerKeeps)
+        assertEquals(listOf(0), pairs.joinerKeeps)
+        val other = match(listOf(entry("open", 500, kind = Kind.Opening)), listOf(entry("a", 500), entry("b", 500, noon + 1)), clearedByInviter = setOf("a", "c"))
+        assertEquals(listOf(0) to listOf(0), other.inviterKeeps to other.joinerKeeps)
+        val without = match(listOf(entry("open", 500, kind = Kind.Opening)), listOf(entry("b", 500)), clearedByInviter = setOf("a"))
+        assertEquals(emptyList<Int>() to emptyList<Int>(), without.inviterKeeps to without.joinerKeeps)
     }
 
     @Test
-    fun `what was declined before is neither offered nor matched by guessing`() {
+    fun `what each kept before is neither added nor matched by guessing`() {
         val pairs = match(listOf(entry("a", 500, kept = true)), listOf(entry("b", 500)))
         assertTrue(pairs.same.isEmpty())
         assertEquals(listOf(0), pairs.inviterKeeps)

@@ -52,7 +52,6 @@ fun ConnectSheet(
     onAnswer: (Boolean) -> Unit,
     onStopWaiting: () -> Unit,
     onReadOver: () -> Unit,
-    onReview: () -> Unit,
     onCompare: () -> Unit,
     onAgain: () -> Unit,
     onRemove: () -> Unit,
@@ -169,11 +168,7 @@ fun ConnectSheet(
                 is ConnectStep.Over -> PrimaryAction(backLabel, enabled = true) {
                     scope.launch { sheetState.hide() }.invokeOnCompletion { onReadOver() }
                 }
-                is ConnectStep.Connected -> if (step.toAnswer == 0) PrimaryAction(backLabel, enabled = true) { close() } else {
-                    SecondaryAction("Decide later", enabled = true) { close() }
-                    PrimaryAction("Go through them", enabled = true) { scope.launch { sheetState.hide() }.invokeOnCompletion { onReview() } }
-                }
-                is ConnectStep.Answered, ConnectStep.Leaving -> PrimaryAction(backLabel, enabled = true) { close() }
+                is ConnectStep.Connected, is ConnectStep.Answered, ConnectStep.Leaving -> PrimaryAction(backLabel, enabled = true) { close() }
             }
         }
     }

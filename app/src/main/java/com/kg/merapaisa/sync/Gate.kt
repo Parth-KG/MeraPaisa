@@ -16,16 +16,15 @@ import com.kg.merapaisa.sync.rules.Side
 import com.kg.merapaisa.sync.rules.Surroundings
 import com.kg.merapaisa.sync.rules.Written
 import com.kg.merapaisa.sync.rules.accept
-import com.kg.merapaisa.sync.rules.approve
+import com.kg.merapaisa.sync.rules.addForBoth
 import com.kg.merapaisa.sync.rules.askToCompare
-import com.kg.merapaisa.sync.rules.decline
+import com.kg.merapaisa.sync.rules.comparedRead
 import com.kg.merapaisa.sync.rules.delete
 import com.kg.merapaisa.sync.rules.dispute
 import com.kg.merapaisa.sync.rules.endRead
 import com.kg.merapaisa.sync.rules.fix
 import com.kg.merapaisa.sync.rules.heardOf
 import com.kg.merapaisa.sync.rules.letGo
-import com.kg.merapaisa.sync.rules.offer
 import com.kg.merapaisa.sync.rules.record
 import com.kg.merapaisa.sync.rules.remove
 import com.kg.merapaisa.sync.rules.rewritten
@@ -182,13 +181,9 @@ class Gate(
         report(outcome)
     }
 
-    // --- Answers and disputes ------------------------------------------------------------------
+    // --- Disputes ------------------------------------------------------------------------------
 
-    suspend fun approve(personId: Long, offers: Set<String>): Outcome = tap { it.approve(personId, offers, around) }
-
-    suspend fun decline(personId: Long, offers: Set<String>): Outcome = tap { it.decline(personId, offers, around) }
-
-    suspend fun offer(personId: Long, localUid: String): Outcome = tap { it.offer(personId, localUid, around) }
+    suspend fun addForBoth(personId: Long, localUid: String): Outcome = tap { it.addForBoth(personId, localUid, around) }
 
     suspend fun dispute(personId: Long, uid: String, whole: Boolean): Outcome = tap { it.dispute(personId, uid, whole, around) }
 
@@ -206,6 +201,9 @@ class Gate(
 
     /** They have read what came to nothing. */
     suspend fun heardOf(personId: Long, changes: Set<String>): Outcome = about(personId) { it.heardOf(changes) }
+
+    /** They have read what comparing did. */
+    suspend fun comparedRead(personId: Long): Outcome = about(personId) { it.comparedRead() }
 
     /** They have read that the connection is over. */
     suspend fun endRead(personId: Long): Outcome = about(personId) { it.endRead() }

@@ -26,10 +26,6 @@ import kotlinx.coroutines.launch
 internal fun whyNot(why: Refusal, name: String): Pair<String, String> = when (why) {
     Refusal.Comparing -> "Not just yet" to
         "Your phone and $name's are still comparing what they have, so only new entries can be recorded. Nothing has changed. Try again once that's done."
-    Refusal.EntryWaits -> "$name hasn't answered yet" to
-        "$name has been asked to add this entry, so it stays as it is until then. Nothing has changed."
-    Refusal.OffersWait -> "Go through your entries first" to
-        "Some entries from when you and $name connected haven't been answered, so settling up now could leave them out. Nothing has changed."
     Refusal.Disputed -> "This is disputed" to
         "It has to be settled first: whoever made it can fix it or withdraw it, and the other can accept it. Nothing has changed."
     Refusal.HalfOfMove -> "This is half of $name's move" to

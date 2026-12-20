@@ -28,7 +28,7 @@ import com.kg.merapaisa.sync.store.toTransaction
  * What a backup or a CSV means for the people this phone is connected with.
  *
  * The file is written as it always was. Then the two phones compare, so whatever it brought that the other one
- * hasn't got waits there for a yes, and whatever it left out is offered here.
+ * hasn't got counts there too, and whatever it left out comes back.
  */
 class Restoring(
     private val book: Book,
@@ -45,7 +45,7 @@ class Restoring(
 
     suspend fun disputedCount(): Int = book.transaction { if (book.hasAnyone()) book.load().disputedCount() else 0 }
 
-    /** Who this phone is connected with, and so whose phone is asked about what a file brings. */
+    /** Who this phone is connected with, and so whose phone gets what a file brings. */
     suspend fun connected(): Set<Long> = book.transaction {
         if (book.hasAnyone()) book.load().sides.values.filter { it.connected && it.personId != NOBODY }.map { it.personId }.toSet() else emptySet()
     }

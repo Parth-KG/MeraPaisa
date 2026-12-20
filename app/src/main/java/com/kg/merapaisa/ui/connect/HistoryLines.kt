@@ -6,7 +6,6 @@ import com.kg.merapaisa.sync.Ending
 import com.kg.merapaisa.sync.rules.By
 import com.kg.merapaisa.sync.rules.Dispute
 import com.kg.merapaisa.sync.rules.Mark
-import com.kg.merapaisa.sync.rules.Offer
 import com.kg.merapaisa.sync.rules.Phone
 import com.kg.merapaisa.sync.rules.Refusal
 import com.kg.merapaisa.sync.rules.Row
@@ -16,7 +15,6 @@ import com.kg.merapaisa.sync.rules.Stage
 import com.kg.merapaisa.sync.rules.mentions
 import com.kg.merapaisa.sync.rules.moveOf
 import com.kg.merapaisa.sync.rules.tied
-import com.kg.merapaisa.sync.rules.toAnswer
 import com.kg.merapaisa.sync.rules.turn
 import com.kg.merapaisa.sync.rules.whyItStays
 import com.kg.merapaisa.sync.store.toRow
@@ -28,9 +26,9 @@ import com.kg.merapaisa.ui.format.amountString
 import kotlin.math.abs
 
 /** Something this person can say or do about an entry because someone else has it too. */
-enum class Step { Dispute, DisputeChange, Accept, Fix, Withdraw, Ask, StopAsking, SameOne, Count, Drop }
+enum class Step { Dispute, DisputeChange, Accept, Fix, Withdraw, AddForBoth, SameOne, Count, Drop }
 
-/** [id] is what both phones call the entry, the offer's own id, or this phone's uid, as the step needs it. */
+/** [id] is what both phones call the entry, or this phone's uid, as the step needs it. */
 data class LineAction(
     val step: Step,
     val id: String,
@@ -67,8 +65,8 @@ data class HistoryLine(
 /** What stands above a history, with the button that answers it. */
 data class HistoryNotice(val lines: List<String>, val steps: List<NoticeStep> = emptyList(), val ids: Set<String> = emptySet())
 
-/** [GotIt] is for what came to nothing, and [EndRead] for a connection that is over. */
-enum class NoticeStep(val label: String) { GoThrough("Go through them"), ConnectAgain("Connect again"), GotIt("Got it"), EndRead("Got it") }
+/** [GotIt] is for what came to nothing, [ComparedRead] for what comparing did, and [EndRead] for a connection that is over. */
+enum class NoticeStep(val label: String) { ConnectAgain("Connect again"), GotIt("Got it"), ComparedRead("Got it"), EndRead("Got it") }
 
 data class SharedHistory(
     val lines: List<HistoryLine>,
@@ -109,10 +107,8 @@ internal fun historyOf(person: PersonWithBalance, entries: List<Transaction>, ph
 /** What Balances says beside which way the balance runs, or null. */
 internal fun attentionOf(side: Side): String? {
     val disputed = side.shown.entries.values.count { it.open }
-    val waiting = if (side.connected && side.stage == Stage.Active) side.toAnswer().size else 0
     return listOfNotNull(
         if (disputed > 0) "$disputed disputed" else null,
-        if (waiting > 0) "$waiting to go through" else null,
         if (side.endUnread) "connection ended" else null
     ).joinToString(", ").ifEmpty { null }
 }
@@ -256,15 +252,12 @@ private class Standing(val person: PersonWithBalance, val phone: Phone, val endi
     // --- Entries only this phone counts --------------------------------------------------------
 
     private fun alone(entry: Transaction): HistoryLine {
-        val offer = side!!.shown.offers.values.firstOrNull { it.open && it.mine && it.row.uid == entry.uid }
-        val mark = side.marks[entry.uid]
-        fun line(status: String, vararg actions: LineAction) = HistoryLine(entry, status = listOfNotNull(status, offer?.let { goes(it.uid) }).joinToString(" "), actions = actions.toList())
+        fun line(status: String, vararg actions: LineAction) = HistoryLine(entry, status = status, actions = actions.toList())
         return when {
-            offer != null -> line("$name is asked to add this. It counts only here until then.", LineAction(Step.StopAsking, offer.id, "Stop asking"))
-            entry.uid in side.offered -> line("You've stopped asking $name to add this. That's settled once you're online.")
-            entry.uid in closings || side.isClosed(entry.uid) -> line(ONLY_HERE)
-            mark == Mark.CountedThere -> line("$ONLY_HERE $name counts it in an opening balance.")
-            else -> line(ONLY_HERE, LineAction(Step.Ask, entry.uid, "Ask $name to add it"))
+            entry.uid in closings || side!!.isClosed(entry.uid) -> line(ONLY_HERE)
+            side.marks[entry.uid] == Mark.CountedThere ->
+                line(if (side.rows[entry.uid]?.kind == Kind.Opening) "$ONLY_HERE $name has the entries it stands for." else "$ONLY_HERE $name counts it in an opening balance.")
+            else -> line(ONLY_HERE, LineAction(Step.AddForBoth, entry.uid, "Add it for $name too"))
         }
     }
 
@@ -301,7 +294,6 @@ private class Standing(val person: PersonWithBalance, val phone: Phone, val endi
     fun notices(): List<HistoryNotice> {
         val side = side ?: return emptyList()
         val nothing = side.undone.mapNotNull { undone -> nothingCame(undone.what, undone.uid)?.let { undone.id to it } }
-        val waiting = side.toAnswer().size
         return listOfNotNull(
             whyOver(side),
             if (side.leaving) HistoryNotice(listOf(leavingWords(side.shown.entries.values.count { it.open }))) else null,
@@ -311,7 +303,7 @@ private class Standing(val person: PersonWithBalance, val phone: Phone, val endi
             ) else null,
             if (side.newer) HistoryNotice(listOf("$name has a later version of Mera Paisa, and sent something this one can't read. Update Mera Paisa to see it.")) else null,
             if (side.connected && side.stage != Stage.Active) HistoryNotice(listOf("Your phone and $name's are comparing what they have. Until that's done, only new entries can be recorded.")) else null,
-            if (settled && waiting > 0) HistoryNotice(listOf(if (waiting == 1) "$name has an entry you don't." else "$name has $waiting entries you don't."), listOf(NoticeStep.GoThrough)) else null,
+            side.compared?.takeIf { settled }?.let { HistoryNotice(listOf(ConnectWords.compared(name, it)), listOf(NoticeStep.ComparedRead)) },
             if (nothing.isNotEmpty()) HistoryNotice(nothing.map { it.second }, listOf(NoticeStep.GotIt), side.undone.map { it.id }.toSet()) else null
         )
     }
@@ -355,8 +347,8 @@ private class Standing(val person: PersonWithBalance, val phone: Phone, val endi
             What.Accept -> "You accepted $it, but $name had changed it again by then. Have another look at it."
             What.Withdraw -> "$first wasn't withdrawn, because $name had accepted it by then."
             What.Add, What.Move, What.TakeBack, What.PutBack -> "Something you recorded wasn't used, because $name did something first. Check the balance."
-            // Both have it by now, or nobody asked for it.
-            What.Offer, What.Count -> null
+            // Nobody asked for it.
+            What.Count -> null
         }
     }
 

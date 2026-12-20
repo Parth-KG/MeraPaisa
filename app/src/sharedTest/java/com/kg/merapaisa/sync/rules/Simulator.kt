@@ -25,6 +25,7 @@ import com.kg.merapaisa.sync.wire.Standing
 import com.kg.merapaisa.sync.wire.What
 import com.kg.merapaisa.sync.wire.decodeMessage
 import com.kg.merapaisa.sync.wire.encodeMessage
+import com.kg.merapaisa.sync.wire.mirrored
 import com.kg.merapaisa.sync.store.GroupPayment
 import com.kg.merapaisa.sync.store.toTransaction
 import kotlin.random.Random
@@ -40,6 +41,7 @@ import kotlin.random.Random
  * - a tap leaves the ledger as it would have before anyone could connect, at once, or changes nothing;
  * - a message changes only the entries it is about;
  * - both phones have the same of every message, and it is what [Reference] makes of it;
+ * - a comparing adds to each phone what only the other one had, or nothing where the two balances agree;
  * - nothing that is disputed counts, and a move counts for everyone in it or for nobody.
  *
  * Everything follows from [seed], so a failure can be run again.
@@ -119,7 +121,7 @@ class Simulator(
     private val lost = HashSet<String>()
 
     /** What both phones have after each message, from whichever was there first. */
-    private class Both(val looks: Map<String, Look>, val offers: Map<String, List<Any>>, val squared: Pair<Long, Long>)
+    private class Both(val looks: Map<String, Look>, val versions: Map<String, List<Reference.Said>>, val squared: Pair<Long, Long>)
 
     private val after = HashMap<String, HashMap<Long, Both>>()
     private val reference = HashMap<String, Pair<Long, Reference>>()
@@ -189,13 +191,11 @@ class Simulator(
         val side = sides[channel] ?: return emptySet()
         return uids.flatMap { uid ->
             val entries = listOfNotNull(side.agreed.entries[uid], side.shown.entries[uid])
-            val offers = (side.agreed.offers.values + side.shown.offers.values).filter { it.uid == uid || it.id == uid }
-            val moves = (entries.filter { it.hub && it.turn.isNotEmpty() }.map { moveOf(it.turn) } + offers.filter { it.mine }.map { it.row.moveId }.filter { it.isNotEmpty() }).toSet()
+            val moves = entries.filter { it.hub && it.turn.isNotEmpty() }.map { moveOf(it.turn) }.toSet()
             // What a Settle up had closed here isn't closed any more once both have it.
-            val here = (entries.map { it.localUid } + offers.map { it.row.uid }).toSet()
+            val here = entries.map { it.localUid }.toSet()
             val opens = (side.agreed.entries.values + side.shown.entries.values).filter { it.closes.keys.any { uid -> uid in here } }.mapNotNull { it.closing?.uid }
             opens + entries.flatMap { listOfNotNull(it.localUid, it.closing?.uid) } +
-                offers.map { it.row.uid } +
                 people.flatMap { ledger(it).values }.filter { it.moveId in moves }.map { it.uid } +
                 aside.values.map { it.row }.filter { it.moveId in moves }.map { it.uid } +
                 sides.values.flatMap { s -> s.shown.entries.values.filter { it.turn.isNotEmpty() && moveOf(it.turn) in moves }.map { it.localUid } }
@@ -279,12 +279,18 @@ class Simulator(
         }
     }
 
+    private fun nameOf(h: Handset, channel: String, by: By) = when (by) { By.Me -> h.name; By.Them -> other(h, channel).name; By.Nobody -> null }
+    private fun seen(h: Handset, row: Row?) = row?.amountMinor?.let { if (h === you) it else -it }
+
+    /** What each entry was and is, and whoever made it that. */
+    private fun versions(h: Handset, side: Side): Map<String, List<Reference.Said>> = side.agreed.entries.mapValues { (_, e) ->
+        listOfNotNull(e.before, e.now).map { Reference.Said(nameOf(h, side.channelId, it.by), it.seq, seen(h, it.row)) }
+    }
+
     private fun looks(h: Handset, side: Side): Map<String, Look> {
-        val channel = side.channelId
-        fun name(by: By) = when (by) { By.Me -> h.name; By.Them -> other(h, channel).name; By.Nobody -> null }
-        fun seen(row: Row?) = row?.amountMinor?.let { if (h === you) it else -it }
+        fun seen(row: Row?) = seen(h, row)
         return side.agreed.entries.mapValues { (_, e) ->
-            Look(name(e.maker), seen(e.counting), seen(e.now.row), when (e.dispute) { Dispute.None -> ""; Dispute.Change -> "change"; Dispute.Entry -> "whole" }, e.fixed, e.held)
+            Look(nameOf(h, side.channelId, e.maker), seen(e.counting), seen(e.now.row), when (e.dispute) { Dispute.None -> ""; Dispute.Change -> "change"; Dispute.Entry -> "whole" }, e.fixed, e.held)
         }
     }
 
@@ -294,26 +300,22 @@ class Simulator(
         val squared = side.agreed.squaredByMe to side.agreed.squaredByThem
         val mine = Both(
             looks(h, side),
-            side.agreed.offers.mapValues { (_, o) -> listOf(o.uid, o.mine == (h === you), if (h === you) o.row.amountMinor else -o.row.amountMinor, o.state) },
+            versions(h, side),
             if (h === you) squared else squared.second to squared.first
         )
         val theirs = after.getOrPut(channel) { HashMap() }.putIfAbsent(seq, mine)
         if (theirs != null) {
             count("both the same")
             if (theirs.looks != mine.looks) fail("$channel after $seq: $h has ${mine.looks.entries - theirs.looks.entries} and the other ${theirs.looks.entries - mine.looks.entries}")
-            if (theirs.offers != mine.offers) fail("$channel after $seq: $h has offers ${mine.offers.entries - theirs.offers.entries} and the other ${theirs.offers.entries - mine.offers.entries}")
+            if (theirs.versions != mine.versions) fail("$channel after $seq: $h has the versions ${mine.versions.entries - theirs.versions.entries} and the other ${theirs.versions.entries - mine.versions.entries}")
             if (theirs.squared != mine.squared) fail("$channel after $seq: $h last squared ${mine.squared} and the other ${theirs.squared}")
             return
         }
         val messages = log.getValue(channel)
         val last = messages.getValue(seq)
         if (last.second is Op.Pairs) {
-            val open = side.agreed.offers.values.filter { it.open }
-            reference[channel] = seq to Reference(
-                you.name, other(you, channel).name, mine.looks, side.agreed.entries.values.filter { it.kind == Kind.Move }.map { it.uid }.toSet(),
-                open.associate { it.id to (it.uid to if (h === you) it.row.amountMinor else -it.row.amountMinor) },
-                open.associate { it.id to if (it.mine) h.name else other(h, channel).name }
-            ).also { r -> r.movesOffered += open.filter { it.row.kind == Kind.Move }.map { it.id } }
+            val moves = side.agreed.entries.values.filter { it.kind == Kind.Move }.map { it.uid }.toSet()
+            reference[channel] = seq to Reference(you.name, other(you, channel).name, mine.looks, moves, mine.versions)
             return
         }
         val (from, read) = reference[channel] ?: return
@@ -402,7 +404,9 @@ class Simulator(
                     val reading = decodeMessage(body.toByteArray())
                     Arrived.Theirs((reading as? Reading.Ok ?: fail("$h can't read $body")).message)
                 } ?: Arrived.Own(envelope.id)
+                val before = h.phone
                 change(h, "applies $channel ${envelope.seq}", aboutMessage(h, channel, envelope.seq)) { it.receive(channel, envelope.seq, arrived, around) }
+                checkCompared(h, channel, envelope.seq, before, h.phone)
             }
             if (left-- == 0) return
             if (!answer.more || (got.envelopes.lastOrNull()?.seq == got.last)) {
@@ -424,16 +428,21 @@ class Simulator(
         val op = log.getValue(channel).getValue(seq).second
         val named: List<String> = when (op) {
             is Op.Change -> op.lines.map { it.uid } + op.id
-            is Op.Answer -> op.yes + op.no
-            is Op.Pairs -> log.getValue(channel).values.map { it.second }.filterIsInstance<Op.History>().filter { it.start == op.start }
-                .flatMap { part -> part.entries.filter { it.fresh || it.standing != Standing.Counts }.map { it.uid } + part.gone }
+            is Op.Pairs -> {
+                val (yours, theirs) = histories(channel, op.start)
+                val parts = yours + theirs
+                val twice = yours.flatMap { it.entries }.associateBy { it.uid }.let { mine ->
+                    theirs.flatMap { it.entries }.filter { e -> mine[e.uid].let { it != null && it.amountMinor != e.amountMinor } }.map { it.uid }
+                }
+                val alone = parts.flatMap { it.entries }.groupBy { it.uid }.filterValues { it.size == 1 }.keys
+                parts.flatMap { part -> part.entries.filter { it.fresh || it.standing != Standing.Counts }.map { it.uid } + part.gone } + twice + alone
+            }
             // A comparing, and the end of a connection, change nothing by themselves.
             else -> return { _, _ -> emptySet() }
         }
         val pending = h.phone.sides.getValue(channel).pending.flatMap { out ->
             when (val own = out.op) {
                 is Op.Change -> own.lines.map { it.uid }
-                is Op.Answer -> own.yes
                 else -> emptyList()
             }
         }
@@ -441,6 +450,54 @@ class Simulator(
             own.localUids.filterIndexed { i, _ -> own.entries[i].uid in named }.toSet()
         }.orEmpty()
         return { before, after -> about(channel) { named + pending }(before, after) + gone }
+    }
+
+    /** Both histories of the comparing that [start] asked for, yours first, with all amounts as you see them. A part can have come twice. */
+    private fun histories(channel: String, start: Long): Pair<List<Op.History>, List<Op.History>> {
+        val parts = log.getValue(channel).values.mapNotNull { (who, op) -> (op as? Op.History)?.takeIf { it.start == start }?.let { who to it } }.distinctBy { (who, it) -> who to it.part }
+        val (yours, theirs) = parts.partition { it.first == you.name }
+        return yours.map { it.second } to theirs.map { it.second.mirrored() as Op.History }
+    }
+
+    /**
+     * A comparing in which nothing was disputed, deleted or under way: each phone gets what only the other one had,
+     * or nothing, where the two came to the same without it. What each had stays, but for the amount of one that had two.
+     */
+    private fun checkCompared(h: Handset, channel: String, seq: Long, before: Phone, after: Phone) {
+        val (inviter, op) = log.getValue(channel).getValue(seq)
+        // It may have had this one before, or be past comparing.
+        if (op !is Op.Pairs || before.sides.getValue(channel).cursor >= seq || before.sides.getValue(channel).stage != Stage.Matching || before.sides.getValue(channel).start != op.start || !before.sides.getValue(channel).connected || after.sides.getValue(channel).stage != Stage.Active) return
+        val (yours, theirs) = histories(channel, op.start).let { (a, b) -> if (inviter == you.name) a to b else b to a }
+            .let { (a, b) -> a.sortedBy { it.part }.flatMap { it.entries } to b.sortedBy { it.part }.flatMap { it.entries } }
+        if ((yours + theirs).any { it.fresh || it.standing != Standing.Counts } || log.getValue(channel).values.any { (_, it) -> it is Op.History && it.start == op.start && it.gone.isNotEmpty() }) return
+        if (before.aside.isNotEmpty() || after.aside.isNotEmpty()) return
+        val left = yours.filterIndexed { i, _ -> op.same.none { it.first == i } } to theirs.filterIndexed { j, _ -> op.same.none { it.second == j } }
+        val agree = left.first.sumOf { it.amountMinor } == left.second.sumOf { it.amountMinor }
+        val mine = (inviter == h.name)
+        val comes = (if (mine) theirs else yours).filterIndexed { i, _ ->
+            op.same.none { (if (mine) it.second else it.first) == i } && i !in (if (mine) op.joinerKeeps else op.inviterKeeps)
+        }
+        val person = after.sides.getValue(channel).personId
+        if (person < 0) return
+        val was = before.ledger(person)
+        val now = after.ledger(person)
+        if ((was.keys - now.keys).isNotEmpty()) fail("$h lost ${was.filterKeys { it !in now }} by comparing $channel")
+        val came = now.filterKeys { it !in was }.values.map { seen(h, it) }.sortedBy { it }
+        val should = if (agree) emptyList() else comes.map { it.amountMinor as Long? }.sortedBy { it }
+        if (came != should) fail("$h got $came by comparing $channel, and should have got $should")
+        count(if (agree && comes.isNotEmpty()) "left as they were" else if (comes.isNotEmpty()) "added from the other phone" else "nothing to add")
+        val goes = (if (mine) yours else theirs).filterIndexed { i, _ ->
+            op.same.none { (if (mine) it.first else it.second) == i } && i !in (if (mine) op.inviterKeeps else op.joinerKeeps)
+        }
+        val first = before.sides.getValue(channel).agreed.entries.isEmpty()
+        val told = Compared(
+            matched = if (first) op.same.size else 0, theirs = if (agree) 0 else comes.size, mine = if (agree) 0 else goes.size,
+            keptHere = if (agree) goes.size else 0, keptThere = if (agree) comes.size else 0
+        ).takeIf { it != Compared() } ?: before.sides.getValue(channel).compared
+        if (after.sides.getValue(channel).compared != told) fail("$h is told ${after.sides.getValue(channel).compared} of comparing $channel, and not $told")
+        val twice = op.same.filter { (i, j) -> yours[i].amountMinor != theirs[j].amountMinor }
+        if (twice.isEmpty() && was.any { (uid, row) -> now.getValue(uid).amountMinor != row.amountMinor }) fail("$h has other amounts after comparing $channel")
+        if (twice.isNotEmpty()) count("two amounts")
     }
 
     private fun tellRelay(h: Handset) = h.phone.sides.values.filter { it.ended }.forEach { leaves(h, it.channelId) }
@@ -590,15 +647,14 @@ class Simulator(
             }
             in 14..16 -> move(h)
             17 -> takeBack(h)
-            18 -> (side.alone.keys - side.offered).randomOrNull(random)?.let { uid -> says(h, "offers again", channel, listOf(side.names[uid] ?: uid)) { gate.offer(side.personId, uid) } }
+            18 -> side.alone.keys.randomOrNull(random)?.let { uid -> says(h, "adds for both", channel, listOf(side.names[uid] ?: uid)) { gate.addForBoth(side.personId, uid) } }
             19 -> h.phone.ledger(person).values.sumOf { it.amountMinor }.takeIf { it > 0 }?.let { owed ->
                 val paid = if (random.nextInt(4) > 0) owed else 100L
                 val row = newRow(-paid).entry(person).copy(paidByUpi = true)
                 does(h, "is paid", "by $person through the QR, $paid") { recordEntries(listOf(row)) }
             }
-            20, 21 -> answer(h, side)
-            22 -> sameOne(h, side)
-            in 23..26 -> dispute(h, side)
+            20, 21 -> sameOne(h, side)
+            in 22..26 -> dispute(h, side)
             in 27..30 -> settleDispute(h, side)
             31 -> if (random.nextInt(12) == 0) leave(h, side)
             32 -> if (h === you) moveFromGroup()
@@ -764,17 +820,6 @@ class Simulator(
         count("undone in the group")
     }
 
-    private fun answer(h: Handset, side: Side, all: Boolean = false) {
-        if (side.stage != Stage.Active || !side.connected) return
-        val some = side.toAnswer().filter { all || random.nextInt(3) > 0 }
-        val (yes, no) = some.partition { random.nextInt(4) > 0 }
-        val channel = side.channelId
-        if (yes.isNotEmpty()) says(h, "approves", channel, yes.map { it.id }) { gate.approve(side.personId, yes.map { it.id }.toSet()) }
-        if (no.isNotEmpty()) says(h, "declines", channel, no.map { it.id }) { gate.decline(side.personId, no.map { it.id }.toSet()) }
-        if (!all) h.phone.sides.getValue(channel).shown.offers.values.filter { it.open && it.mine }.randomOrNull(random)?.takeIf { random.nextInt(4) == 0 }
-            ?.let { own -> says(h, "takes an offer back", channel, listOf(own.id)) { gate.decline(side.personId, setOf(own.id)) } }
-    }
-
     private fun sameOne(h: Handset, side: Side) {
         val (theirs, mine) = side.shown.entries.values.mapNotNull { theirs -> side.sameAs(theirs)?.let { theirs to it } }.randomOrNull(random) ?: return
         val before = h.phone.ledger(side.personId).values.sumOf { it.amountMinor }
@@ -895,15 +940,15 @@ class Simulator(
         connect(WITH_RONDU, rondu, RONDU)
         connect(WITH_SASTI, sasti, SASTI)
         // Half the runs are about the first connection, and half about what comes after it.
-        if (random.nextBoolean()) everyoneAnswers()
+        if (random.nextBoolean()) drain()
         val taps = 2 + random.nextInt(6)
         // In half of them it all comes to rest midway, so that what was agreed gets taken back as well.
         val rest = if (random.nextBoolean()) steps / 2 else -1
         repeat(steps) { step ->
             if (step == rest) {
-                story += "--- an evening when everyone answers"
+                story += "--- an evening when everyone is online"
                 handsets.forEach { it.online = true }
-                repeat(2) { everyoneAnswers() }
+                drain()
             }
             val h = handsets.random(random)
             when (random.nextInt(24)) {
@@ -920,12 +965,6 @@ class Simulator(
         finish()
     }
 
-    private fun everyoneAnswers() {
-        drain()
-        handsets.forEach { h -> h.phone.sides.keys.forEach { answer(h, h.phone.sides.getValue(it), all = true) } }
-        drain()
-    }
-
     private fun finish() {
         story += "--- everyone is online"
         handsets.forEach { it.online = true }
@@ -936,13 +975,11 @@ class Simulator(
             // A comparing that a phone starts by itself may have to wait for the next day.
             relay.now += 2 * DAY
             drain()
-            val offered = handsets.any { h -> h.phone.sides.values.any { s -> s.connected && s.shown.offers.values.any { it.open } } }
             val disputed = settles && handsets.any { h -> h.phone.sides.values.any { s -> s.personId > 0 && s.shown.entries.values.any { it.open } } }
-            if (!offered && !disputed) return checkEnd(settles)
-            handsets.forEach { h -> h.phone.sides.keys.forEach { answer(h, h.phone.sides.getValue(it), all = true) } }
-            if (settles) settleEverything()
+            if (!disputed) return checkEnd(settles)
+            settleEverything()
         }
-        fail("stuck: " + handsets.joinToString { h -> "$h ${h.phone.sides.mapValues { s -> s.value.shown.entries.values.filter { it.open } + s.value.shown.offers.values.filter { it.open } }}" })
+        fail("stuck: " + handsets.joinToString { h -> "$h ${h.phone.sides.mapValues { s -> s.value.shown.entries.values.filter { it.open } }}" })
     }
 
     private fun settleEverything() = handsets.forEach { h ->
@@ -985,7 +1022,7 @@ class Simulator(
                 if (side.stage != Stage.Active) fail("$h is left ${side.stage} on $channel")
                 if (side.wantsCompare) fail("$h is left wanting to compare $channel")
                 val adrift = side.alone.keys.filter { it !in side.marks && !side.isClosed(it) }
-                if (adrift.isNotEmpty()) fail("$h has entries that were never offered: $adrift")
+                if (adrift.isNotEmpty()) fail("$h has entries that the other phone was never told of: $adrift")
                 val untold = void.filter { it.first == channel && it.second == h.name }.map { it.third } - h.told
                 if (untold.isNotEmpty() && channel !in lost) fail("$h was never told that $untold came to nothing")
             }

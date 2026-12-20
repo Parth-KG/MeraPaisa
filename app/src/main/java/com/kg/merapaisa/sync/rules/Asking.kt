@@ -67,7 +67,6 @@ private fun Phone.refusal(personId: Long, row: Row): Refusal? {
     val side = connectedTo(personId) ?: return null
     val entry = side.shown.byRow(row.uid)
     return when {
-        entry == null && row.uid in side.offered -> Refusal.EntryWaits
         entry != null && side.unsent(entry.uid) != null -> null
         side.stage != Stage.Active -> Refusal.Comparing
         entry == null -> null
@@ -143,7 +142,6 @@ fun Phone.settleUp(written: List<Written>, around: Surroundings): Asked {
     // The QR asked for what was owed a moment ago, and that is what was paid, whatever is owed now.
     if (closing.amountMinor != -side.balanceMinor) return record(listOf(personId to closing), around)
     if (side.stage != Stage.Active) return Asked.No(personId, Refusal.Comparing)
-    if (side.offered.isNotEmpty() || side.toAnswer().isNotEmpty()) return Asked.No(personId, Refusal.OffersWait)
     val sum = side.shown.sumMinor
     if (sum == 0L) return Asked.Ok(changing(side) { closingAll(shown, closing, around).let { closeHere(it.closes.keys, it.closing) } })
     val row = closing.copy(amountMinor = -sum)
@@ -153,19 +151,18 @@ fun Phone.settleUp(written: List<Written>, around: Surroundings): Asked {
     })
 }
 
-/** "Ask Asha to add it": an entry they declined goes out again, under the name both phones know it by. */
-fun Phone.offer(personId: Long, localUid: String, around: Surroundings): Asked {
+/** "Add it for Asha too": an entry that only this phone counts, under the name both phones know it by. */
+fun Phone.addForBoth(personId: Long, localUid: String, around: Surroundings): Asked {
     val side = connectedTo(personId) ?: return Asked.No(personId, Refusal.Nothing)
     val row = side.alone[localUid] ?: return Asked.No(personId, Refusal.Nothing)
     if (side.stage != Stage.Active) return Asked.No(personId, Refusal.Comparing)
-    if (localUid in side.offered) return Asked.No(personId, Refusal.EntryWaits)
     if (side.isClosed(localUid) || side.marks[localUid] == Mark.CountedThere) return Asked.No(personId, Refusal.Nothing)
     if (!row.sendable()) return Asked.No(personId, Refusal.TooLong)
     // Both phones may use that name for something else by now.
     val name = (side.names[localUid] ?: localUid).takeIf { it !in side.shown.entries } ?: around.newUid()
     return Asked.Ok(changing(side) {
-        copy(marks = marks - localUid, names = if (name == localUid) names - localUid else names + (localUid to name))
-            .act(What.Offer, listOf(row.put(name)), around, Own(rows = mapOf(name to row)))
+        copy(names = if (name == localUid) names - localUid else names + (localUid to name))
+            .act(What.Add, listOf(row.put(name)), around, Own(rows = mapOf(name to row)))
     })
 }
 
@@ -240,18 +237,12 @@ fun Phone.takeBack(written: List<Written>, around: Surroundings): Asked {
 
 private fun Phone.refusal(turns: List<Turn>): Asked.No? = turns.firstNotNullOfOrNull { turn ->
     if (isDisputed(turn.new.moveId)) return@firstNotNullOfOrNull Asked.No(turn.personId, Refusal.Disputed)
-    turn.undoes.firstNotNullOfOrNull { row -> standsStill(turn.personId, row) }
+    if (turn.undoes.isEmpty()) null else comparing(turn.personId)
 }
 
-/** Why [row] can't be undone by another entry now. It needn't be anyone's in particular for that. */
-private fun Phone.standsStill(personId: Long, row: Row): Asked.No? {
-    val side = connectedTo(personId) ?: return null
-    return when {
-        side.stage != Stage.Active -> Asked.No(personId, Refusal.Comparing)
-        row.uid in side.offered -> Asked.No(personId, Refusal.EntryWaits)
-        else -> null
-    }
-}
+/** Nothing can be undone by another entry while the two phones are still working out what they both have. */
+private fun Phone.comparing(personId: Long): Asked.No? =
+    connectedTo(personId)?.takeIf { it.stage != Stage.Active }?.let { Asked.No(personId, Refusal.Comparing) }
 
 /**
  * Reverses everything of [personId]'s from [since] on, the moves in it on their other people included.
@@ -268,7 +259,7 @@ fun Phone.reverse(personId: Long, since: Long, written: List<Written>, around: S
     val undoneHere = turns.filter { it.personId == personId }.flatMap { it.undoes }.map { it.uid }.toSet()
     val ordinary = rowsOf(personId).values.filter { it.timestamp >= since && it.uid !in undoneHere }
     refusal(turns)?.let { return it }
-    ordinary.firstNotNullOfOrNull { if (isDisputed(it.moveId)) Asked.No(personId, Refusal.Disputed) else standsStill(personId, it) }?.let { return it }
+    ordinary.firstNotNullOfOrNull { if (isDisputed(it.moveId)) Asked.No(personId, Refusal.Disputed) else comparing(personId) }?.let { return it }
 
     val here = turns.fold(unlinked(written, around)) { phone, turn -> phone.undo(turn, around) }
     // The total can come to nothing while what both count does not, and then no entry was written to copy.
@@ -334,10 +325,10 @@ private fun Phone.turnOver(turn: Turn, around: Surroundings): Phone {
     return if (rest == 0L) sent else sent.alone(turn.personId, turn.new.copy(uid = around.newUid(), amountMinor = rest, moveId = moveId), around)
 }
 
-/** Their phone hasn't got that half of a move, so it is this phone's alone, unless they are still to say. */
+/** Their phone hasn't got that half of a move, so it is this phone's alone. */
 internal fun Phone.alone(personId: Long, row: Row, around: Surroundings): Phone {
     val here = writeHere(personId, row.uid, row, around)
-    val side = here.connectedTo(personId)?.takeIf { row.uid !in it.offered } ?: return here
+    val side = here.connectedTo(personId) ?: return here
     return here.changing(side) { copy(marks = marks + (row.uid to Mark.Kept)) }
 }
 
@@ -354,20 +345,8 @@ private const val TAKEN_BACK = "Taken back: "
 private const val PUT_BACK = "Put back: "
 
 // ---------------------------------------------------------------------------------------------
-// Answers and disputes
+// Disputes
 // ---------------------------------------------------------------------------------------------
-
-/** Approve, for what a comparing left over. */
-fun Phone.approve(personId: Long, ids: Set<String>, around: Surroundings): Asked = answer(personId, ids, emptySet(), around)
-
-/** Decline. A no to one of this person's own takes the offer back. */
-fun Phone.decline(personId: Long, ids: Set<String>, around: Surroundings): Asked = answer(personId, emptySet(), ids, around)
-
-private fun Phone.answer(personId: Long, yes: Set<String>, no: Set<String>, around: Surroundings): Asked {
-    val side = connectedTo(personId) ?: return Asked.No(personId, Refusal.Nothing)
-    if (side.stage != Stage.Active) return Asked.No(personId, Refusal.Comparing)
-    return Asked.Ok(changing(side) { answer(yes, no, around) })
-}
 
 private fun Phone.about(personId: Long, uid: String, step: (Side, Shared) -> Asked): Asked {
     val side = connectedTo(personId) ?: return Asked.No(personId, Refusal.Nothing)

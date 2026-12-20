@@ -62,7 +62,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.kg.merapaisa.data.isShareLink
 import com.kg.merapaisa.ui.connect.ConnectSheet
 import com.kg.merapaisa.ui.connect.ConnectStep
-import com.kg.merapaisa.ui.connect.FirstConnectionScreen
 import com.kg.merapaisa.ui.connect.RefusedSheet
 import com.kg.merapaisa.ui.connect.ConnectViewModel
 import com.kg.merapaisa.ui.connect.ConnectWords
@@ -135,7 +134,6 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
     val sharedPhone by connecting.phone.collectAsState()
     val connectSheet by connecting.sheet.collectAsState()
     val openingLink by connecting.opening.collectAsState()
-    val review by connecting.review.collectAsState()
     val attention by connecting.attention.collectAsState()
     val refused by connecting.refused.collectAsState()
     val connections by connecting.connections.collectAsState()
@@ -274,10 +272,10 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
     // the tabs and Settings from behind a person's history.
     val covered = historyPerson != null || ui.showSettingsDialog || ui.openGroupId != null ||
         ui.split != null || ui.backup != null || ui.import != null || ui.update != null ||
-        ui.walkthrough != null || openingLink != null || review != null
+        ui.walkthrough != null || openingLink != null
 
     // A link opens over whatever screen it found.
-    val underLink = ui.import != null || openingLink != null || review != null
+    val underLink = ui.import != null || openingLink != null
 
     Box(modifier = Modifier.fillMaxSize().background(theme.background)) {
         Column(
@@ -574,7 +572,7 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
             }
             if (showWhatLeaves) Underneath(underLink) { WhatLeavesScreen(onClose = { showWhatLeaves = false }) }
             // Under the two histories, when those are gone through from here.
-            if (showConnectedPeople && review == null) naming?.let {
+            if (showConnectedPeople) naming?.let {
                 NamingScreen(
                     state = it,
                     persons = persons.filter { person -> person.id !in connected },
@@ -1118,7 +1116,6 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
             onAnswer = connecting::answer,
             onStopWaiting = connecting::stopWaiting,
             onReadOver = connecting::readOver,
-            onReview = { connecting.openReview(sheet.personId) },
             onCompare = connecting::compareAgain,
             onAgain = connecting::connectAgain,
             onRemove = { removing = true },
@@ -1133,12 +1130,6 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
             destructive = true,
             onConfirm = { removing = false; connecting.remove() },
             onDismiss = { removing = false }
-        )
-    }
-    review?.let {
-        FirstConnectionScreen(
-            it, onApprove = connecting::approve, onDecline = connecting::decline, onClose = connecting::closeReview,
-            backLabel = if (ui.showSettingsDialog) "Back to Settings" else "Back to your ledger"
         )
     }
     refused?.let { (why, name) -> RefusedSheet(why, name, onClose = connecting::readRefusal) }

@@ -116,27 +116,6 @@ data class Shared(
     internal fun changedSince(seen: Long, by: By): Boolean = now.by == by.other && now.seq > seen
 }
 
-/** An entry that only one of the two phones counts, offered to the other person when the histories were compared. */
-data class Offer(
-    val id: String,
-    val mine: Boolean,
-    /** What both phones call it. */
-    val uid: String,
-    /** This phone's row for it: the one it has, or would get. */
-    val row: Row,
-    val words: String = row.note,
-    val state: OfferState = OfferState.Waiting,
-    val seq: Long = 0
-) {
-    val open: Boolean get() = state == OfferState.Waiting
-}
-
-enum class OfferState { Waiting, Approved, Declined, TakenBack,
-
-    /** The same entry was offered from both sides, and the other one was approved. */
-    Void
-}
-
 /** What only this phone knows about a change: its own rows for the new entries, and what goes with them. */
 data class Own(
     /** By what both phones call each entry. */
@@ -149,7 +128,6 @@ data class Own(
 /** All that two phones share, at one moment. */
 data class Agreed(
     val entries: Map<String, Shared> = emptyMap(),
-    val offers: Map<String, Offer> = emptyMap(),
     /** The last message in which each person undid or settled a stretch of the history. */
     val squaredByMe: Long = 0,
     val squaredByThem: Long = 0
@@ -184,7 +162,6 @@ data class Agreed(
  * when the second hadn't seen the first, which [Op.Change.seen] says.
  */
 internal fun Agreed.apply(op: Op.Change, by: By, seq: Long, own: Own): Agreed? {
-    if (op.what == What.Offer) return offer(op, by, seq, own)
     if (op.covers.any { uid -> entries[uid].let { it?.counting == null || it.touched(by.other) > op.seen } }) return null
     // Both would be for the same balance, and together they would push it past zero.
     if (op.what.goesByTheBalance && squared(by.other) > op.seen) return null
@@ -286,42 +263,4 @@ private fun Shared.withdraw(by: By, seq: Long): Shared? = when {
     dispute == Dispute.Entry -> gone(by, seq)
     dispute == Dispute.Change -> copy(now = before!!, before = null, dispute = Dispute.None, fixed = false)
     else -> null
-}
-
-// ---------------------------------------------------------------------------------------------
-// Offers, which are the one thing that waits for an answer
-// ---------------------------------------------------------------------------------------------
-
-private fun Agreed.offer(op: Op.Change, by: By, seq: Long, own: Own): Agreed? {
-    val put = op.lines.singleOrNull() as? Line.Put ?: return null
-    val mine = by == By.Me
-    // The same entry, with two amounts, may be offered from both sides at once. The first yes decides.
-    if (put.uid in entries || op.id in offers || offers.values.any { it.open && it.uid == put.uid && it.mine == mine }) return null
-    val row = own.rows[put.uid] ?: Row(put.uid, put.amountMinor, put.timestamp, put.note, put.kind, fromPeer = !mine)
-    return copy(offers = offers + (op.id to Offer(op.id, mine, put.uid, row, put.note, seq = seq)))
-}
-
-/** Only the first answer counts, and only the other person can approve. */
-internal fun Agreed.answer(op: Op.Answer, by: By, seq: Long): Agreed {
-    val approved = op.yes.fold(this) { agreed, id ->
-        val offer = agreed.offers[id]?.takeIf { it.open && it.mine != (by == By.Me) && it.uid !in agreed.entries } ?: return@fold agreed
-        val kind = offer.row.kind
-        val entry = Shared(
-            uid = offer.uid, localUid = offer.row.uid, kind = kind, maker = by.other,
-            // It has been there since it was offered, so whoever approves it has seen it and can go on to change it.
-            now = Version(by.other, offer.seq, offer.row, offer.words), turn = if (offer.mine) offer.row.turn() else ""
-        )
-        agreed.copy(
-            entries = agreed.entries + (offer.uid to entry.touchedAt(by, seq)),
-            offers = agreed.offers.mapValues { (_, other) ->
-                if (other.id == id) other.copy(state = OfferState.Approved)
-                else if (other.open && other.uid == offer.uid) other.copy(state = OfferState.Void) else other
-            }
-        )
-    }
-    return op.no.fold(approved) { agreed, id ->
-        val offer = agreed.offers[id]?.takeIf { it.open } ?: return@fold agreed
-        val state = if (offer.mine == (by == By.Me)) OfferState.TakenBack else OfferState.Declined
-        agreed.copy(offers = agreed.offers + (id to offer.copy(state = state)))
-    }
 }

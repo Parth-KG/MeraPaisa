@@ -27,7 +27,6 @@ import com.kg.merapaisa.sync.store.InviteRow
 import com.kg.merapaisa.sync.store.LedgerKeeper
 import com.kg.merapaisa.sync.store.MarkRow
 import com.kg.merapaisa.sync.store.NOBODY
-import com.kg.merapaisa.sync.store.OfferRow
 import com.kg.merapaisa.sync.store.OutboxRow
 import com.kg.merapaisa.sync.store.SharedEntryRow
 import com.kg.merapaisa.sync.store.SyncDao
@@ -331,9 +330,6 @@ private class MemorySyncDao(private val ledger: MemoryLedger) : SyncDao {
     override suspend fun marks(): List<MarkRow> = unused()
     override suspend fun putMarks(marks: List<MarkRow>): Unit = unused()
     override suspend fun deleteMark(channelId: String, localUid: String): Unit = unused()
-    override suspend fun offers(): List<OfferRow> = unused()
-    override suspend fun putOffers(offers: List<OfferRow>): Unit = unused()
-    override suspend fun deleteOffer(channelId: String, offerId: String): Unit = unused()
     override suspend fun undone(): List<UndoneRow> = unused()
     override suspend fun putUndone(undone: List<UndoneRow>): Unit = unused()
     override suspend fun deleteUndone(channelId: String, changeId: String): Unit = unused()

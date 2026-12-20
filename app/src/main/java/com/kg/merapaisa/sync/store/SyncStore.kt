@@ -16,10 +16,9 @@ import com.kg.merapaisa.data.writeCompactJson
 import com.kg.merapaisa.sync.rules.Agreed
 import com.kg.merapaisa.sync.rules.Aside
 import com.kg.merapaisa.sync.rules.By
+import com.kg.merapaisa.sync.rules.Compared
 import com.kg.merapaisa.sync.rules.Dispute
 import com.kg.merapaisa.sync.rules.Mark
-import com.kg.merapaisa.sync.rules.Offer
-import com.kg.merapaisa.sync.rules.OfferState
 import com.kg.merapaisa.sync.rules.Outgoing
 import com.kg.merapaisa.sync.rules.Own
 import com.kg.merapaisa.sync.rules.OwnHistory
@@ -70,7 +69,6 @@ class SyncStore(private val db: AppDatabase) : Book {
         val cleared = people.getAllRetiredUidsForBackup().filter { it.reason == RETIRED_CLEARED }.groupBy({ it.personId }, { it.uid })
         val entries = dao.entries().groupBy { it.channelId }
         val marks = dao.marks().groupBy { it.channelId }
-        val offers = dao.offers().groupBy { it.channelId }
         val undone = dao.undone().groupBy { it.channelId }
         val history = dao.history().groupBy { it.channelId to it.mine }
         val outbox = dao.outbox().groupBy { it.channelId }
@@ -85,7 +83,7 @@ class SyncStore(private val db: AppDatabase) : Book {
                 inviter = row.inviter,
                 stage = Stage.valueOf(row.stage),
                 cleared = row.personId?.let { cleared[it] }.orEmpty().toSet(),
-                agreed = Agreed(shared, offers[id].orEmpty().associate { it.offerId to it.toOffer() }, row.squaredByMe, row.squaredByThem),
+                agreed = Agreed(shared, row.squaredByMe, row.squaredByThem),
                 marks = marks[id].orEmpty().filter { it.mark.isNotEmpty() }.associate { it.localUid to Mark.valueOf(it.mark) },
                 names = marks[id].orEmpty().filter { it.name.isNotEmpty() }.associate { it.localUid to it.name },
                 outbox = waiting,
@@ -100,6 +98,7 @@ class SyncStore(private val db: AppDatabase) : Book {
                 tallies = readTallies(row.tallies),
                 wantsCompare = row.wantsCompare,
                 comparedAt = row.comparedAt,
+                compared = readCompared(row.compared),
                 heardAt = row.lastHeardAt,
                 newer = row.newer
             ).withLedger(row.personId?.let { transactions[it] }.orEmpty())
@@ -143,16 +142,13 @@ class SyncStore(private val db: AppDatabase) : Book {
         val row = dao.channel(id) ?: error("no connection $id")
         val kept = row.copy(
             stage = new.stage.name, cursorSeq = new.cursor, startSeq = new.start, sentCount = new.sent, peerCount = new.heard,
-            tallies = writeTallies(new.tallies), wantsCompare = new.wantsCompare, comparedAt = new.comparedAt, newer = new.newer,
+            tallies = writeTallies(new.tallies), wantsCompare = new.wantsCompare, comparedAt = new.comparedAt, newer = new.newer, compared = writeCompared(new.compared),
             lastHeardAt = new.heardAt, squaredByMe = new.agreed.squaredByMe, squaredByThem = new.agreed.squaredByThem, fresh = writeNames(new.fresh)
         )
         if (kept != row) dao.updateChannel(kept)
 
         (old.agreed.entries.keys - new.agreed.entries.keys).forEach { dao.deleteEntry(id, it) }
         new.agreed.entries.values.filter { old.agreed.entries[it.uid] != it }.map { it.toRow(id) }.ifSome { dao.putEntries(it) }
-
-        (old.agreed.offers.keys - new.agreed.offers.keys).forEach { dao.deleteOffer(id, it) }
-        new.agreed.offers.values.filter { old.agreed.offers[it.id] != it }.map { it.toRow(id) }.ifSome { dao.putOffers(it) }
 
         (old.undone - new.undone.toSet()).forEach { dao.deleteUndone(id, it.id) }
         (new.undone - old.undone.toSet()).map { UndoneRow(id, it.id, it.what.code, it.uid, it.at) }.ifSome { dao.putUndone(it) }
@@ -192,7 +188,7 @@ class SyncStore(private val db: AppDatabase) : Book {
 }
 
 private val WATCHED = arrayOf(
-    "sync_channels", "sync_entries", "sync_offers", "sync_marks", "sync_undone", "sync_outbox", "sync_aside", "transactions", "retired_uids"
+    "sync_channels", "sync_entries", "sync_marks", "sync_undone", "sync_outbox", "sync_aside", "transactions", "retired_uids"
 )
 
 private inline fun <T> List<T>.ifSome(write: (List<T>) -> Unit) { if (isNotEmpty()) write(this) }
@@ -217,10 +213,6 @@ internal fun Shared.toRow(channelId: String) = SharedEntryRow(
     dispute = dispute.name, fixed = fixed, held = held, touchedByMe = touchedByMe, touchedByThem = touchedByThem,
     turn = turn, closing = closing?.let(::writeRow).orEmpty(), closes = writeAmounts(closes), payment = payment
 )
-
-internal fun OfferRow.toOffer() = Offer(offerId, mine, uid, readRow(row)!!, words, OfferState.valueOf(state), seq)
-
-internal fun Offer.toRow(channelId: String) = OfferRow(channelId, id, mine, uid, writeRow(row), words, state.name, seq)
 
 private fun OutboxRow.toOutgoing() = Outgoing(
     envelopeId = envelopeId, op = readOp(body), own = readOwnRows(own), taken = taken, urgent = urgent, number = number,
@@ -294,6 +286,12 @@ internal fun writeTallies(tallies: List<Tally>): String =
 
 internal fun readTallies(json: String): List<Tally> =
     items(json).map { longs(it).let { (seq, count, sum) -> Tally(seq, count.toInt(), sum) } }
+
+internal fun writeCompared(it: Compared?): String =
+    if (it == null) "" else writeCompactJson(jsonArray(listOf(it.matched, it.theirs, it.mine, it.keptHere, it.keptThere, it.gone).map { n -> n.toLong().json() }))
+
+internal fun readCompared(json: String): Compared? =
+    if (json.isEmpty()) null else items(json).map { (it as JsonNumber).value.toInt() }.let { Compared(it[0], it[1], it[2], it[3], it[4], it[5]) }
 
 /** This phone's own history while comparing, in pieces a database row can hold. */
 internal fun writeOwn(history: OwnHistory): List<String> {

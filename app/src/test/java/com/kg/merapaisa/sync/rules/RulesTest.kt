@@ -312,121 +312,108 @@ class RulesTest : TalkingPhones() {
     // --- The first connection ------------------------------------------------------------------
 
     @Test
-    fun `entries only one person has are offered, and stay where they are after a No`() {
+    fun `entries only one person has count on both phones at once, and the other person can dispute them`() {
         connect("r", mine = listOf(row("a", 500)), theirs = listOf(row("b", -900, at = clock + 1)))
-        assertEquals("each keeps counting its own", listOf(500L, -900L), balances("r"))
-        yes("parth", offerTo("parth").id)
-        no("rondu", offerTo("rondu").id)
-        talk()
-        assertEquals(listOf(1_400L, -900L), balances("r"))
-        assertEquals(mapOf("a" to Mark.Kept), side("parth", "r").marks)
-        // It can be offered again, and they can change their mind.
-        tap("parth") { offer(1, "a", around) }
-        assertEquals(Refusal.EntryWaits, refused("parth") { offer(1, "a", around) })
-        talk()
-        yes("rondu", offerTo("rondu").id)
-        talk()
         assertEquals(listOf(1_400L, -1_400L), balances("r"))
-        assertTrue(side("parth", "r").marks.isEmpty())
-        // What was approved is whoever recorded it's, like any other entry.
+        assertTrue(members.getValue("r").all { side(it, "r").marks.isEmpty() && side(it, "r").alone.isEmpty() })
+        assertEquals("each is whoever had it's", listOf(By.Me, By.Them), listOf("a", "b").map { entry("parth", it)!!.maker })
+        for (who in members.getValue("r")) assertEquals(Refusal.Nothing, refused(who) { dispute(1, if (who == "parth") "a" else "b", true, around) })
         tap("rondu") { dispute(1, "a", true, around) }
-        talk()
-        assertEquals(listOf(900L, -900L), balances("r"))
-    }
-
-    @Test
-    fun `an offer taken back still waits until their yes can't come first`() {
-        for (theyWereFirst in listOf(true, false)) with(RulesTest()) {
-            connect("r", mine = listOf(row("a", 500)))
-            val offer = offerTo("rondu").id
-            no("parth", offer)
-            assertEquals(Refusal.EntryWaits, refused("parth") { edit(change(1, "a", row("a", 700)), around) })
-            assertEquals(Refusal.EntryWaits, refused("parth") { offer(1, "a", around) })
-            assertEquals(Refusal.OffersWait, refused("parth") { settleUp(listOf(Written(1, null, row("z", -500, "Settled"))), around) })
-            yes("rondu", offer)
-            if (theyWereFirst) atOnce("r", "rondu", "parth") else atOnce("r", "parth", "rondu")
-            assertEquals(if (theyWereFirst) listOf(500L, -500L) else listOf(500L, 0L), balances("r"))
-            settles("parth")
-            talk()
-            assertEquals(listOf(0L, 0L), balances("r"))
-        }
-    }
-
-    @Test
-    fun `a yes to their amount that came too late doesn't bring back your own once they approved that and it was deleted`() {
-        for ((kind, deleted) in listOf(Kind.Plain to false, Kind.Plain to true, Kind.Move to false)) with(RulesTest()) {
-            // The same entry with two amounts, so each is asked about the other's.
-            connect("r", mine = listOf(row("a", 500, kind = kind)), theirs = listOf(row("a", -700, kind = kind)))
-            val parths = offerTo("rondu").id
-            val rondus = offerTo("parth").id
-            // Rondu takes theirs back and approves Parth's, while Parth approves theirs.
-            no("rondu", rondus)
-            yes("rondu", parths)
-            yes("parth", rondus)
-            post("rondu", "r")
-            read("parth", "r")
-            assertEquals(500L, side("parth", "r").balanceMinor)
-            if (deleted) deletes("parth", "a")
-            talk()
-            assertEquals(if (deleted) listOf(0L, 0L) else listOf(500L, -500L), balances("r"))
-            assertEquals("only the yes came to nothing", listOf(What.Offer), side("parth", "r").undone.map { it.what })
-        }
-    }
-
-    @Test
-    fun `a yes that came too late says nothing of the entry when the two compare`() {
-        connect("r", mine = listOf(row("a", 500)))
-        val offer = offerTo("rondu").id
-        no("parth", offer)
-        post("parth", "r")
-        yes("rondu", offer)
-        change("parth", "r") { askToCompare(around) }
-        post("parth", "r")
-        read("rondu", "r")
-        talk()
-        assertEquals(listOf(500L, 0L), balances("r"))
-        assertEquals(mapOf("a" to Mark.Kept), side("parth", "r").marks)
-    }
-
-    @Test
-    fun `an entry of theirs you approved is deleted on both, even with your own version of it still on its way`() {
-        connect("r", mine = listOf(row("a", 500)), theirs = listOf(row("a", -300)))
-        no("parth", offerTo("parth").id)
-        no("rondu", offerTo("rondu").id)
-        talk()
-        tap("rondu") { offer(1, "a", around) }
-        post("rondu", "r")
-        tap("parth") { offer(1, "a", around) }
-        read("parth", "r")
-        yes("parth", offerTo("parth").id)
-        deletes("parth", "a")
+        tap("parth") { dispute(1, "b", true, around) }
         talk()
         assertEquals(listOf(0L, 0L), balances("r"))
-    }
-
-    @Test
-    fun `nobody can approve their own`() {
-        connect("r", mine = listOf(row("a", 500)))
-        change("parth", "r") { send(Op.Answer(yes = listOf(offerTo("rondu").id)), around) }
+        tap("parth") { withdraw(1, "a", around) }
+        tap("rondu") { fix(1, "b", row("b", -700, at = clock + 1), around) }
         talk()
-        assertEquals(listOf(500L, 0L), balances("r"))
-        assertEquals(1, side("rondu", "r").toAnswer().size)
-    }
-
-    @Test
-    fun `an entry with two amounts takes whichever is approved, on one row each`() {
-        connect("r", mine = listOf(row("a", 500)), theirs = listOf(row("a", -700)))
-        yes("parth", offerTo("parth").id)
+        tap("parth") { accept(1, "b", around) }
         talk()
         assertEquals(listOf(700L, -700L), balances("r"))
-        assertTrue("the other amount isn't asked about any more", side("rondu", "r").toAnswer().isEmpty())
+        assertEquals(setOf("b"), side("parth", "r").rows.keys)
     }
 
     @Test
-    fun `what they folded into an opening balance can't be offered to them`() {
+    fun `where the two balances agree as they are, nothing is added to either`() {
+        connect("r", mine = listOf(row("a", 500), row("b", 1_200)), theirs = listOf(row("a", -500), row("c", -700, at = later), row("d", -500, at = later)))
+        assertEquals(listOf(1_700L, -1_700L), balances("r"))
+        assertEquals(listOf(setOf("a", "b"), setOf("a", "c", "d")), members.getValue("r").map { side(it, "r").rows.keys })
+        assertEquals(listOf(mapOf("b" to Mark.Kept), mapOf("c" to Mark.Kept, "d" to Mark.Kept)), members.getValue("r").map { side(it, "r").marks })
+        change("rondu", "r") { askToCompare(around) }
+        talk()
+        assertEquals("nor when they compare again", listOf(1_700L, -1_700L), balances("r"))
+        // Someone can still have the other count one of them.
+        adds("rondu", "d")
+        talk()
+        assertEquals(listOf(2_200L, -1_700L), balances("r"))
+        assertEquals(setOf("c"), side("rondu", "r").marks.keys)
+        tap("parth") { dispute(1, "d", true, around) }
+        talk()
+        assertEquals(listOf(1_700L, -1_200L), balances("r"))
+    }
+
+    @Test
+    fun `what comparing did is there until it has been read`() {
+        connect("r", mine = listOf(row("a", 500)), theirs = listOf(row("a", -500), row("b", -700, at = later)))
+        val found = Compared(matched = 1, theirs = 1)
+        assertEquals(listOf(found, Compared(matched = 1, mine = 1)), members.getValue("r").map { side(it, "r").compared })
+        for (read in listOf(false, true)) {
+            if (read) change("parth", "r") { comparedRead() }
+            // This one is new. Comparing didn't find it.
+            change("rondu", "r") { askToCompare(around) }
+            records("rondu", row("c$read", -100, at = later))
+            talk()
+            assertEquals(if (read) null else found, side("parth", "r").compared)
+        }
+        assertEquals(listOf(1_400L, -1_400L), balances("r"))
+    }
+
+    @Test
+    fun `what comes to nothing on the one phone that has it stays there too`() {
+        connect("r", mine = listOf(row("a", 500), row("b", -500, "Paid back", at = clock + 1)))
+        assertEquals(listOf(0L, 0L), balances("r"))
+        assertTrue(side("rondu", "r").rows.isEmpty())
+    }
+
+    @Test
+    fun `an entry with two amounts is one entry, and whoever had the other amount can dispute it`() {
+        connect("r", mine = listOf(row("a", 500)), theirs = listOf(row("a", -700)))
+        assertEquals("the inviter's counts", listOf(500L, -500L), balances("r"))
+        assertEquals(Refusal.Nothing, refused("parth") { dispute(1, "a", false, around) })
+        tap("rondu") { dispute(1, "a", false, around) }
+        talk()
+        assertEquals(listOf(700L, -700L), balances("r"))
+        tap("parth") { withdraw(1, "a", around) }
+        talk()
+        assertEquals(listOf(700L, -700L), balances("r"))
+        assertTrue(members.getValue("r").none { entry(it, "a")!!.open })
+        assertEquals(listOf(1, 1), members.getValue("r").map { side(it, "r").rows.size })
+    }
+
+    @Test
+    fun `what they folded into an opening balance is counted there once, and can't be added by either`() {
         connect("r", mine = listOf(row("a", 500)), theirs = listOf(row("o", -500, kind = Kind.Opening)), cleared = setOf("a"))
-        assertEquals(mapOf("a" to Mark.CountedThere), side("parth", "r").marks)
-        assertEquals(Refusal.Nothing, refused("parth") { offer(1, "a", around) })
+        assertEquals(listOf(500L, -500L), balances("r"))
+        // Also with something else that isn't the same on both.
+        records("parth", row("b", 70))
+        change("rondu", "r") { askToCompare(around) }
+        talk()
+        assertEquals(listOf(570L, -570L), balances("r"))
+        assertEquals(listOf(mapOf("a" to Mark.CountedThere), mapOf("o" to Mark.CountedThere)), members.getValue("r").map { side(it, "r").marks })
+        assertEquals(Refusal.Nothing, refused("parth") { addForBoth(1, "a", around) })
+        assertEquals(Refusal.Nothing, refused("rondu") { addForBoth(1, "o", around) })
+    }
+
+    @Test
+    fun `an opening balance stays where it is while the other phone has what went into it, whatever else is compared`() {
+        connect("r", mine = listOf(row("a", 500), row("b", 70)), theirs = listOf(row("o", -500, kind = Kind.Opening)), cleared = setOf("a"))
+        assertEquals(listOf(570L, -570L), balances("r"))
+        assertEquals(setOf("o", "b"), side("rondu", "r").rows.keys)
+    }
+
+    @Test
+    fun `an opening balance whose entries the other phone doesn't have counts on both`() {
+        connect("r", theirs = listOf(row("o", -500, kind = Kind.Opening)), cleared = setOf("a"))
+        assertEquals(listOf(500L, -500L), balances("r"))
+        assertEquals(Kind.Opening, side("parth", "r").rows.getValue("o").kind)
     }
 
     @Test
@@ -450,14 +437,14 @@ class RulesTest : TalkingPhones() {
         assertTrue(log.getValue("r").count { it.third.op is Op.History && it.first == "parth" } > 5)
         assertEquals(1_500, side("rondu", "r").shown.entries.size)
         assertEquals(Stage.Active, side("rondu", "r").stage)
-        assertTrue(side("parth", "r").toAnswer().isEmpty())
+        assertTrue(members.getValue("r").all { side(it, "r").alone.isEmpty() })
     }
 
     @Test
     fun `an entry no message may carry stays here and holds nothing up`() {
         connect("r", mine = listOf(row("long", 500, "x".repeat(501)), row("a", 300)))
-        assertEquals("a", offerTo("rondu").uid)
-        assertEquals(Refusal.TooLong, refused("parth") { offer(1, "long", around) })
+        assertEquals(listOf(800L, -300L), balances("r"))
+        assertEquals(Refusal.TooLong, refused("parth") { addForBoth(1, "long", around) })
         assertEquals(Refusal.TooLong, refused("parth") { record(listOf(1L to row("b", 100, "x".repeat(501))), around) })
     }
 
@@ -474,18 +461,13 @@ class RulesTest : TalkingPhones() {
                     .let { if (keptByParth) it.copy(marks = mapOf("b" to Mark.Kept)) else it }
             }
             talk()
-            // Offered by the comparing and declined, or not offered by it at all. Then Parth asks.
-            side("rondu", "r").toAnswer().forEach { no("rondu", it.id) }
-            talk()
-            tap("parth") { offer(1, "b", around) }
-            talk()
-            yes("rondu", offerTo("rondu").id)
-            talk()
-            assertEquals("Rondu's own 500 is still there", listOf(300L, -800L), balances("r"))
+            if (keptByParth) {
+                assertEquals(-500L, side("rondu", "r").balanceMinor)
+                adds("parth", "b")
+                talk()
+            }
+            assertEquals("Rondu's own 500 is still there", listOf(if (countedByParth) 300L else 800L, -800L), balances("r"))
             if (countedByParth) return@with
-            yes("parth", offerTo("parth").id)
-            talk()
-            assertEquals(listOf(800L, -800L), balances("r"))
             assertEquals(setOf("a", "b"), side("rondu", "r").shown.entries.keys)
             assertTrue("a name is kept only while it is needed", side("rondu", "r").names.isEmpty())
         }
@@ -493,9 +475,8 @@ class RulesTest : TalkingPhones() {
 
     @Test
     fun `something new they call what you call one of your own leaves yours alone, through a comparing too`() {
-        connect("r", theirs = listOf(row("a", -300, at = clock + 1)))
-        no("parth", offerTo("parth").id)
-        talk()
+        connect("r", mine = listOf(row("q", 300, at = later)), theirs = listOf(row("a", -300, at = clock + 1)))
+        deletes("parth", "q")
         records("parth", row("a", 500, "Chai"))
         talk()
         assertEquals("Rondu's own 300 is still there", listOf(500L, -800L), balances("r"))
@@ -503,28 +484,40 @@ class RulesTest : TalkingPhones() {
         talk()
         assertEquals(listOf(500L, -800L), balances("r"))
         assertEquals("Chai", side("rondu", "r").rows.getValue(entry("rondu", "a")!!.localUid).note)
-        tap("rondu") { offer(1, "a", around) }
-        talk()
-        yes("parth", offerTo("parth").id)
+        adds("rondu", "a")
         talk()
         assertEquals(listOf(800L, -800L), balances("r"))
     }
 
     @Test
-    fun `an entry they declined is offered again under the name both know it by`() {
-        connect("r", mine = listOf(row("a", 500)), theirs = listOf(row("b", -500)))
-        change("parth", "r") { replaced(emptyMap(), emptySet(), around) }
+    fun `an entry is added under a name of its own where theirs has the same one`() {
+        connect("r", mine = listOf(row("q", 300, at = later)), theirs = listOf(row("a", -300, at = clock + 1)))
+        deletes("parth", "q")
+        records("parth", row("a", 500, "Chai"))
         talk()
-        no("parth", offerTo("parth").id)
+        adds("rondu", "a")
         talk()
-        assertEquals(mapOf("b" to "a"), side("rondu", "r").names)
-        tap("rondu") { offer(1, "b", around) }
-        talk()
-        assertEquals("a", offerTo("parth").uid)
-        yes("parth", offerTo("parth").id)
-        talk()
-        assertEquals(listOf(500L, -500L), balances("r"))
-        assertEquals(setOf("b"), side("rondu", "r").rows.keys)
+        assertEquals(listOf(800L, -800L), balances("r"))
+        assertEquals("Chai", entry("parth", "a")!!.now.row!!.note)
+    }
+
+    @Test
+    fun `what only one of them has any more is added under the name both know it by`() {
+        for (agree in listOf(false, true)) with(RulesTest()) {
+            connect("r", mine = listOf(row("a", 500)), theirs = listOf(row("b", -500)))
+            change("parth", "r") { replaced(if (agree) mapOf("x" to row("x", 500, at = later)) else emptyMap(), emptySet(), around) }
+            talk()
+            assertEquals(listOf(500L, -500L), balances("r"))
+            if (agree) {
+                assertEquals(mapOf("b" to "a"), side("rondu", "r").names)
+                adds("rondu", "b")
+                talk()
+            }
+            assertEquals(listOf(if (agree) 1_000L else 500L, -500L), balances("r"))
+            assertEquals(setOf("a"), side("parth", "r").shown.entries.keys)
+            assertEquals(setOf("b"), side("rondu", "r").rows.keys)
+            assertTrue(side("rondu", "r").names.isEmpty())
+        }
     }
 
     @Test
@@ -532,13 +525,6 @@ class RulesTest : TalkingPhones() {
         connect("r", mine = listOf(row("a", 500)), theirs = listOf(row("b", -500)))
         assertEquals(listOf("parth"), log.getValue("r").filter { it.third.op is Op.Pairs }.map { it.first })
         assertEquals(setOf("a"), side("rondu", "r").shown.entries.keys)
-    }
-
-    @Test
-    fun `no two connections call an offer the same`() {
-        connect("r", theirs = listOf(row("a", -500)))
-        connect("s", theirs = listOf(row("b", -500)))
-        assertEquals(2, listOf("r", "s").map { offerTo("parth", it).id }.toSet().size)
     }
 
     // --- The same thing typed twice ------------------------------------------------------------
@@ -570,13 +556,10 @@ class RulesTest : TalkingPhones() {
 
     // --- Settle up and Reverse -----------------------------------------------------------------
 
-    /** 500 that both count, and 300 that only Parth does, because Rondu said no to it. */
+    /** 500 that both count, and 300 that only Parth does, because Rondu had the same debt as another entry and deleted it. */
     private fun someOnlyHere() {
-        connect("r", mine = listOf(row("a", 500), row("b", 300, at = clock + 1)))
-        val ids = side("rondu", "r").toAnswer().associate { it.uid to it.id }
-        assertEquals(Refusal.OffersWait, refused("parth") { settleUp(listOf(Written(1, null, row("x", -800))), around) })
-        yes("rondu", ids.getValue("a"))
-        no("rondu", ids.getValue("b"))
+        connect("r", mine = listOf(row("a", 500), row("b", 300, at = clock + 1)), theirs = listOf(row("a", -500), row("c", -300, at = later)))
+        deletes("rondu", "c")
         talk()
         assertEquals(listOf(800L, -500L), balances("r"))
     }
@@ -589,7 +572,7 @@ class RulesTest : TalkingPhones() {
         assertEquals(listOf(0L, 0L), balances("r"))
         assertEquals("only what both count is their business", 500L, side("rondu", "r").rows.getValue("z").amountMinor)
         assertTrue("closed here, so it can never count there", side("parth", "r").isClosed("b"))
-        assertEquals(Refusal.Nothing, refused("parth") { offer(1, "b", around) })
+        assertEquals(Refusal.Nothing, refused("parth") { addForBoth(1, "b", around) })
     }
 
     @Test
@@ -608,19 +591,14 @@ class RulesTest : TalkingPhones() {
     }
 
     @Test
-    fun `an entry approved while a Settle up was disputed isn't closed by it when that counts again`() {
-        connect("r", mine = listOf(row("a", 500), row("b", 300, at = clock + 1), row("c", -300, at = clock + 2)))
-        val ids = side("rondu", "r").toAnswer().associate { it.uid to it.id }
-        yes("rondu", ids.getValue("a"))
-        no("rondu", ids.getValue("b"), ids.getValue("c"))
-        talk()
+    fun `an entry added while a Settle up was disputed isn't closed by it when that counts again`() {
+        connect("r", mine = listOf(row("a", 500), row("b", 300, at = clock + 1), row("c", -300, at = clock + 2)), theirs = listOf(row("a", -500)))
         settles("rondu")
         talk()
         assertEquals("nothing had to oppose the two that cancel out", 4, side("parth", "r").rows.size)
         tap("parth") { dispute(1, "z", true, around) }
-        tap("parth") { offer(1, "b", around) }
+        adds("parth", "b")
         talk()
-        yes("rondu", offerTo("rondu").id)
         tap("parth") { accept(1, "z", around) }
         talk()
         assertEquals(listOf(300L, -300L), balances("r"))
@@ -633,18 +611,12 @@ class RulesTest : TalkingPhones() {
 
     @Test
     fun `a closed entry you deleted doesn't lend its name to one of theirs`() {
-        connect("r", mine = listOf(row("a", 500), row("b", 300)), theirs = listOf(row("b", -900)))
-        yes("rondu", side("rondu", "r").toAnswer().single { it.uid == "a" }.id)
-        no("rondu", side("rondu", "r").toAnswer().single().id)
-        no("parth", offerTo("parth").id)
-        talk()
+        someOnlyHere()
         settles("parth")
         deletes("parth", "b")
         assertEquals(-300L, side("parth", "r").balanceMinor)
-        tap("rondu") { offer(1, "b", around) }
+        records("rondu", row("b", -900))
         atOnce("r", "parth", "rondu")
-        yes("parth", offerTo("parth").id)
-        talk()
         assertEquals(listOf(600L, -900L), balances("r"))
         assertEquals(setOf("a", "z"), side("parth", "r").rows.keys.intersect(setOf("a", "b", "z")))
     }
@@ -709,7 +681,7 @@ class RulesTest : TalkingPhones() {
     }
 
     @Test
-    fun `what a file brought and a Settle up closed before they compared can be offered once that is deleted`() {
+    fun `what a file brought and a Settle up closed before they compared can be added once that is deleted`() {
         for (who in listOf("parth", "rondu")) with(RulesTest()) {
             connect("r", listOf(row("a", 500)), listOf(row("a", -500)))
             change("parth") { with("r", sides.getValue("r").let { it.copy(rows = it.rows + ("file" to row("file", 300))) }).added(this, around) }
@@ -722,9 +694,7 @@ class RulesTest : TalkingPhones() {
             talk()
             assertEquals(listOf(800L, -500L), balances("r"))
             assertEquals(Mark.Kept, side("parth", "r").marks["file"])
-            tap("parth") { offer(1, "file", around) }
-            talk()
-            yes("rondu", offerTo("rondu").id)
+            adds("parth", "file")
             talk()
             assertEquals(listOf(800L, -800L), balances("r"))
         }
@@ -748,19 +718,15 @@ class RulesTest : TalkingPhones() {
 
     @Test
     fun `what was closed here isn't matched when the histories are compared again`() {
-        connect("r", mine = listOf(row("a", 500)), theirs = listOf(row("a", -700)))
-        no("parth", offerTo("parth").id)
-        no("rondu", offerTo("rondu").id)
-        talk()
+        connect("r", mine = listOf(row("a", 500)), theirs = listOf(row("b", -500, at = later)))
         settles("parth")
         assertEquals(Mark.Closed, side("parth", "r").marks["a"])
-        // Rondu changes theirs to what Parth had. It is the same entry with the same amount now.
-        edits("rondu", "a", -500)
-        change("rondu", "r") { askToCompare(around) }
+        // Rondu restores a backup that has it under the same name, with the same amount.
+        change("rondu", "r") { replaced(mapOf("a" to row("a", -500)), emptySet(), around) }
         talk()
-        assertEquals(listOf(0L, -500L), balances("r"))
         assertEquals(Mark.Closed, side("parth", "r").marks["a"])
-        assertTrue(side("parth", "r").shown.entries.isEmpty())
+        assertEquals("it is Rondu's, beside the one that is closed", listOf(500L, -500L), balances("r"))
+        assertTrue(entry("parth", "a")!!.localUid != "a")
     }
 
     // --- Moves ---------------------------------------------------------------------------------
@@ -903,7 +869,6 @@ class RulesTest : TalkingPhones() {
         change("rondu", "r") { replaced(emptyMap(), emptySet(), around) }
         talk()
         assertEquals(listOf(0L, 0L, 0L, 0L), everyone())
-        assertTrue("and nobody is asked about it", side("rondu", "r").toAnswer().isEmpty() && side("parth", "r").offered.isEmpty())
         // Sasti can still say that it should count. Rondu's half comes back on this phone alone then.
         tap("sasti") { dispute(1, "m2", false, around) }
         talk()
@@ -1006,10 +971,10 @@ class RulesTest : TalkingPhones() {
         val back = half("t1", 100, "Move to Sasti taken back", clock + 1)
         val friends = listOf(half("m2", 100, "Moved from Rondu"), half("t2", -100, "Move from Rondu taken back", clock + 1)).associateBy { it.uid }
         for (then in listOf("accepts", "withdraws", "deletes", "deletes the last")) with(RulesTest()) {
-            connect("r", mine = listOf(move, back), theirs = listOf(row("m1", 100)))
+            // Rondu has the taking back as something else.
+            connect("r", mine = listOf(move, back), theirs = listOf(row("m1", 100), row("x", -100, at = later)))
             change("parth") { copy(ledgers = mapOf(3L to friends)) }
-            no("rondu", offerTo("rondu").id)
-            talk()
+            assertEquals(setOf("t1"), side("parth", "r").alone.keys)
             fun parths() = side("parth", "r").rows.keys + phones.getValue("parth").ledgers.getValue(3).keys
             val all = setOf("m1", "t1", "m2", "t2")
             when (then) {
@@ -1069,23 +1034,24 @@ class RulesTest : TalkingPhones() {
     }
 
     @Test
-    fun `a turn they approved later than the move goes by itself from then on`() {
+    fun `a turn that was added later than the move goes by itself from then on`() {
         // Parth moved it and took that back before the two connected, with someone who isn't connected.
         val friends = listOf(half("m2", 100, "Moved from Rondu"), half("t2", -100, "Move from Rondu taken back", clock + 1))
         connect("r", mine = listOf(half("m1", -100, "Moved to a friend"), half("t1", 100, "Move to a friend taken back", clock + 1)))
         change("parth") { copy(ledgers = mapOf(3L to friends.associateBy { it.uid })) }
-        fun approves(uid: String) = yes("rondu", side("rondu", "r").toAnswer().single { it.uid == uid }.id)
         fun friend() = phones.getValue("parth").ledgers.getValue(3).keys
 
-        approves("m1")
+        adds("parth", "m1")
         talk()
         tap("rondu") { dispute(1, "m1", true, around) }
         talk()
         assertEquals("the taking back goes with it, since Rondu hasn't got that", emptySet<String>(), friend())
-        approves("t1")
+        assertEquals("nor can it be added alone", Refusal.Nothing, refused("parth") { addForBoth(1, "t1", around) })
+        tap("rondu") { accept(1, "m1", around) }
+        talk()
+        adds("parth", "t1")
         talk()
         tap("rondu") { dispute(1, "t1", true, around) }
-        tap("rondu") { accept(1, "m1", around) }
         talk()
         assertEquals(setOf("m2"), friend())
         tap("parth") { withdraw(1, "t1", around) }
@@ -1096,7 +1062,7 @@ class RulesTest : TalkingPhones() {
     }
 
     @Test
-    fun `half of a disputed move that they still have isn't asked about as something new`() {
+    fun `half of a disputed move that they still have isn't taken for something new`() {
         connect("r")
         connect("s")
         moves()
@@ -1108,7 +1074,7 @@ class RulesTest : TalkingPhones() {
             assertEquals(setOf("m2"), phones.getValue("parth").aside.keys)
         }
         assertEquals(listOf(0L, 0L, 0L, 0L), everyone())
-        assertTrue(side("parth", "s").toAnswer().isEmpty() && side("sasti", "s").toAnswer().isEmpty())
+        assertEquals(listOf(1, 1), members.getValue("s").map { side(it, "s").shown.entries.size })
         assertTrue(entry("parth", "m2", "s")!!.hub && entry("sasti", "m2", "s")!!.open)
         tap("rondu") { accept(1, "m1", around) }
         talk()
@@ -1151,7 +1117,6 @@ class RulesTest : TalkingPhones() {
         read("parth", "s")
         talk()
         assertEquals(listOf(-100L, 100L, 100L, -100L), everyone())
-        assertTrue(side("sasti", "s").toAnswer().isEmpty())
     }
 
     @Test
@@ -1188,8 +1153,8 @@ class RulesTest : TalkingPhones() {
         talk()
         assertEquals(listOf(100L, -100L, -100L, 100L), everyone())
         assertTrue(entry("parth", "t2", "s")!!.hub)
-        // What nobody has said anything of stays deleted, and the one who compares isn't asked about it.
-        assertTrue(entry("parth", "m2", "s") == null && side("parth", "s").toAnswer().isEmpty() && side("sasti", "s").toAnswer().isEmpty())
+        // What nobody has said anything of stays deleted.
+        assertNull(entry("parth", "m2", "s"))
     }
 
     @Test
@@ -1213,17 +1178,17 @@ class RulesTest : TalkingPhones() {
     }
 
     @Test
-    fun `half of a move that comes back while the two compare stays here, and can be offered`() {
+    fun `half of a move that comes back while the two compare stays here, and can be added`() {
         connect("r")
         change("parth") { copy(ledgers = mapOf(2L to emptyMap())) }
         moves()
         talk()
         val half = phones.getValue("parth").ledgers.getValue(2).values.toList()
         change("parth") { copy(ledgers = emptyMap()) }
-        connect("s", mine = half)
+        connect("s", mine = half, theirs = listOf(row("x", -100, at = later)))
         tap("rondu") { dispute(1, "m1", true, around) }
         talk()
-        assertEquals(listOf(0L, 0L, 0L, 0L), everyone())
+        assertEquals(listOf(0L, 0L, 0L, -100L), everyone())
         change("parth", "s") { askToCompare(around) }
         post("parth", "s")
         read("parth", "s")
@@ -1231,11 +1196,11 @@ class RulesTest : TalkingPhones() {
         post("rondu", "r")
         read("parth", "r")
         talk()
-        assertEquals(listOf(-100L, 100L, 100L, 0L), everyone())
+        assertEquals(listOf(-100L, 100L, 100L, -100L), everyone())
         assertEquals(Mark.Kept, side("parth", "s").marks["m2"])
-        tap("parth") { offer(2, "m2", around) }
+        adds("parth", "m2", person = 2)
         talk()
-        assertEquals(1, side("sasti", "s").toAnswer().size)
+        assertEquals(listOf(-100L, 100L, 100L, -200L), everyone())
     }
 
     @Test
@@ -1305,7 +1270,7 @@ class RulesTest : TalkingPhones() {
     }
 
     @Test
-    fun `nobody is asked to add their half of a move that was withdrawn`() {
+    fun `half of a move that someone got by connecting goes with the rest of it`() {
         connect("r")
         change("parth") { copy(ledgers = mapOf(2L to emptyMap())) }
         moves()
@@ -1313,13 +1278,13 @@ class RulesTest : TalkingPhones() {
         val before = phones.getValue("parth").ledgers.getValue(2)
         change("parth") { copy(ledgers = ledgers - 2L) }
         connect("s", mine = before.values.toList())
-        assertEquals("m2", offerTo("sasti", "s").uid)
-        tap("rondu") { dispute(1, "m1", true, around) }
-        talk()
-        tap("parth") { withdraw(1, "m1", around) }
+        assertEquals(listOf(-100L, 100L, 100L, -100L), everyone())
+        tap("sasti") { dispute(1, "m2", true, around) }
         talk()
         assertEquals(listOf(0L, 0L, 0L, 0L), everyone())
-        assertTrue(side("sasti", "s").toAnswer().isEmpty())
+        tap("parth") { withdraw(2, "m2", around) }
+        talk()
+        assertTrue(listOf("parth" to "r", "parth" to "s", "rondu" to "r", "sasti" to "s").all { (who, on) -> side(who, on).rows.isEmpty() })
     }
 
     @Test
@@ -1404,16 +1369,6 @@ class RulesTest : TalkingPhones() {
     }
 
     @Test
-    fun `after Remove connection nothing waits for an answer any more`() {
-        connect("r", mine = listOf(row("a", 500)), theirs = listOf(row("b", -300)))
-        assertEquals(listOf(2, 2), members.getValue("r").map { side(it, "r").agreed.offers.size })
-        change("parth") { remove("r", around) }
-        talk()
-        assertTrue(members.getValue("r").all { side(it, "r").agreed.offers.isEmpty() })
-        assertEquals(listOf(500L, -300L), balances("r"))
-    }
-
-    @Test
     fun `what is disputed stays marked on each phone, for each to count or delete for itself`() {
         connect("r")
         records("parth", row("a", 500))
@@ -1487,10 +1442,10 @@ class RulesTest : TalkingPhones() {
         change("rondu", "r") { compareIfNeeded(around) }
         talk()
         assertFalse(side("rondu", "r").wantsCompare)
-        assertEquals("nobody can tell who is right, so each is shown the other's", listOf(400L, -500L), listOf("parth", "rondu").map { offerTo(it).row.amountMinor })
-        yes("rondu", offerTo("rondu").id)
+        assertEquals("nobody can tell who is right, so it is the inviter's", listOf(600L, -600L), balances("r"))
+        tap("rondu") { dispute(1, "a", false, around) }
         talk()
-        assertEquals(listOf(600L, -600L), balances("r"))
+        assertEquals("and Rondu can say that it isn't", listOf(500L, -500L), balances("r"))
     }
 
     @Test
@@ -1507,7 +1462,7 @@ class RulesTest : TalkingPhones() {
     }
 
     @Test
-    fun `an entry deleted just as the two compare isn't asked about again`() {
+    fun `an entry deleted just as the two compare doesn't come back`() {
         for (who in listOf("parth", "rondu")) with(RulesTest()) {
             connect("r")
             records("parth", row("a", 500))
@@ -1517,7 +1472,7 @@ class RulesTest : TalkingPhones() {
             deletes(who, "a")
             talk()
             assertEquals(listOf(0L, 0L), balances("r"))
-            assertTrue(members.getValue("r").all { side(it, "r").toAnswer().isEmpty() && side(it, "r").rows.isEmpty() })
+            assertTrue(members.getValue("r").all { side(it, "r").rows.isEmpty() })
         }
     }
 
@@ -1551,7 +1506,7 @@ class RulesTest : TalkingPhones() {
     }
 
     @Test
-    fun `a phone that was away for a month is shown what it missed, and a disputed entry is still disputed`() {
+    fun `a phone that was away for a month gets what it missed, and a disputed entry is still disputed`() {
         connect("r")
         records("parth", row("a", 500))
         records("parth", row("b", 70, at = clock + 1))
@@ -1566,11 +1521,60 @@ class RulesTest : TalkingPhones() {
         assertEquals(Stage.Lost, side("parth", "r").stage)
         talk()
         assertEquals(listOf(Dispute.Entry, Dispute.Entry), members.getValue("r").map { entry(it, "a")!!.dispute })
-        assertEquals(setOf("b" to 90L, "c" to 30L), side("parth", "r").toAnswer().map { it.uid to it.row.amountMinor }.toSet())
-        yes("parth", *side("parth", "r").toAnswer().map { it.id }.toTypedArray())
+        assertEquals("with what Rondu changed while it was off", listOf(120L, -120L), balances("r"))
+        tap("parth") { dispute(1, "b", false, around) }
         talk()
-        assertEquals(listOf(120L, -120L), balances("r"))
-        assertTrue(members.getValue("r").all { side(it, "r").toAnswer().isEmpty() })
+        assertEquals("which Parth can dispute like any other change", listOf(100L, -100L), balances("r"))
+    }
+
+    @Test
+    fun `what was deleted while a phone was away for a month is deleted there too`() {
+        connect("r", mine = listOf(row("b", 300)), theirs = listOf(row("b", -300)))
+        records("parth", row("a", 500))
+        talk()
+        deletes("rondu", "a")
+        deletes("rondu", "b")
+        post("rondu", "r")
+        read("rondu", "r")
+        change("parth") { caughtUp("r", log.getValue("r").size.toLong(), closed = false, around) }
+        assertEquals(800L, side("parth", "r").balanceMinor)
+        talk()
+        assertEquals(listOf(0L, 0L), balances("r"))
+    }
+
+    @Test
+    fun `an old backup takes nothing back that was changed, deleted or recorded since`() {
+        for (who in members.getValue("r")) with(RulesTest()) {
+            connect("r")
+            records("parth", row("a", 500))
+            records("rondu", row("b", -70, at = clock + 1))
+            talk()
+            val backup = side(who, "r").rows
+            edits("rondu", "a", -600)
+            deletes("parth", "b")
+            records("rondu", row("c", -30, at = clock + 2))
+            talk()
+            change(who, "r") { replaced(backup, emptySet(), around) }
+            talk()
+            assertEquals(who, listOf(630L, -630L), balances("r"))
+        }
+    }
+
+    @Test
+    fun `an entry changed on each phone while neither heard of the other has the later amount once they compare`() {
+        connect("r")
+        records("parth", row("a", 500))
+        talk()
+        for ((who, amount) in listOf("rondu" to -600L, "parth" to 800L)) {
+            edits(who, "a", amount)
+            talk()
+            // The other phone still has it as it was.
+            change(if (who == "parth") "rondu" else "parth", "r") {
+                changing { copy(agreed = agreed.copy(entries = agreed.entries.mapValues { (_, it) -> it.copy(now = it.before!!, before = null) })) }.askToCompare(around)
+            }
+            talk()
+            assertEquals(listOf(kotlin.math.abs(amount), -kotlin.math.abs(amount)), balances("r"))
+        }
     }
 
     @Test
@@ -1600,7 +1604,7 @@ class RulesTest : TalkingPhones() {
         change("parth") { with("r", sides.getValue("r").run { copy(rows = rows + file) }).added(this, around) }
         talk()
         assertEquals(listOf(0L, 0L), balances("r"))
-        assertTrue(members.getValue("r").all { entry(it, "a")!!.open && side(it, "r").toAnswer().isEmpty() })
+        assertTrue(members.getValue("r").all { entry(it, "a")!!.open && side(it, "r").shown.entries.size == 1 })
     }
 
     @Test

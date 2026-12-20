@@ -95,9 +95,10 @@ abstract class TalkingPhones {
 
     protected fun balances(channel: String) = members.getValue(channel).map { side(it, channel).balanceMinor }
     protected fun entry(who: String, uid: String, channel: String = "r") = side(who, channel).shown.entries[uid]
-    protected fun offerTo(who: String, channel: String = "r") = side(who, channel).toAnswer().single()
-    protected fun yes(who: String, vararg ids: String) = tap(who) { approve(1, ids.toSet(), around) }
-    protected fun no(who: String, vararg ids: String) = tap(who) { decline(1, ids.toSet(), around) }
+    protected fun adds(who: String, uid: String, person: Long = 1) = tap(who) { addForBoth(person, uid, around) }
+
+    /** Too long after [clock] to be taken for the same thing by itself. */
+    protected val later get() = clock + 3 * SAME_WITHIN_MS
 
     // --- Moves ---
 

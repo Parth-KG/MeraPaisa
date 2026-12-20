@@ -5,6 +5,7 @@ import com.kg.merapaisa.sync.pairing.InviteKind
 import com.kg.merapaisa.sync.pairing.InviteState
 import com.kg.merapaisa.sync.pairing.NotHere
 import com.kg.merapaisa.sync.pairing.PairLink
+import com.kg.merapaisa.sync.rules.Compared
 
 /** What the connect sheet shows for one person. What has happened so far is in the database, so it outlives the app. */
 data class ConnectSheetState(
@@ -71,13 +72,11 @@ sealed interface ConnectStep {
     data class Connected(
         val comparing: Boolean = false,
         val matched: Int = 0,
-        /** Theirs, for this person to answer. */
-        val toAnswer: Int = 0,
-        /** This person's, which they are asked about. */
-        val asked: Int = 0,
+        /** What comparing did, until this person has read it. */
+        val compared: Compared? = null,
         /** Opened from the menu, for what can be done about the connection, and not just made. */
         val steady: Boolean = false,
-        /** Only on this phone, and nobody is asked about them. */
+        /** Only on this phone. */
         val onlyHere: Int = 0,
         val disputed: Int = 0,
         /** Some of those are about a change, which comparing again lets go of. */

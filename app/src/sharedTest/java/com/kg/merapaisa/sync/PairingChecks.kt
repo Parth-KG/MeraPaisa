@@ -16,10 +16,10 @@ import com.kg.merapaisa.sync.relay.FakeRelay
 import com.kg.merapaisa.sync.relay.PretendNetwork
 import com.kg.merapaisa.sync.relay.RelayClient
 import com.kg.merapaisa.sync.relay.RelayRefused
+import com.kg.merapaisa.sync.rules.Compared
 import com.kg.merapaisa.sync.rules.Dispute
 import com.kg.merapaisa.sync.rules.Stage
 import com.kg.merapaisa.sync.rules.remove
-import com.kg.merapaisa.sync.rules.toAnswer
 import com.kg.merapaisa.sync.store.InviteRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -433,8 +433,6 @@ abstract class PairingChecks {
         repeat(3) { you.turn(); moved.turn() }
         assertTrue(first != you.side(ashaHere).channelId)
         assertEquals(listOf(you.side(ashaHere).channelId), you.home.load().sides.keys.toList())
-        you.home.run { you.home.gate.approve(ashaHere, you.side(ashaHere).toAnswer().map { it.id }.toSet()) }
-        moved.home.run { moved.home.gate.approve(youThere, moved.side(youThere).toAnswer().map { it.id }.toSet()) }
         everyoneCatchesUp(you, moved)
         carriedOn(auto, moved)
         // The phone she had never asks again, so the relay lets go of the old one after a month.
@@ -458,9 +456,7 @@ abstract class PairingChecks {
         everyoneCatchesUp(you, fresh, asha)
         assertEquals(Stage.Gone, asha.side(youThere).stage)
         assertEquals("and keeps its ledger", -12_350, asha.balance(youThere))
-        assertEquals("everything is asked about on a phone that has nothing", 2, fresh.side(youOnIt).toAnswer().size)
-        fresh.approveAll(youOnIt)
-        everyoneCatchesUp(fresh, you)
+        assertEquals("everything counts on a phone that had nothing", Compared(theirs = 2), fresh.side(youOnIt).compared)
         assertEquals(12_350L to -12_350L, you.balance(ashaHere) to fresh.balance(youOnIt))
     }
 
@@ -490,8 +486,6 @@ abstract class PairingChecks {
         restarted.looks()
         restarted.answers(yes = true)
         repeat(3) { you.turn(); restarted.turn() }
-        restarted.approveAll(youThere)
-        you.approveAll(ashaHere)
         everyoneCatchesUp(you, restarted)
         carriedOn(auto, restarted)
     }

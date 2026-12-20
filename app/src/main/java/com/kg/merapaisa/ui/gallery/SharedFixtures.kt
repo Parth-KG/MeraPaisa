@@ -5,8 +5,8 @@ import com.kg.merapaisa.data.Transaction
 import com.kg.merapaisa.sync.Ending
 import com.kg.merapaisa.sync.rules.Agreed
 import com.kg.merapaisa.sync.rules.By
+import com.kg.merapaisa.sync.rules.Compared
 import com.kg.merapaisa.sync.rules.Dispute
-import com.kg.merapaisa.sync.rules.Offer
 import com.kg.merapaisa.sync.rules.Outgoing
 import com.kg.merapaisa.sync.rules.Own
 import com.kg.merapaisa.sync.rules.Phone
@@ -42,12 +42,12 @@ object SharedFixtures {
     )
 
     private fun side(
-        person: PersonWithBalance, entries: List<Shared>, alone: List<Row> = emptyList(), offers: List<Offer> = emptyList(), outbox: List<Outgoing> = emptyList(),
+        person: PersonWithBalance, entries: List<Shared>, alone: List<Row> = emptyList(), compared: Compared? = null, outbox: List<Outgoing> = emptyList(),
         undone: List<Undone> = emptyList(), stage: Stage = Stage.Active
     ): Side {
         val side = Side(
-            "with-${person.id}", person.id, inviter = true, stage = stage, agreed = Agreed(entries.associateBy { it.uid }, offers.associateBy { it.id }),
-            outbox = outbox, undone = undone
+            "with-${person.id}", person.id, inviter = true, stage = stage, agreed = Agreed(entries.associateBy { it.uid }),
+            outbox = outbox, undone = undone, compared = compared
         )
         return side.copy(rows = side.shown.rows + alone.associateBy { it.uid })
     }
@@ -77,10 +77,9 @@ object SharedFixtures {
     /** Both kinds of dispute, a fix and a delete, and one of theirs with nothing wrong. */
     val disputes: Pair<List<Transaction>, SharedHistory> by lazy { history(asha, Phone(mapOf("a" to side(asha, disputed)))) }
 
-    /** What isn't a dispute: not gone yet, recorded twice, asked about, only here, and what is said above it all. */
+    /** What isn't a dispute: not gone yet, recorded twice, only here, and what is said above it all. */
     val others: Pair<List<Transaction>, SharedHistory> by lazy {
         val lunch = row("lunch", 180_00, HOUR, "Lunch")
-        val asked = row("asked", 75_50, 30 * DAY, "Parking")
         val put = Op.Change("c1", What.Add, 0, listOf(Line.Put(lunch.uid, lunch.amountMinor, lunch.timestamp, lunch.note)))
         val side = side(
             asha,
@@ -89,8 +88,8 @@ object SharedFixtures {
                 shared(row("theirs", -500_00, 4 * HOUR, "Light bill"), By.Them),
                 shared(row("old", 640_00, 25 * HOUR, "Birthday cake"), By.Nobody)
             ),
-            alone = listOf(lunch, asked, row("kept", -40_00, 31 * DAY, "")),
-            offers = listOf(Offer("o1", mine = true, uid = asked.uid, row = asked)) + (1..3).map { Offer("t$it", mine = false, uid = "t$it", row = row("t$it", 100_00, it * DAY, "Lunch")) },
+            alone = listOf(lunch, row("kept", -40_00, 31 * DAY, "")),
+            compared = Compared(matched = 12, theirs = 3, mine = 1),
             outbox = listOf(Outgoing("e1", put, Own(rows = mapOf(lunch.uid to lunch)))),
             undone = listOf(Undone("u1", What.Edit, "old", now))
         )

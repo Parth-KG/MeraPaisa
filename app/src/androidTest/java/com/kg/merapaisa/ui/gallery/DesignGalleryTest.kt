@@ -73,7 +73,7 @@ class DesignGalleryTest {
             "split-adjustments", "split-adjustments-locked", "history", "history-moves", "settings",
             "import-confirm", "import-held-back", "split-amount", "settings-upi", "groups-archived", "groups-all-archived", "group-detail-moved", "group-detail-payments",
             "group-detail-even-pairs", "backup-review-merge",
-            "people-disputed", "history-disputed", "history-shared", "history-connection-cut", "first-connection", "connect-joining-new",
+            "people-disputed", "history-disputed", "history-shared", "history-connection-cut", "connect-joining-new",
             "connected-people-nameless", "connected-naming-new", "what-leaves"
         ) + GalleryCases.map { it.first }.filter { it.startsWith("walkthrough-") }
     )

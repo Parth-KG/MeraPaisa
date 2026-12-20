@@ -74,13 +74,12 @@ import com.kg.merapaisa.sync.Ending
 import com.kg.merapaisa.sync.pairing.InviteState
 import com.kg.merapaisa.ui.connect.BadLink
 import com.kg.merapaisa.ui.connect.ConnectProblem
+import com.kg.merapaisa.sync.rules.Compared
 import com.kg.merapaisa.sync.rules.Refusal
 import com.kg.merapaisa.data.Transaction
 import com.kg.merapaisa.ui.connect.SharedHistory
 import com.kg.merapaisa.ui.dialogs.asksFirst
 import com.kg.merapaisa.ui.connect.ConnectSheet
-import com.kg.merapaisa.ui.connect.FirstConnectionScreen
-import com.kg.merapaisa.ui.connect.FirstConnectionState
 import com.kg.merapaisa.ui.connect.RefusedSheet
 import com.kg.merapaisa.ui.connect.ConnectSheetState
 import com.kg.merapaisa.ui.connect.ConnectStep
@@ -536,7 +535,7 @@ fun HistoryConnectionCutCase() = SharedHistoryCase(SharedFixtures.cut)
 
 /** People with something to settle, the longest name among them. */
 @Composable
-fun PeopleDisputedCase() = PeopleRows(Fixtures.mixedPeople, mapOf(1L to "1 disputed", 3L to "2 disputed, 3 to go through", 6L to "1 to go through"))
+fun PeopleDisputedCase() = PeopleRows(Fixtures.mixedPeople, mapOf(1L to "1 disputed", 3L to "2 disputed, connection ended", 6L to "connection ended"))
 
 /** What the arrow beside entry [id] asks, in [Fixtures.moves]. */
 @Composable
@@ -693,7 +692,7 @@ fun BackupDoneConnectedCase() = Backup(Fixtures.backupDoneConnected)
 @Composable
 private fun Connect(step: ConnectStep, entries: Int = 14, asksName: Boolean = false, problem: ConnectProblem? = null) = ConnectSheet(
     state = ConnectSheetState(1, "Asha", entries, if (asksName) "" else "Parth", asksName, step, problem = problem),
-    onYourName = {}, onMake = {}, onSendAgain = {}, onStopShowing = {}, onAnswer = {}, onStopWaiting = {}, onReadOver = {}, onReview = {},
+    onYourName = {}, onMake = {}, onSendAgain = {}, onStopShowing = {}, onAnswer = {}, onStopWaiting = {}, onReadOver = {},
     onCompare = {}, onAgain = {}, onRemove = {}, onClose = {}
 )
 
@@ -702,19 +701,6 @@ private fun OpenLink(state: OpeningState) = OpenLinkScreen(
     state = state, persons = Fixtures.mixedPeople,
     onText = {}, onOpenText = {}, onPerson = {}, onNewName = {}, onYourName = {}, onConnect = {}, onClose = {}
 )
-
-@Composable
-private fun FirstConnection(state: FirstConnectionState) = FirstConnectionScreen(state, onApprove = {}, onDecline = {}, onClose = {})
-
-@Composable
-fun FirstConnectionCase() = FirstConnection(Fixtures.firstConnection)
-
-/** Both lists come to the same, so they may be the same debts. */
-@Composable
-fun FirstConnectionAgreeingCase() = FirstConnection(Fixtures.firstConnectionAgreeing)
-
-@Composable
-fun FirstConnectionNothingLeftCase() = FirstConnection(Fixtures.firstConnection.copy(theirs = emptyList(), yours = emptyList(), matched = 15))
 
 @Composable
 fun ConnectPasteCase() = OpenLink(OpeningState.Pasting())
@@ -869,9 +855,6 @@ val GalleryCases: List<Pair<String, @Composable () -> Unit>> = listOf(
     "backup-review-connected" to { BackupReviewConnectedCase() },
     "backup-review-merge-connected" to { BackupReviewMergeConnectedCase() },
     "backup-done-connected" to { BackupDoneConnectedCase() },
-    "first-connection" to { FirstConnectionCase() },
-    "first-connection-agreeing" to { FirstConnectionAgreeingCase() },
-    "first-connection-nothing-left" to { FirstConnectionNothingLeftCase() },
     "connect-paste" to { ConnectPasteCase() },
     "connect-joining" to { ConnectJoiningCase() },
     "connect-joining-again" to { ConnectJoiningAgainCase() },
@@ -1027,9 +1010,10 @@ val GalleryWindowCases: List<Pair<String, @Composable () -> Unit>> = listOf(
     "sheet-connect-waiting" to { Connect(ConnectStep.Waiting("", sent = true)) },
     "sheet-connect-used" to { Connect(ConnectStep.Over("", InviteState.Used, 0)) },
     "sheet-connect-unanswered" to { Connect(ConnectStep.Over("", InviteState.Unanswered, 0)) },
-    "sheet-connected" to { Connect(ConnectStep.Connected(matched = 12, toAnswer = 3, asked = 2)) },
+    "sheet-connected" to { Connect(ConnectStep.Connected(compared = Compared(matched = 12, theirs = 3, mine = 2))) },
+    "sheet-connected-agreeing" to { Connect(ConnectStep.Connected(compared = Compared(matched = 1, keptHere = 2, keptThere = 1))) },
     "sheet-connected-comparing" to { Connect(ConnectStep.Connected(comparing = true)) },
-    "sheet-connected-nothing-left" to { Connect(ConnectStep.Connected(matched = 12)) },
+    "sheet-connected-nothing-left" to { Connect(ConnectStep.Connected(compared = Compared(matched = 12))) },
     "sheet-connection" to { Connect(Fixtures.connection) },
     "sheet-connection-comparing" to { Connect(ConnectStep.Connected(comparing = true, steady = true)) },
     "sheet-connect-again" to { Connect(ConnectStep.Again) },
@@ -1041,7 +1025,7 @@ val GalleryWindowCases: List<Pair<String, @Composable () -> Unit>> = listOf(
             confirmLabel = "Remove connection", dismissLabel = "Stay connected", destructive = true, onConfirm = {}, onDismiss = {}
         )
     },
-    "sheet-refused" to { RefusedSheet(Refusal.OffersWait, "Asha", onClose = {}) },
+    "sheet-refused" to { RefusedSheet(Refusal.Comparing, "Asha", onClose = {}) },
     "sheet-move-debt" to {
         MoveDebtDialog(
             state = Fixtures.moveDebt,

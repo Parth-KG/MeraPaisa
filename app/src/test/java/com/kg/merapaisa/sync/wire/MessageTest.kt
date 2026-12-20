@@ -17,7 +17,7 @@ class MessageTest {
             listOf(
                 HistoryEntry("u1", -500_00, 1_700_000_000_000, "चाय, \"with\" \uD83D\uDE42\nand more"),
                 HistoryEntry("u2", 0, 0, "", Kind.Move, kept = true, made = true, fresh = true, standing = Standing.Held),
-                HistoryEntry("u3", 1, 1, "", standing = Standing.Disputed),
+                HistoryEntry("u3", 1, 1, "", standing = Standing.Disputed, changed = 41),
                 HistoryEntry("u4", 1, 1, "", standing = Standing.Fixed),
                 HistoryEntry("u5", 1, 1, "", standing = Standing.Deleted),
                 HistoryEntry("u6", 1, 1, "", standing = Standing.Back),
@@ -33,7 +33,6 @@ class MessageTest {
             "x4", What.Withdraw, 7,
             listOf(Line.Remove("u1"), Line.Dispute("u1", true), Line.Dispute("u2", false), Line.Accept("u1"), Line.Withdraw("u1"), Line.Count("u1", true), Line.Count("u2", false))
         ),
-        Op.Answer(listOf("a", "b"), listOf("c")),
         Op.Leave
     )
 
@@ -44,7 +43,7 @@ class MessageTest {
     @Test
     fun `every message reads back as it was written`() {
         everyOp.forEach { assertEquals(it, roundTrip(it)) }
-        assertEquals("one of each", 7, everyOp.map { it::class }.toSet().size)
+        assertEquals("one of each", 6, everyOp.map { it::class }.toSet().size)
         What.entries.forEach { what -> assertEquals(Op.Change("x", what, 1, listOf(put)), roundTrip(Op.Change("x", what, 1, listOf(put)))) }
         assertEquals(Message(1, null, Op.Leave), (decodeMessage(encodeMessage(Message(1, null, Op.Leave))) as Reading.Ok).message)
     }
@@ -61,6 +60,7 @@ class MessageTest {
     fun `a message from a later version stops here instead of being guessed at`() {
         assertEquals(Reading.Newer, read("""{"v":2,"n":1,"t":"leave"}"""))
         assertEquals(Reading.Newer, read("""{"v":1,"n":1,"t":"rename"}"""))
+        assertEquals("nobody answers anything any more", Reading.Newer, read("""{"v":1,"n":1,"t":"answer","yes":["a"],"no":[]}"""))
         assertEquals(Reading.Newer, read("""{"v":1,"n":1,"t":"change","id":"x","what":"forgive","seen":1,"lines":[{"remove":"u"}],"covers":[]}"""))
         assertEquals(Reading.Newer, read("""{"v":1,"n":1,"t":"change","id":"x","what":"add","seen":1,"lines":[{"put":"u","amount":1,"time":1,"note":"","kind":"loan"}],"covers":[]}"""))
         assertEquals(Reading.Newer, read("""{"v":1,"n":1,"t":"history","start":1,"part":1,"of":1,"entries":[{"uid":"u","amount":1,"time":1,"note":"","standing":"paused"}],"gone":[],"cleared":[]}"""))
@@ -103,7 +103,6 @@ class MessageTest {
             read("""{"v":1,"n":1,"t":"pairs","start":1,"same":[1,2,3],"keepA":[],"keepB":[]}"""),
             read("""{"v":1,"n":1,"t":"pairs","start":1,"same":[1,-2],"keepA":[],"keepB":[]}"""),
             read("""{"v":1,"n":1,"t":"history","start":1,"part":3,"of":2,"entries":[],"gone":[],"cleared":[]}"""),
-            read("""{"v":1,"n":1,"t":"answer","yes":[""],"no":[]}"""),
             read("""{"v":1,"n":1,"t":"history","start":1,"part":1,"of":1,"entries":[{"uid":"u","amount":1,"time":1,"note":"","made":"yes"}],"gone":[],"cleared":[]}"""),
             read("""[]"""), read("""{"v":1"""), read("")
         ).forEachIndexed { i, reading -> assertEquals("case $i", Reading.Damaged, reading) }

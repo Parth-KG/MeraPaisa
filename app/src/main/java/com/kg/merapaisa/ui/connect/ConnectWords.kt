@@ -3,6 +3,7 @@ package com.kg.merapaisa.ui.connect
 import com.kg.merapaisa.sync.Ending
 import com.kg.merapaisa.sync.pairing.InviteState
 import com.kg.merapaisa.sync.pairing.NotHere
+import com.kg.merapaisa.sync.rules.Compared
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -92,17 +93,42 @@ internal object ConnectWords {
             else -> "You both have the same ${step.matched} entries."
         },
         when (step.disputed) { 0 -> null; 1 -> "1 is disputed."; else -> "${step.disputed} are disputed." },
-        if (step.toAnswer > 0) "${ReviewWords.theyHave(name, step.toAnswer)}." else null,
-        if (step.asked > 0) "${ReviewWords.youHave(name, step.asked)}, and $name is asked about ${if (step.asked == 1) "it" else "them"}." else null,
         when (step.onlyHere) { 0 -> null; 1 -> "1 counts only on your phone."; else -> "${step.onlyHere} count only on your phone." },
         if (step.heardAt > 0) "Last heard from $name's phone at ${time(step.heardAt, now)}." else null
     ).joinToString(" ")
     else listOfNotNull(
-        ReviewWords.matched(step.matched),
-        if (step.toAnswer > 0) "${ReviewWords.theyHave(name, step.toAnswer)}." else null,
-        if (step.asked > 0) "${ReviewWords.youHave(name, step.asked)}, and $name is asked about ${if (step.asked == 1) "it" else "them"}." else null,
+        step.compared?.let { compared(name, it) },
         "What either of you records about the other now shows on both phones."
     ).joinToString(" ")
+
+    /** What comparing the two histories did, which nobody is asked about. */
+    fun compared(name: String, it: Compared): String {
+        fun entries(count: Int) = if (count == 1) "1 entry" else "$count entries"
+        fun does(count: Int, one: String, many: String) = if (count == 1) one else many
+        return listOfNotNull(
+            when (it.matched) {
+                0 -> null
+                1 -> "1 entry matches, so it counts once."
+                else -> "${it.matched} entries match, so they count once."
+            },
+            when {
+                it.theirs > 0 && it.mine > 0 ->
+                    "${entries(it.theirs)} that only $name had now ${does(it.theirs, "counts", "count")} on both phones, and so ${does(it.mine, "does", "do")} ${it.mine} of yours."
+                it.theirs > 0 -> "${entries(it.theirs)} that only $name had now ${does(it.theirs, "counts", "count")} on both phones."
+                it.mine > 0 -> "${entries(it.mine)} that only you had now ${does(it.mine, "counts", "count")} on both phones."
+                else -> null
+            },
+            if (it.theirs > 0) "If ${does(it.theirs, "it's", "one is")} wrong or here twice, you can dispute it." else null,
+            when {
+                it.keptHere > 0 && it.keptThere > 0 ->
+                    "Your balances agree already, so nothing else was added: ${entries(it.keptHere)} ${does(it.keptHere, "stays", "stay")} only on your phone, and ${it.keptThere} only on $name's."
+                it.keptHere > 0 -> "Your balances agree already, so ${entries(it.keptHere)} ${does(it.keptHere, "stays", "stay")} only on your phone."
+                it.keptThere > 0 -> "Your balances agree already, so ${entries(it.keptThere)} ${does(it.keptThere, "stays", "stay")} only on $name's phone."
+                else -> null
+            },
+            when (it.gone) { 0 -> null; 1 -> "1 that $name had deleted is gone here too."; else -> "${it.gone} that $name had deleted are gone here too." }
+        ).joinToString(" ")
+    }
 
     /** What became of a link you opened: a title and what to do about it. */
     fun over(state: InviteState, name: String, expiresAt: Long, now: Long): Pair<String, String> = when (state) {

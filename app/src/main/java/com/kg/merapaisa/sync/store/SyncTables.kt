@@ -1,5 +1,6 @@
 package com.kg.merapaisa.sync.store
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -47,6 +48,9 @@ data class ChannelRow(
     val tallies: String = "",
     val wantsCompare: Boolean = false,
     val comparedAt: Long = 0,
+    /** What comparing did, as JSON, until this person has read it. */
+    @ColumnInfo(defaultValue = "")
+    val compared: String = "",
     /** The last message in which each person settled or undid a stretch of the history. */
     val squaredByMe: Long = 0,
     val squaredByThem: Long = 0,
@@ -93,25 +97,6 @@ data class SharedEntryRow(
     val payment: String
 )
 
-/** An entry that a comparing left over, or that was offered again, until the other person answers. */
-@Entity(
-    tableName = "sync_offers",
-    primaryKeys = ["channelId", "offerId"],
-    foreignKeys = [ForeignKey(ChannelRow::class, ["channelId"], ["channelId"], onDelete = ForeignKey.CASCADE)]
-)
-data class OfferRow(
-    val channelId: String,
-    val offerId: String,
-    val mine: Boolean,
-    /** What both phones call the entry. */
-    val uid: String,
-    /** This phone's row for it, as JSON. */
-    val row: String,
-    val words: String,
-    val state: String,
-    val seq: Long
-)
-
 /** Something this person did that came to nothing, because the other one was first. Kept until they have read it. */
 @Entity(
     tableName = "sync_undone",
@@ -154,7 +139,7 @@ data class AsideRow(
 data class MarkRow(
     val channelId: String,
     val localUid: String,
-    /** Why it isn't offered to the other person by itself. Empty while it is. */
+    /** Why it counts only here. Empty where it is here for its name. */
     val mark: String,
     /** What both phones call it, where that isn't its own uid. Otherwise empty. */
     val name: String

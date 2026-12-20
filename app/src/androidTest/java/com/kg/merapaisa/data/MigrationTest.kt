@@ -778,7 +778,7 @@ class MigrationTest {
             assertEquals(1L, db.longOf("SELECT COUNT(*) FROM expense_groups WHERE uid = 'g7' AND name = 'Goa'"))
             assertEquals(1L, db.longOf("SELECT COUNT(*) FROM expenses WHERE uid = 'e4' AND amountMinor = 1000"))
             assertEquals(1_000L, db.longOf("SELECT SUM(shareMinor) FROM expense_shares"))
-            SYNC_TABLES.forEach { assertEquals(it, 0L, db.longOf("SELECT COUNT(*) FROM $it")) }
+            V15_SYNC_TABLES.forEach { assertEquals(it, 0L, db.longOf("SELECT COUNT(*) FROM $it")) }
             assertEquals(1L, db.longOf("SELECT COUNT(*) FROM sync_invites WHERE inviteId = 'i' AND personId = 3"))
             assertEquals("none of the old ones is left", 0L,
                 db.longOf("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('sync_changes', 'sync_change_lines')"))
@@ -841,6 +841,53 @@ class MigrationTest {
         }
     }
 
+    /** Nobody is asked about anything any more. A connection keeps all it has, and compares once more. */
+    @Test
+    fun migrate15To16_dropsWhatWaitedForAnAnswerAndComparesAgain() {
+        helper.createDatabase(TEST_DB, 15).use { db ->
+            db.insertV14Person(id = 1, name = "You", currency = "INR", isSelf = 1)
+            db.insertV14Person(id = 2, name = "Asha", currency = "INR")
+            db.insertV14Person(id = 3, name = "Bilal", currency = "INR")
+            db.insertV12Transaction(2, 95_000, 1_000, "Dinner", "din")
+            listOf(Triple("ch1", 2, "Active"), Triple("ch2", 3, "PeerLeft")).forEach { (channel, person, stage) ->
+                db.execSQL(
+                    "INSERT INTO sync_channels (channelId, personId, personUid, inviter, stage, peerDeviceId, peerSignKey, peerName, " +
+                        "currency, wrappedKey, cursorSeq, startSeq, sentCount, peerCount, tallies, wantsCompare, comparedAt, " +
+                        "squaredByMe, squaredByThem, fresh, newer, notify, createdAt, lastHeardAt) VALUES ('$channel', $person, " +
+                        "'p$person', 1, '$stage', 'd', 'k', 'n', 'INR', 'w', 9, 0, 4, 5, '', 0, 777, 0, 0, '', 0, 1, 1, 888)"
+                )
+            }
+            db.execSQL(
+                "INSERT INTO sync_entries (channelId, uid, localUid, kind, maker, version, before, dispute, fixed, held, " +
+                    "touchedByMe, touchedByThem, turn, closing, closes, payment) " +
+                    "VALUES ('ch1', 'din', 'din', 'Plain', 'Me', '{}', '', 'None', 0, NULL, 1, 0, '', '', '', '')"
+            )
+            db.execSQL("INSERT INTO sync_offers (channelId, offerId, mine, uid, row, words, state, seq) VALUES ('ch1', 'o', 0, 'movie', '{}', '', 'Open', 3)")
+            db.execSQL("INSERT INTO sync_undone (channelId, changeId, what, uid, at) VALUES ('ch1', 'c1', 'edit', 'din', 5), ('ch1', 'c2', 'offer', 'x', 6)")
+            listOf(
+                """{"v":1,"n":null,"t":"answer","yes":["o"],"no":[]}""",
+                """{"v":1,"n":null,"t":"change","id":"a","what":"offer","seen":0,"lines":[]}""",
+                """{"v":1,"n":null,"t":"change","id":"b","what":"add","seen":0,"lines":[["put","t",-500,9,"He said \"what\":\"offer\""]]}"""
+            ).forEachIndexed { i, body ->
+                db.execSQL(
+                    "INSERT INTO sync_outbox (channelId, envelopeId, body, own, taken, urgent, number, tally, attempts, createdAt) " +
+                        "VALUES ('ch1', 'env-$i', '$body', '', 0, 0, 0, '', 0, 1)"
+                )
+            }
+        }
+        helper.runMigrationsAndValidate(TEST_DB, 16, true, MIGRATION_15_16).use { db ->
+            assertEquals(95_000L, db.derivedBalance(2))
+            assertEquals(0L, db.longOf("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sync_offers'"))
+            assertEquals("a note that reads like one isn't one", 1L, db.longOf("SELECT COUNT(*) FROM sync_outbox WHERE envelopeId = 'env-2'"))
+            assertEquals(1L, db.longOf("SELECT COUNT(*) FROM sync_outbox"))
+            assertEquals(1L, db.longOf("SELECT COUNT(*) FROM sync_undone WHERE changeId = 'c1'"))
+            assertEquals(1L, db.longOf("SELECT COUNT(*) FROM sync_undone"))
+            assertEquals(1L, db.longOf("SELECT COUNT(*) FROM sync_entries"))
+            assertEquals(1L, db.longOf("SELECT COUNT(*) FROM sync_channels WHERE channelId = 'ch1' AND wantsCompare = 1 AND comparedAt = 0 AND compared = '' AND cursorSeq = 9"))
+            assertEquals("one that is over stays over", 1L, db.longOf("SELECT COUNT(*) FROM sync_channels WHERE channelId = 'ch2' AND wantsCompare = 0 AND comparedAt = 777"))
+        }
+    }
+
     // -----------------------------------------------------------------------------------------
     // The whole chain, which is what a real upgrade actually runs
     // -----------------------------------------------------------------------------------------
@@ -868,9 +915,9 @@ class MigrationTest {
         }
 
         helper.runMigrationsAndValidate(
-            TEST_DB, 15, true,
+            TEST_DB, 16, true,
             MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
-            MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15
+            MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16
         ).use { db ->
             // The money survives, in minor units, with the paise intact.
             assertEquals("Asha's balance must survive six migrations", 25_050L, db.derivedBalance(1))
@@ -917,9 +964,9 @@ class MigrationTest {
         helper.createDatabase(TEST_DB, 3).use { }
 
         helper.runMigrationsAndValidate(
-            TEST_DB, 15, true,
+            TEST_DB, 16, true,
             MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
-            MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15
+            MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16
         ).use { db ->
             assertEquals(0L, db.longOf("SELECT COUNT(*) FROM transactions"))
             // Exactly one person, and it is the row that is you: migration 5 -> 6 creates it, and
@@ -1088,7 +1135,7 @@ class MigrationTest {
             "sync_channels", "sync_entries", "sync_marks", "sync_changes", "sync_change_lines", "sync_history", "sync_outbox", "sync_invites"
         )
 
-        val SYNC_TABLES = listOf(
+        val V15_SYNC_TABLES = listOf(
             "sync_channels", "sync_entries", "sync_offers", "sync_undone", "sync_aside", "sync_marks", "sync_history", "sync_outbox"
         )
     }

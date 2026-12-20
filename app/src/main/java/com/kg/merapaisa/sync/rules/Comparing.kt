@@ -58,7 +58,8 @@ private fun Side.history(out: Out, around: Surroundings): OwnHistory {
                     entry == null || entry.now.row != null || entry.now.by != By.Me -> Standing.Counts
                     entry.held == true -> Standing.Back
                     else -> Standing.Deleted
-                }
+                },
+                changed = entry.changed
             )
         }
     val disputed = entries.filter { it.counting == null && it.open }.map { entry ->
@@ -70,18 +71,19 @@ private fun Side.history(out: Out, around: Surroundings): OwnHistory {
             made = entry.maker == By.Me,
             fresh = entry.uid in fresh,
             // With the delete of it disputed as well, it only waits for the rest of the move.
-            standing = if (entry.dispute == Dispute.None || entry.now.row == null) Standing.Held else if (entry.fixed) Standing.Fixed else Standing.Disputed
+            standing = if (entry.dispute == Dispute.None || entry.now.row == null) Standing.Held else if (entry.fixed) Standing.Fixed else Standing.Disputed,
+            changed = entry.changed
         )
     }
     // Their phone can have what was taken out of the ledger here. An earlier connection left it there, or a link.
     val held = out.rows.values.filter { it.uid in out.held && it.uid !in rows && it.uid !in agreed.entries }.map { row ->
         row.uid to HistoryEntry(names[row.uid] ?: row.uid, row.amountMinor, row.timestamp, row.note, Kind.Move, made = true, standing = Standing.Out)
     }
-    // They may be saying just now that this one shouldn't have been deleted.
-    val gone = entries.filter { it.hub && it.kind == Kind.Move && it.now.row == null && it.counting == null && !it.final && it.uid !in fresh && it.localUid !in rows }
+    // They may have missed that this one was deleted, or be saying just now that it shouldn't have been.
+    val gone = entries.filter { (it.hub || it.kind != Kind.Move) && it.now.row == null && it.counting == null && !it.final && it.uid !in fresh && it.localUid !in rows }
         .map { entry ->
             val row = entry.version.row!!
-            entry.localUid to HistoryEntry(entry.uid, row.amountMinor, row.timestamp, entry.version.words, Kind.Move, made = true, standing = Standing.Gone)
+            entry.localUid to HistoryEntry(entry.uid, row.amountMinor, row.timestamp, entry.version.words, entry.kind, made = entry.maker == By.Me, standing = Standing.Gone)
         }
     // A CSV or an old backup can hold one that no message may carry. It stays on this phone.
     val all = (counting + disputed + held + gone).filter { (_, it) -> isSendable(it.amountMinor, it.timestamp, it.note) }
@@ -89,6 +91,8 @@ private fun Side.history(out: Out, around: Surroundings): OwnHistory {
     val told = all.map { it.second.uid }.toSet()
     return OwnHistory(all.map { it.second }, all.map { it.first }, gone = (fresh - told).sorted(), cleared = cleared.sorted())
 }
+
+private val Shared?.changed: Long get() = this?.now?.seq?.takeIf { it != UNNUMBERED } ?: 0
 
 internal fun Side.hearHistory(op: Op.History): Side {
     val before = peerHistory.values.firstOrNull()
@@ -163,33 +167,42 @@ internal fun Side.match(pairs: Op.Pairs, seq: Long, out: Out, around: Surroundin
             kind = if (other.kind == Kind.Move) Kind.Move else mine.kind
         )
         if (!word.mineStands && mine.fresh) lost += What.Edit to mine.uid
+        // The other one missed that it was changed, or nothing could tell it yet. It is a change like any other, so it can be
+        // disputed, and then the other amount counts.
+        val instead = if (word.two) Version(word.by().other, seq, kept.copy(amountMinor = if (word.mineStands) other.amountMinor else row.amountMinor), other.note) else null
         if (mine.fresh && mine.standing.disputed && word.back) lost += What.Dispute to mine.uid
         add(Shared(
             // Between them it goes by the inviter's uid.
             uid = if (inviter) mine.uid else other.uid,
             localUid = row.uid, kind = kept.kind, maker = word.maker,
-            now = Version(word.maker, seq, kept, if (kept.kind == Kind.Move && word.maker == By.Me) mine.note else other.note),
+            now = Version(word.by(), seq, kept, if (kept.kind == Kind.Move && word.maker == By.Me) mine.note else other.note), before = instead,
             dispute = word.dispute, fixed = word.fixed, held = word.held
         ).deletedIf(word.back))
     }
 
     val goneHere = own.gone.toSet()
     val goneThere = peerGone()
+    val deletedHere = own.entries.deleted()
+    val deletedThere = theirs.deleted()
     val ownAlone = own.entries.indices - paired.map { it.first }.toSet()
     // This person had deleted some, and the only one who said that they should count has let go of them.
-    val deleted = ownAlone.filter { own.entries[it].goneBy(goneThere) || (own.entries[it].standing == Standing.Deleted && it !in ownKeeps) }
+    val deleted = ownAlone.filter { own.entries[it].goneBy(goneThere, deletedThere) || (own.entries[it].standing == Standing.Deleted && it !in ownKeeps) }
     lost += deleted.map { own.entries[it] }.filter { it.fresh && it.standing != Standing.Deleted }.map { What.Edit to it.uid }
     val ownLeft = ownAlone - deleted.toSet()
-    val theirsLeft = theirs.indices.filter { !theirs[it].goneBy(goneHere) } - paired.map { it.second }.toSet()
+    val theirsLeft = theirs.indices.filter { !theirs[it].goneBy(goneHere, deletedHere) } - paired.map { it.second }.toSet()
 
-    // Anyone who recorded or disputed something had no need to wait for a yes to it.
-    ownLeft.forEach { i ->
+    // What only one of them had counts for both from here on. But where their balances are the same as it is, these
+    // are the same debts written down differently, and then each phone keeps its own.
+    val same = ownLeft.sumIf { own.entries[it] } == theirsLeft.sumIf { theirs[it] }
+    val ownStays = ownLeft.filter { own.entries[it].alone && (same || it in ownKeeps) }.toSet()
+    val theirsStays = theirsLeft.filter { theirs[it].alone && (same || it in theirKeeps) }.toSet()
+    (ownLeft - ownStays).forEach { i ->
         own.entries[i].single(By.Me)?.let { word ->
             add(Shared(own.entries[i].uid, own.localUids[i], own.entries[i].kind, word.maker, Version(word.maker, seq, ownRow(i), own.entries[i].note),
                 dispute = word.dispute, fixed = word.fixed, held = word.held).deletedIf(word.back))
         }
     }
-    theirsLeft.forEach { j ->
+    (theirsLeft - theirsStays).forEach { j ->
         val entry = theirs[j]
         entry.single(By.Them)?.let { word ->
             val uid = if (entry.uid in rows || entry.uid in named.names || entry.uid in known || entry.uid in everClosed) around.newUid() else entry.uid
@@ -200,19 +213,12 @@ internal fun Side.match(pairs: Op.Pairs, seq: Long, out: Out, around: Surroundin
         }
     }
 
-    val offers = LinkedHashMap<String, Offer>()
-    // Made from what both phones know, so both call it the same, and no other connection does.
-    fun offer(i: Int, mine: Boolean, entry: HistoryEntry, row: Row) {
-        val id = "$channelId.$seq${if (mine == inviter) "a" else "b"}$i"
-        offers[id] = Offer(id, mine, entry.uid, row, entry.note, seq = seq)
-    }
-    ownLeft.filter { it !in ownKeeps && own.entries[it].waits }.forEach { offer(it, true, own.entries[it], ownRow(it)) }
-    theirsLeft.filter { it !in theirKeeps && theirs[it].waits }.forEach { offer(it, false, theirs[it], theirs[it].row(named.rowFor(theirs[it].uid, What.Offer, around))) }
-
     val localUids = shared.values.map { it.localUid }.toSet()
     val clearedThere = peerCleared()
-    val keptHere = ownKeeps.filter { it in ownLeft && own.localUids[it] !in marks && own.localUids[it] in rows }
-        .associate { own.localUids[it] to if (own.entries[it].uid in clearedThere) Mark.CountedThere else Mark.Kept }
+    val standsForTheirs = theirsLeft.any { theirs[it].uid in cleared }
+    fun countedThere(it: HistoryEntry) = it.uid in clearedThere || it.kind == Kind.Opening && standsForTheirs
+    val keptHere = ownStays.filter { own.localUids[it] !in marks && own.localUids[it] in rows }
+        .associate { own.localUids[it] to if (countedThere(own.entries[it])) Mark.CountedThere else Mark.Kept }
     // A Settle up that isn't shared any more leaves what it had closed closed.
     val left = known.values.filter { it.localUid !in localUids }
     val closed = left.filter { it.counting != null }.flatMap { it.closes.keys + listOfNotNull(it.closing?.uid) }
@@ -221,7 +227,7 @@ internal fun Side.match(pairs: Op.Pairs, seq: Long, out: Out, around: Surroundin
         pending.flatMap { it.own.rows.values }.map { it.uid } + deleted.map { own.localUids[it] }
     val next = copy(
         stage = Stage.Active,
-        agreed = Agreed(shared, offers),
+        agreed = Agreed(shared),
         marks = marks - localUids + keptHere + closed.associateWith { Mark.Closed },
         names = named.names - localUids,
         fresh = emptySet(),
@@ -231,30 +237,45 @@ internal fun Side.match(pairs: Op.Pairs, seq: Long, out: Out, around: Surroundin
         wantsCompare = false
     )
     val matched = next.opened().let { it.copy(rows = rows - goes.toSet() + it.shown.rows) }
-    // Nobody was asked about half of a move that came back during this, or that counts only because of
-    // someone else in it.
-    val late = matched.alone.keys.filter { it !in matched.offered && it !in matched.marks && !matched.isClosed(it) }
+    // Half of a move that came back during this, or that counts only because of someone else in it.
+    val late = matched.alone.keys.filter { it !in matched.marks && !matched.isClosed(it) }
     val marked = matched.marks.filterKeys { it in matched.rows } + late.associateWith { Mark.Kept }
-    return lost.fold(matched.copy(marks = marked, tallies = listOf(matched.tallyAt(seq)))) { side, (what, uid) -> side.tell("$channelId.$seq.$uid", what, uid, around) }
+    val did = Compared(
+        matched = if (known.isEmpty()) paired.count { (i, j) -> shared[(if (inviter) own.entries[i] else theirs[j]).uid]?.counting != null } else 0,
+        theirs = (theirsLeft - theirsStays).count { j -> !theirs[j].fresh && shared[theirs[j].uid]?.let { it.counting != null && it.localUid !in rows } == true },
+        mine = (ownLeft - ownStays).count { i -> !own.entries[i].fresh && shared[own.entries[i].uid]?.counting != null },
+        keptHere = (ownStays - ownKeeps).size,
+        keptThere = (theirsStays - theirKeeps).size,
+        gone = deleted.count { own.entries[it].alone && own.localUids[it] in rows }
+    )
+    return lost.fold(matched.copy(marks = marked, tallies = listOf(matched.tallyAt(seq)), compared = did.takeIf { it != Compared() } ?: compared)) { side, (what, uid) -> side.tell("$channelId.$seq.$uid", what, uid, around) }
 }
 
 private fun HistoryEntry.row(uid: String) = Row(uid, amountMinor, timestamp, note, kind, fromPeer = true)
 
 /**
- * The other phone deleted it a moment ago, or let it go, so it is nothing to this one either. But only
- * whoever made a move can delete it, and what their phone did to it last is the later word.
+ * The other phone deleted it, or let it go, so it is nothing to this one either. [gone] is from a moment ago. But
+ * only whoever made a move can delete it, and what their phone did to it last is the later word. [deleted] is from
+ * before that, and anything done to the entry here since comes after it.
  */
-internal fun HistoryEntry.goneBy(gone: Set<String>): Boolean =
-    uid in gone && !(kind == Kind.Move && made && fresh && standing != Standing.Deleted)
+internal fun HistoryEntry.goneBy(gone: Set<String>, deleted: Set<String>): Boolean =
+    (uid in gone && !(kind == Kind.Move && made && fresh && standing != Standing.Deleted)) || (uid in deleted && alone)
 
-/** It isn't on both phones, and nobody has yet said that it should be. */
-private val HistoryEntry.waits: Boolean get() = !fresh && standing == Standing.Counts
+internal fun List<HistoryEntry>.deleted(): Set<String> = filter { it.standing == Standing.Gone }.map { it.uid }.toSet()
+
+/** Where the other phone hasn't got it, only this one counts it, and nothing has been done here to make that otherwise. */
+private val HistoryEntry.alone: Boolean get() = !fresh && standing == Standing.Counts
+
+private fun List<Int>.sumIf(entry: (Int) -> HistoryEntry): Long = sumOf { i -> entry(i).let { if (it.alone) it.amountMinor else 0 } }
 
 /** Half of someone else's move, which waits for another person in it. */
 private val HistoryEntry.wasTold: Boolean get() = standing == Standing.Held && !made
 
 /** What both phones make of an entry, from what each says of it. [mineStands] is for the amount. */
-private class Word(val maker: By, val mineStands: Boolean, val dispute: Dispute, val fixed: Boolean, val held: Boolean?) {
+private class Word(val maker: By, val mineStands: Boolean, val dispute: Dispute, val fixed: Boolean, val held: Boolean?, val two: Boolean = false) {
+    /** Whose word the entry is as it stands. Where it had two amounts, that is whoever had this one. */
+    fun by(): By = if (two) { if (mineStands) By.Me else By.Them } else maker
+
     /** It was deleted, and counts for as long as the phone that made the move says so. */
     val back: Boolean get() = held == true
 }
@@ -281,7 +302,8 @@ private fun Side.agree(mine: HistoryEntry, theirs: HistoryEntry): Word {
     val stands = when {
         mine.amountMinor == theirs.amountMinor -> true
         mine.fresh != theirs.fresh -> mine.fresh
-        disputed -> maker == By.Me
+        mine.changed != theirs.changed -> mine.changed > theirs.changed
+        disputed || move -> maker == By.Me
         else -> inviter
     }
     // A dispute that crosses with the delete of the same thing does nothing, as without a comparing.
@@ -290,18 +312,20 @@ private fun Side.agree(mine: HistoryEntry, theirs: HistoryEntry): Word {
         maker, stands,
         dispute = if (still) Dispute.Entry else Dispute.None,
         fixed = still && (put || mine.standing == Standing.Fixed || theirs.standing == Standing.Fixed),
-        held = if (move) maker_.standing.held else null
+        held = if (move) maker_.standing.held else null,
+        two = mine.amountMinor != theirs.amountMinor && !mine.fresh && !theirs.fresh && !disputed && !move
     )
 }
 
 /**
- * The same for an entry that only one phone has, the one [by] holds. Null when it waits for an answer, or
- * was set aside for a move that whoever made it doesn't have any more.
+ * The same for an entry that only one phone has, the one [by] holds. Null when it was set aside for a move that
+ * whoever made it doesn't have any more.
  */
 private fun HistoryEntry.single(by: By): Word? = when {
-    waits || standing == Standing.Deleted || standing == Standing.Out || standing == Standing.Gone || (standing == Standing.Held && !made) || (standing == Standing.Back && !fresh) -> null
+    standing == Standing.Deleted || standing == Standing.Out || standing == Standing.Gone || (standing == Standing.Held && !made) || (standing == Standing.Back && !fresh) -> null
     else -> Word(
-        maker = if (made) by else if (standing.disputed) by.other else if (kind == Kind.Move) by else By.Nobody,
+        // Nobody disputes their own. Anything else is theirs to put right, so that the other one can dispute it.
+        maker = if (standing.disputed && !made) by.other else by,
         mineStands = true,
         dispute = if (standing.disputed) Dispute.Entry else Dispute.None,
         fixed = standing == Standing.Fixed,

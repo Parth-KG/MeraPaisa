@@ -5,7 +5,6 @@ import com.kg.merapaisa.data.claimedNameForDisplay
 import com.kg.merapaisa.data.normaliseCurrency
 import com.kg.merapaisa.sync.rules.Phone
 import com.kg.merapaisa.sync.rules.Side
-import com.kg.merapaisa.sync.rules.toAnswer
 import com.kg.merapaisa.sync.store.ChannelRow
 import com.kg.merapaisa.sync.waitsForSomeone
 import com.kg.merapaisa.ui.format.listed
@@ -74,7 +73,7 @@ internal object ConnectedWords {
     const val NAMELESS = "The backup you restored has nobody for them. Nothing is sent or fetched until you say who they are."
 
     fun onceChosen(name: String) = "This name came from their phone. Once you've chosen, the two phones compare what you and $name have, and " +
-        "anything only one of you has waits for a yes."
+        "what only one of you has counts on both."
 
     const val REFUSED = "You're connected with this person already, or keep them in another currency. Choose someone else."
 

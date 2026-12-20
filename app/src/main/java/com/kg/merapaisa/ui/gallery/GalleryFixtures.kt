@@ -32,9 +32,7 @@ import com.kg.merapaisa.ui.UpdateFlowState
 import com.kg.merapaisa.ui.backup.restoreDoneMessage
 import com.kg.merapaisa.ui.connect.ConnectedPeople
 import com.kg.merapaisa.ui.connect.ConnectedPerson
-import com.kg.merapaisa.ui.connect.FirstConnectionState
 import com.kg.merapaisa.ui.connect.Nameless
-import com.kg.merapaisa.ui.connect.OfferLine
 
 /**
  * Fake data for previews and the screenshot gallery.
@@ -234,32 +232,6 @@ object Fixtures {
             )
         }
 
-    // -- the first connection --------------------------------------------------------------
-
-    private fun line(id: String, amountMinor: Long, ago: Long, note: String, hereMinor: Long? = null) =
-        OfferLine(id, Row(uid = id, amountMinor = amountMinor, timestamp = System.currentTimeMillis() - ago, note = note), hereMinor)
-
-    /** Three to answer: an ordinary one, one with no note, and the same entry with two amounts. */
-    val firstConnection: FirstConnectionState
-        get() = FirstConnectionState(
-            personId = 1, name = "Asha", currency = "INR", matched = 12,
-            theirs = listOf(
-                line("a", 450_00, 3 * DAY, "Dinner at the new place near the station"),
-                line("b", -250_00, 9 * DAY, ""),
-                line("c", 300_00, 20 * DAY, "Cab to the airport", hereMinor = 250_00)
-            ),
-            yours = listOf(line("d", 80_00, 2 * DAY, "Chai").row, line("e", -1_200_50, 30 * DAY, "Paid back").row),
-            balanceMinor = 1_200_00, balanceAfterMinor = 1_450_00
-        )
-
-    val firstConnectionAgreeing: FirstConnectionState
-        get() = FirstConnectionState(
-            personId = 1, name = "Asha", currency = "INR", matched = 0,
-            theirs = listOf(line("a", 700_00, 3 * DAY, "Everything till now")),
-            yours = listOf(line("d", 400_00, 4 * DAY, "Dinner").row, line("e", 300_00, 6 * DAY, "Cab").row),
-            balanceMinor = 700_00, balanceAfterMinor = 1_400_00
-        )
-
     // -- moves -----------------------------------------------------------------------------
 
     /**
@@ -378,7 +350,7 @@ object Fixtures {
     val connections = ConnectedPeople(
         people = listOf(
             ConnectedPerson(asha, "14 entries on both phones, last heard from at 6:40 pm"),
-            ConnectedPerson(chaitanya, "128 entries on both phones, 2 disputed, 1 to go through, last heard from at 11:05 am on 12 Nov")
+            ConnectedPerson(chaitanya, "128 entries on both phones, 2 disputed, last heard from at 11:05 am on 12 Nov")
         ),
         nameless = listOf(Nameless("c", "Bilal", "INR"))
     )

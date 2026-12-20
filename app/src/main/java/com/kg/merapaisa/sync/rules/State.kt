@@ -43,12 +43,12 @@ data class Row(
     val fromPeer: Boolean = false
 )
 
-/** Why an entry that only this phone counts isn't offered to the other person by itself. */
+/** Why an entry that only this phone counts stays here. */
 enum class Mark {
-    /** They declined it. It can be offered again. */
+    /** The two balances were the same without it, or it is half of a move that came back. It can be added for the other person too. */
     Kept,
 
-    /** They folded it into an opening balance, which counts it there. It can't be offered. */
+    /** They folded it into an opening balance, or this is one and they have what went into it. It can't be added. */
     CountedThere,
 
     /** A Settle up or a Reverse has closed it on this phone, so it can never count on the other. */
@@ -93,7 +93,7 @@ data class Outgoing(
     val tally: Tally? = null
 ) {
     /** It says something about the ledger, and not only about the connection. */
-    val aboutEntries: Boolean get() = op is Op.Change || op is Op.Answer
+    val aboutEntries: Boolean get() = op is Op.Change
 }
 
 /** Something this person did that came to nothing, because somebody else was first. They are told of it. */
@@ -105,6 +105,20 @@ data class OwnHistory(
     val localUids: List<String>,
     val gone: List<String>,
     val cleared: List<String>
+)
+
+/** What a comparing has done on this phone, for its person to read. */
+data class Compared(
+    /** What both had, and so counts once. Only said of the first. */
+    val matched: Int = 0,
+    /** What only the other one had and counts here too from then on, and the other way round. */
+    val theirs: Int = 0,
+    val mine: Int = 0,
+    /** Where the two balances were the same without them, what each has kept to itself instead. */
+    val keptHere: Int = 0,
+    val keptThere: Int = 0,
+    /** What the other one had deleted. */
+    val gone: Int = 0
 )
 
 /** One connection, as this phone sees it, with its person's ledger. */
@@ -145,6 +159,8 @@ data class Side(
     /** The two phones disagree, or a message is missing. */
     val wantsCompare: Boolean = false,
     val comparedAt: Long = 0,
+    /** Null once this person has read it. */
+    val compared: Compared? = null,
     val heardAt: Long = 0,
     /** A message came that only a later version of the app can read. Everything after it waits. */
     val newer: Boolean = false
@@ -176,7 +192,6 @@ data class Side(
         pending.fold(agreed) { agreed, out ->
             when (val op = out.op) {
                 is Op.Change -> agreed.apply(op, By.Me, UNNUMBERED, out.own) ?: agreed
-                is Op.Answer -> agreed.answer(op, By.Me, UNNUMBERED)
                 else -> agreed
             }
         }
@@ -184,13 +199,6 @@ data class Side(
 
     /** Rows that only this phone counts, for good or for now. */
     val alone: Map<String, Row> get() = rows - shown.rows.keys
-
-    /**
-     * Of those, the ones the other person has been asked about and hasn't answered. One that was taken back
-     * is still among them until the relay has numbered that, because their yes may have come before it.
-     */
-    val offered: Set<String> get() =
-        (agreed.offers.values + shown.offers.values).filter { it.open && it.mine }.map { it.row.uid }.toSet()
 
     /** Rows that this phone has and doesn't count, because they are disputed, by their own uid. */
     val outside: Map<String, Row>

@@ -36,35 +36,29 @@ internal fun matchHistories(
     val same = mutableListOf<Pair<Int, Int>>()
     val takenA = HashSet<Int>()
     val takenB = HashSet<Int>()
-    // The same entry with two amounts: changed on one side after a link carried it. Each is offered
-    // to the other person, and neither may be taken for some third entry.
-    val differA = HashSet<Int>()
-    val differB = HashSet<Int>()
 
-    // Deleted on one phone a moment ago, so it is nothing to the other either.
-    val goneA = inviter.indices.filter { inviter[it].goneBy(goneByJoiner) }.toHashSet()
-    val goneB = joiner.indices.filter { joiner[it].goneBy(goneByInviter) }.toHashSet()
+    // Deleted on one phone, so it is nothing to the other either.
+    val goneA = inviter.indices.filter { inviter[it].goneBy(goneByJoiner, joiner.deleted()) }.toHashSet()
+    val goneB = joiner.indices.filter { joiner[it].goneBy(goneByInviter, inviter.deleted()) }.toHashSet()
 
     val joinerByUid = joiner.withIndex().associateBy { it.value.uid }
     inviter.forEachIndexed { i, a ->
         val (j, b) = joinerByUid[a.uid]?.takeIf { it.index !in takenB } ?: return@forEachIndexed
         if (i in goneA || j in goneB) return@forEachIndexed
-        // A deleted half of a move is nothing, unless they have just said that it should count.
+        // A deleted entry is nothing, unless they have just said that it should count.
         if (a.standing == Standing.Gone && !b.fresh || b.standing == Standing.Gone && !a.fresh) return@forEachIndexed
-        // Changed or disputed on one of them since they last agreed. Nobody has to be asked about that.
-        if (a.amountMinor == b.amountMinor || a.fresh || b.fresh || a.standing.settled || b.standing.settled) {
-            same += i to j
-            takenA += i
-            takenB += j
-        } else {
-            differA += i
-            differB += j
-        }
+        // It can have two amounts, where it was changed on one side after a link carried it. It is still one entry.
+        same += i to j
+        takenA += i
+        takenB += j
     }
 
     // An entry the other phone folded into an opening balance is counted there already.
-    val keepA = inviter.indices.filter { it !in takenA && it !in goneA && (inviter[it].kept || inviter[it].uid in clearedByJoiner) }.toHashSet()
-    val keepB = joiner.indices.filter { it !in takenB && it !in goneB && (joiner[it].kept || joiner[it].uid in clearedByInviter) }.toHashSet()
+    val countedThereA = inviter.indices.filter { it !in takenA && it !in goneA && inviter[it].uid in clearedByJoiner }
+    val countedThereB = joiner.indices.filter { it !in takenB && it !in goneB && joiner[it].uid in clearedByInviter }
+    // And that opening balance would count them twice on the phone that still has them one by one.
+    val keepA = inviter.indices.filter { it !in takenA && it !in goneA && (inviter[it].kept || inviter[it].kind == Kind.Opening && countedThereB.isNotEmpty()) }.toHashSet() + countedThereA
+    val keepB = joiner.indices.filter { it !in takenB && it !in goneB && (joiner[it].kept || joiner[it].kind == Kind.Opening && countedThereA.isNotEmpty()) }.toHashSet() + countedThereB
 
     fun free(entries: List<HistoryEntry>, vararg not: Set<Int>) =
         entries.indices.filter { i ->
@@ -73,7 +67,7 @@ internal fun matchHistories(
         }
 
     // In order of time, so that only what was typed near an entry is ever looked at.
-    val freeB = free(joiner, takenB, differB, keepB, goneB).groupBy { joiner[it].amountMinor }
+    val freeB = free(joiner, takenB, keepB, goneB).groupBy { joiner[it].amountMinor }
         .mapValues { (_, them) -> them.sortedBy { joiner[it].timestamp } }
     fun near(a: HistoryEntry): List<Int> {
         val them = freeB[a.amountMinor] ?: return emptyList()
@@ -84,7 +78,7 @@ internal fun matchHistories(
     val known = HashMap<String, Set<String>>()
     fun wordsOf(note: String) = known.getOrPut(note) { words(note) }
     class Candidate(val i: Int, val j: Int, val apart: Long, val words: Int)
-    free(inviter, takenA, differA, keepA, goneA)
+    free(inviter, takenA, keepA, goneA)
         .flatMap { i ->
             near(inviter[i])
                 .map { j -> j to abs(inviter[i].timestamp - joiner[j].timestamp) }
@@ -102,9 +96,6 @@ internal fun matchHistories(
 
     return Op.Pairs(start, same.sortedBy { it.first }, keepA.sorted(), keepB.sorted())
 }
-
-/** Whoever made it has the say on its amount. */
-private val Standing.settled: Boolean get() = disputed || this == Standing.Out
 
 /** 0 for the same words, 1 for words in common, 2 for none. */
 private fun wordsApart(one: Set<String>, other: Set<String>): Int =

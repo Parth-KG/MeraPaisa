@@ -126,9 +126,9 @@ class SharedHistoryTest {
 
     @Test
     fun whatCannotChangeSaysSoBeforeAnythingIsTyped() {
-        show(HistoryLine(entry(3, "Parking"), status = "Asha is asked to add this.", stays = Refusal.EntryWaits))
+        show(HistoryLine(entry(3, "Parking"), status = "You dispute this, so it doesn't count.", stays = Refusal.Disputed))
         compose.onNodeWithText("Parking").performClick()
-        compose.runOnIdle { assertEquals(listOf(Refusal.EntryWaits), refused) }
+        compose.runOnIdle { assertEquals(listOf(Refusal.Disputed), refused) }
         compose.onNodeWithText("Edit entry").assertDoesNotExist()
     }
 
@@ -143,11 +143,12 @@ class SharedHistoryTest {
     }
 
     @Test
-    fun whatWaitsForAnAnswerStandsAboveTheDays() {
-        val notice = HistoryNotice(listOf("Asha has 3 you don't."), listOf(NoticeStep.GoThrough))
+    fun whatComparingDidStandsAboveTheDaysUntilItIsRead() {
+        val notice = HistoryNotice(listOf("3 entries that only Asha had now count on both phones."), listOf(NoticeStep.ComparedRead))
         show(theirs, notices = listOf(notice))
-        compose.onNodeWithText("Go through them").performClick()
-        compose.runOnIdle { assertEquals(listOf(notice to NoticeStep.GoThrough), answered) }
+        compose.onNodeWithText("3 entries that only Asha had now count on both phones.").assertExists()
+        compose.onNodeWithText("Got it").performClick()
+        compose.runOnIdle { assertEquals(listOf(notice to NoticeStep.ComparedRead), answered) }
     }
 
     @Test

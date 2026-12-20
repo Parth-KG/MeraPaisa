@@ -559,3 +559,18 @@ val MIGRATION_14_15 = object : Migration(14, 15) {
         db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_sync_outbox_envelopeId` ON `sync_outbox` (`envelopeId`)")
     }
 }
+
+/**
+ * An entry that only one of two connected people had used to wait for the other one's yes. Now it counts on
+ * both phones, where either can dispute it. The two compare once more, which sees to any that were waiting.
+ */
+val MIGRATION_15_16 = object : Migration(15, 16) {
+
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("DROP TABLE IF EXISTS `sync_offers`")
+        db.execSQL("DELETE FROM `sync_outbox` WHERE `body` LIKE '%\"t\":\"answer\"%' OR `body` LIKE '%\"what\":\"offer\"%'")
+        db.execSQL("DELETE FROM `sync_undone` WHERE `what` = 'offer'")
+        db.execSQL("ALTER TABLE `sync_channels` ADD COLUMN `compared` TEXT NOT NULL DEFAULT ''")
+        db.execSQL("UPDATE `sync_channels` SET `wantsCompare` = 1, `comparedAt` = 0 WHERE `stage` = 'Active'")
+    }
+}

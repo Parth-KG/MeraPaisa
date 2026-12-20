@@ -127,9 +127,9 @@ fun EntryHistoryScreen(person: PersonWithBalance, viewModel: MainViewModel, conn
         onRefused = { connecting.sayWhyNot(person.id, it) },
         onNotice = { notice, step ->
             when (step) {
-                NoticeStep.GoThrough -> connecting.openReview(person.id)
                 NoticeStep.ConnectAgain -> connecting.openFor(person.id, again = true)
                 NoticeStep.GotIt -> connecting.heardOf(person.id, notice.ids)
+                NoticeStep.ComparedRead -> connecting.comparedRead(person.id)
                 NoticeStep.EndRead -> connecting.endRead(person.id)
             }
         }

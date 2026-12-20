@@ -57,7 +57,7 @@ sealed interface Op {
     data class Pairs(
         val start: Long,
         val same: List<Pair<Int, Int>>,
-        /** Entries that aren't offered to the other person: declined before, or counted some other way. */
+        /** Entries that stay on the phone that has them: kept there before, or counted on the other some other way. */
         val inviterKeeps: List<Int>,
         val joinerKeeps: List<Int>
     ) : Op
@@ -75,12 +75,6 @@ sealed interface Op {
         val covers: List<String> = emptyList()
     ) : Op
 
-    /**
-     * Approve and Decline, for entries that a comparing left over. A no from the person who has the entry
-     * takes the offer back.
-     */
-    data class Answer(val yes: List<String> = emptyList(), val no: List<String> = emptyList()) : Op
-
     /** Remove connection. Nothing after it counts. */
     data object Leave : Op
 }
@@ -91,13 +85,15 @@ data class HistoryEntry(
     val timestamp: Long,
     val note: String,
     val kind: Kind = Kind.Plain,
-    /** The other person declined it before, or a Settle up closed it. It isn't offered again by itself. */
+    /** Only the sender counts it, and that is how it stays until they add it for the other person too. */
     val kept: Boolean = false,
     /** The sender made it. For half of a move, only the sender's phone knows where its other half is. */
     val made: Boolean = false,
     /** It was recorded or changed here, and the other phone may not have heard of it. */
     val fresh: Boolean = false,
-    val standing: Standing = Standing.Counts
+    val standing: Standing = Standing.Counts,
+    /** The message that last changed it, where the relay has numbered one. Of two amounts the later one counts. */
+    val changed: Long = 0
 )
 
 /** Whether an entry counts, for both phones alike. */
@@ -122,7 +118,10 @@ enum class Standing(val code: String) {
     /** The sender deleted this half of a move, and it counts because someone else in it says that it should. */
     Back("back"),
 
-    /** The sender deleted this half of a move, and tells it in case the other person has just disputed that. */
+    /**
+     * The sender has it as deleted. The other phone can have missed that, or have brought the entry back from a
+     * backup, and it goes there too then, unless the other person has just disputed the delete.
+     */
     Gone("gone");
 
     val disputed: Boolean get() = this == Disputed || this == Fixed
@@ -136,8 +135,6 @@ enum class What(val code: String) {
     /** "It's the same one": the sender had recorded the same thing, and deletes their own. */
     Same("same"),
 
-    /** An entry only the sender counts, offered to the other person. This one waits for an answer. */
-    Offer("offer"),
     Dispute("dispute"), Accept("accept"), Withdraw("withdraw"),
 
     /** From the phone that made a move: whether it counts, now that someone else in it has spoken. */
@@ -228,7 +225,6 @@ const val MESSAGE_VERSION = 1
 
 /** The most a message may hold. Past these it is refused, so the sender has to keep to them too. */
 const val MAX_LINES = 500
-const val MAX_IDS = 500
 const val MAX_HISTORY_PART = 1_000
 const val MAX_COVERS = 5_000
 const val MAX_PAIRS = 10_000
@@ -269,7 +265,6 @@ private fun Op.toJson(): JsonObject = when (this) {
         "lines" to jsonArray(lines.map { it.toJson() }),
         "covers" to strings(covers)
     )
-    is Op.Answer -> typed("answer", "yes" to strings(yes), "no" to strings(no))
     is Op.Leave -> typed("leave")
 }
 
@@ -280,7 +275,8 @@ private fun HistoryEntry.toJson(): JsonObject = jsonObject(
         if (kept) "kept" to true.json() else null,
         if (made) "made" to true.json() else null,
         if (fresh) "fresh" to true.json() else null,
-        if (standing != Standing.Counts) "standing" to standing.code.json() else null
+        if (standing != Standing.Counts) "standing" to standing.code.json() else null,
+        if (changed != 0L) "changed" to changed.json() else null
     ).toTypedArray()
 )
 
@@ -362,7 +358,6 @@ private fun JsonObject.toOp(): Op = when (need { string("t") }) {
         lines = items("lines", MAX_LINES).map { it.toLine() }.also { check(it.isNotEmpty()) },
         covers = uids("covers", MAX_COVERS)
     )
-    "answer" -> Op.Answer(ids("yes"), ids("no"))
     "leave" -> Op.Leave
     else -> throw Unreadable(newer = true)
 }
@@ -377,7 +372,8 @@ private fun JsonObject.toHistoryEntry() = HistoryEntry(
     made = flag("made"),
     fresh = flag("fresh"),
     standing = if (get("standing") == null) Standing.Counts
-    else need { string("standing") }.let { code -> Standing.entries.find { it.code == code } ?: throw Unreadable(newer = true) }
+    else need { string("standing") }.let { code -> Standing.entries.find { it.code == code } ?: throw Unreadable(newer = true) },
+    changed = if (get("changed") == null) 0 else place("changed")
 )
 
 private fun JsonObject.flag(key: String): Boolean = if (get(key) == null) false else need { bool(key) }
@@ -436,4 +432,3 @@ private fun JsonObject.words(key: String, max: Int, ok: (String) -> Boolean): Li
     }
 
 private fun JsonObject.uids(key: String, max: Int) = words(key, max) { it.isUid() }
-private fun JsonObject.ids(key: String) = words(key, MAX_IDS) { it.isId() }

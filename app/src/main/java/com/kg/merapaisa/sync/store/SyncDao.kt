@@ -70,15 +70,6 @@ interface SyncDao {
     @Query("DELETE FROM sync_marks WHERE channelId = :channelId AND localUid = :localUid")
     suspend fun deleteMark(channelId: String, localUid: String)
 
-    @Query("SELECT * FROM sync_offers ORDER BY seq ASC, rowid ASC")
-    suspend fun offers(): List<OfferRow>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun putOffers(offers: List<OfferRow>)
-
-    @Query("DELETE FROM sync_offers WHERE channelId = :channelId AND offerId = :offerId")
-    suspend fun deleteOffer(channelId: String, offerId: String)
-
     @Query("SELECT * FROM sync_undone ORDER BY at ASC, rowid ASC")
     suspend fun undone(): List<UndoneRow>
 

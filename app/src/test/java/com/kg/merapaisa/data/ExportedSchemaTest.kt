@@ -128,6 +128,19 @@ class ExportedSchemaTest {
         assertEquals(entriesTable(readSchema(14)), entriesTable(json))
     }
 
+    @Test
+    fun version16SchemaHasNothingThatWaitsForAnAnswer() {
+        val json = readSchema(16)
+        assertTrue("schema 16.json does not declare version 16", json.contains("\"version\": 16"))
+        assertTrue(
+            "schema 16 identity hash changed: regenerate and commit a new version instead",
+            json.contains("\"identityHash\": \"f78c11eba7dd66c62a7cba2fe7647249\"")
+        )
+        assertFalse("what only one person has is never asked about", json.contains("\"tableName\": \"sync_offers\""))
+        assertTrue("what comparing did is kept until it is read", json.contains("\"columnName\": \"compared\""))
+        assertEquals(entriesTable(readSchema(15)), entriesTable(json))
+    }
+
     /** The SQL that makes `transactions`, as a schema file has it. */
     private fun entriesTable(schema: String): String =
         Regex("\"tableName\": \"transactions\",\\s*\"createSql\": \"(.*)\"").find(schema)!!.groupValues[1]

@@ -2,7 +2,6 @@ package com.kg.merapaisa.sync.rules
 
 import com.kg.merapaisa.sync.wire.Kind
 import com.kg.merapaisa.sync.wire.Line
-import com.kg.merapaisa.sync.wire.MAX_IDS
 import com.kg.merapaisa.sync.wire.Op
 import com.kg.merapaisa.sync.wire.What
 
@@ -15,12 +14,6 @@ import com.kg.merapaisa.sync.wire.What
 enum class Refusal {
     /** The two phones are still comparing what they have, so only new entries can be recorded. */
     Comparing,
-
-    /** The other person has been asked to add this entry, and hasn't answered. */
-    EntryWaits,
-
-    /** Entries from the first connection aren't answered yet, and approving one later would undo this. */
-    OffersWait,
 
     /** It is disputed. Whoever made it can fix it or take it back. */
     Disputed,
@@ -99,11 +92,6 @@ internal fun Side.cut(around: Surroundings): Side = pending.fold(this) { side, o
             null -> side.tell(op, around)
             else -> side.copy(agreed = next, fresh = side.fresh + side.unheard(op).filter { next.entries[it] != side.agreed.entries[it] })
         }
-        is Op.Answer -> {
-            val next = side.agreed.answer(op, By.Me, UNNUMBERED)
-            // A yes to something they had taken back by then came to nothing, and says nothing of that entry.
-            side.copy(agreed = next, fresh = side.fresh + (next.entries.keys - side.agreed.entries.keys)).marking(side.agreed)
-        }
         else -> side
     }
 }.let { side -> side.copy(outbox = side.outbox.map { if (it.aboutEntries) it.copy(taken = true) else it }) }
@@ -113,7 +101,6 @@ internal fun Side.cut(around: Surroundings): Side = pending.fold(this) { side, o
  * move doesn't count shows there. That a deleted part of one counts again, which nobody there has said, doesn't.
  */
 private fun Side.unheard(op: Op.Change): List<String> = when (op.what) {
-    What.Offer -> emptyList()
     What.Count -> op.lines.filter { it is Line.Count && it.counts && agreed.entries[it.uid]?.now?.row == null }.map { it.uid }
     else -> op.lines.map { it.uid }
 }
@@ -128,16 +115,8 @@ internal fun Side.tell(id: String, what: What, uid: String, around: Surroundings
 /** The person has read it. */
 fun Side.heardOf(ids: Set<String>): Side = copy(undone = undone.filter { it.id !in ids })
 
-/** An entry that was offered and didn't come to count stays this phone's own, and isn't offered by itself again. */
-internal fun Side.marking(before: Agreed): Side {
-    val ended = agreed.offers.values.filter { offer ->
-        offer.mine && !offer.open && offer.state != OfferState.Approved && before.offers[offer.id]?.open != false
-    }
-    if (ended.isEmpty()) return this
-    // Where both had it with two amounts and theirs was approved, the row is the shared entry's now.
-    val shared = shown.entries.values.map { it.localUid }.toSet()
-    return copy(marks = marks + ended.map { it.row.uid }.filter { it in rows && it !in marks && it !in shared }.associateWith { Mark.Kept })
-}
+/** The person has read what comparing did. */
+fun Side.comparedRead(): Side = copy(compared = null)
 
 // ---------------------------------------------------------------------------------------------
 // What hasn't gone yet
@@ -148,7 +127,7 @@ internal fun Outgoing.mentions(uid: String): Boolean = (op as? Op.Change)?.let {
 /** The message that says [uid] is new, as long as it is still here and nothing else is about that entry. */
 internal fun Side.unsent(uid: String): Outgoing? =
     outbox.filter { it.mentions(uid) }.singleOrNull()
-        ?.takeIf { it.number == 0L && !it.taken && (it.op as Op.Change).let { op -> op.what != What.Offer && op.lines.singleOrNull().let { line -> line is Line.Put && line.uid == uid } } }
+        ?.takeIf { it.number == 0L && !it.taken && (it.op as Op.Change).lines.singleOrNull().let { line -> line is Line.Put && line.uid == uid } }
 
 internal fun Side.without(out: Outgoing): Side = changing { copy(outbox = outbox - out) }
 
@@ -173,8 +152,7 @@ internal fun Side.changeHere(uid: String, change: (Row) -> Row): Side = changing
                 // A half whose other half is gone stands for itself from here on, also where the delete of it is being taken back.
                 turn = if ((now.row ?: before?.row)?.moveId?.isEmpty() == true) "" else entry.turn
             )))
-            // Approved here a moment ago, and the relay hasn't numbered that.
-        } ?: agreed.copy(offers = agreed.offers.mapValues { (_, offer) -> if (offer.uid == uid && !offer.mine) offer.copy(row = change(offer.row)) else offer }),
+        } ?: agreed,
         outbox = outbox.map { out -> out.own.rows[uid]?.let { out.copy(own = out.own.copy(rows = out.own.rows + (uid to change(it)))) } ?: out }
     )
 }
@@ -183,8 +161,6 @@ internal fun Side.changeHere(uid: String, change: (Row) -> Row): Side = changing
 internal fun Side.writeHere(uid: String, row: Row?, around: Surroundings): Side {
     if (uid !in shown.rows) return copy(
         rows = if (row == null) rows - uid else rows + (uid to row),
-        agreed = if (row == null || uid !in offered) agreed
-        else agreed.copy(offers = agreed.offers.mapValues { (_, offer) -> if (offer.mine && offer.row.uid == uid) offer.copy(row = row) else offer }),
         marks = if (row == null) marks - uid else marks,
         names = if (row == null) names - uid else names
     )
@@ -203,12 +179,11 @@ internal fun Side.writeHere(uid: String, row: Row?, around: Surroundings): Side 
 
 /**
  * What a Settle up closes on this phone alone, so that it really does end at zero here too: everything
- * that isn't shared, or waiting to be. An earlier closing counts again in it, because what it closed may
+ * that isn't shared. An earlier closing counts again in it, because what it closed may
  * have been changed or deleted since.
  */
 internal fun Side.closingAll(from: Agreed, like: Row, around: Surroundings): Own {
-    val offered = offered
-    val rest = alone.values.filter { it.uid !in offered }
+    val rest = alone.values
     val sum = rest.sumOf { it.amountMinor } + from.entries.values.sumOf { entry -> if (entry.counting == null) 0 else entry.closing?.amountMinor ?: 0 }
     val closes = rest.filter { marks[it.uid] != Mark.Closed && it.uid !in from.closed }.associate { it.uid to it.amountMinor }
     return Own(
@@ -222,44 +197,6 @@ internal fun Side.closeHere(these: Collection<String>, closing: Row?): Side {
     val closed = copy(marks = marks + these.associateWith { Mark.Closed })
     if (closing == null || closing.amountMinor == 0L) return closed
     return closed.copy(rows = closed.rows + (closing.uid to closing), marks = closed.marks + (closing.uid to Mark.Closed))
-}
-
-// ---------------------------------------------------------------------------------------------
-// Entries that a comparing left over
-// ---------------------------------------------------------------------------------------------
-
-/** What the other person is waiting for an answer to. */
-fun Side.toAnswer(): List<Offer> = shown.offers.values.filter { it.open && !it.mine }
-
-/** Approve and Decline. A no to this phone's own takes the offer back. */
-internal fun Side.answer(yes: Set<String>, no: Set<String>, around: Surroundings): Side {
-    val open = shown.offers.filterValues { it.open }
-    val (approved, declined) = open.values.filter { !it.mine && it.id in yes }.map { it.id } to open.keys.filter { it in no && it !in yes }
-    // Never sent, so nobody has to hear that it isn't offered after all.
-    val quiet = outbox.filter { out -> out.number == 0L && !out.taken && (out.op as? Op.Change)?.let { it.what == What.Offer && it.id in declined } == true }
-    var side = quiet.fold(this) { s, out -> s.without(out).copy(marks = s.marks + listOf(out.own.rows.values.single().uid).filter { it in s.rows }.associateWith { Mark.Kept }) }
-    side = side.makingRoom(approved, around)
-    approved.chunked(MAX_IDS).forEach { ids ->
-        // Where both had the entry with two amounts, theirs takes the place of this phone's row.
-        val replaced = ids.mapNotNull { id -> side.rows[side.agreed.offers[id]?.row?.uid]?.let { id to it } }.toMap()
-        side = side.changing { send(Op.Answer(yes = ids), around, urgent = true, own = Own(rows = replaced)) }
-    }
-    (declined - quiet.map { (it.op as Op.Change).id }.toSet()).chunked(MAX_IDS).forEach { ids ->
-        side = side.changing { send(Op.Answer(no = ids), around, urgent = true) }
-    }
-    return side
-}
-
-/**
- * The name an offered entry would get here can stand for something else by now: another entry both have,
- * or part of what a Settle up closed, which comes to zero only as it is.
- */
-private fun Side.makingRoom(ids: List<String>, around: Surroundings): Side {
-    val taken = ids.mapNotNull { agreed.offers[it] }.filter { (_, _, _, row) ->
-        if (row.uid in rows) row.uid in shown.rows || isClosed(row.uid) else row.uid in everClosed
-    }
-    if (taken.isEmpty()) return this
-    return copy(agreed = agreed.copy(offers = agreed.offers + taken.map { it.id to it.copy(row = it.row.copy(uid = around.newUid())) }))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -297,7 +234,7 @@ fun Side.replaced(rows: Map<String, Row>, cleared: Set<String>, around: Surround
     val ledger = rows - out.flatMap { listOfNotNull(it.localUid, it.closing?.uid) }.toSet()
     val entries = out + shown.entries.values.filter { it.counting != null && it.localUid in ledger }.map { entry ->
         entry.copy(
-            now = entry.version.copy(row = ledger.getValue(entry.localUid).copy(kind = entry.kind)), before = null, dispute = Dispute.None, fixed = false,
+            now = entry.version.restored(ledger.getValue(entry.localUid)), before = null, dispute = Dispute.None, fixed = false,
             closing = entry.closing?.let { if (it.amountMinor == 0L) it else ledger[it.uid] }, closes = entry.closes.filterKeys { it in ledger }
         )
     }
@@ -309,13 +246,17 @@ fun Side.replaced(rows: Map<String, Row>, cleared: Set<String>, around: Surround
     return restored.copy(rows = ledger + restored.shown.rows).lose(around, again = true)
 }
 
+/** With another amount than it had, it is older than what the other phone has, which counts then. */
+private fun Version.restored(to: Row): Version =
+    copy(row = to.copy(kind = row!!.kind), seq = if (to.amountMinor == row.amountMinor) seq else 0)
+
 /**
  * A file brought [new] entries. What was deleted comes back as an entry of its own, and what is disputed doesn't
- * come back by it. The other phone is asked about them in a comparing.
+ * come back by it. A comparing brings them to the other phone.
  */
 internal fun Side.added(new: Collection<Row>, around: Surroundings): Side {
     val known = (agreed.entries.values + shown.entries.values).flatMap { listOfNotNull(it.uid, it.localUid, it.closing?.uid) }.toSet() +
-        agreed.offers.values.map { it.row.uid } + names.keys + names.values + marks.keys + everClosed
+        names.keys + names.values + marks.keys + everClosed
     val added = new.filter { it.uid !in outside }.map { if (it.uid in known) it.copy(uid = around.newUid()) else it }
     return if (added.isEmpty()) this else copy(rows = rows + added.associateBy { it.uid }).askToCompare(around)
 }
