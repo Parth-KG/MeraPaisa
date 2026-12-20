@@ -28,13 +28,16 @@ private fun Phone.outOf(personId: Long): Out {
 
 /**
  * They had said that a move shouldn't have been deleted, and accepted it just before the two were compared.
- * Their half is gone with that, and nobody else is left to say so about the rest.
+ * Their half is gone with that, and nobody else is left to say so about the rest. What was added for both
+ * since has a turn of its own, and stays with the other half of that.
  */
 private fun Phone.goneAfter(before: Side, after: Side, were: Turns, around: Surroundings): Phone {
-    val accepted = before.shown.entries.values.filter { it.hub && it.now.row == null && it.counting != null && it.localUid !in after.rows }.map { it.turn }.toSet()
+    val accepted = before.shown.entries.values
+        .filter { it.hub && it.now.row == null && it.counting != null && (it.localUid !in after.rows || it.localUid in after.alone) }.map { it.turn }.toSet()
     if (accepted.isEmpty()) return this
-    val gone = looseHalves(were).filterKeys { it in accepted && it !in turns() }
-    return gone.values.flatten().fold(this) { phone, (person, row) -> phone.writeHere(person, row.uid, null, around) }
+    val now = turns()
+    val gone = looseHalves(were).filterKeys { it in accepted && it !in now }.values.flatten().filter { (_, row) -> row.turn() !in now }
+    return gone.fold(this) { phone, (person, row) -> phone.writeHere(person, row.uid, null, around) }
 }
 
 /**

@@ -1139,6 +1139,37 @@ class RulesTest : TalkingPhones() {
     }
 
     @Test
+    fun `a disputed delete that is accepted just as the two connect again goes whole, and leaves what was added since`() {
+        for (heard in listOf(true, false)) {
+            fun friends(written: List<Written>) = written.map { if (it.personId == 2L) it.copy(personId = 3) else it }
+            fun friend() = phones.getValue("parth").ledgers.getValue(3).keys
+            log.getValue("r").clear()
+            connect("r")
+            change("parth") { copy(ledgers = mapOf(3L to emptyMap()), aside = emptyMap()) }
+            moves(sasti = 3)
+            tap("parth") { takeBack(friends(takesBack(clock + 1)), around) }
+            talk()
+            // Rondu is never told that it was put back, because it was deleted before that could go.
+            tap("parth") { takeBack(friends(takesBack(clock + 2, -1, "p1" to "p2")), around) }
+            deletesMove(sasti = 3)
+            talk()
+            tap("rondu") { dispute(1, "t1", false, around) }
+            post("rondu", "r")
+            read("parth", "r")
+            assertEquals(setOf("m2", "t2", "p2"), friend())
+            // Whether Rondu hears that the move itself counts again as well.
+            if (heard) talk()
+            adds("parth", "p1")
+            tap("rondu") { accept(1, "t1", around) }
+            post("rondu", "r")
+            connectAgain("r")
+            assertEquals("heard: $heard", setOf("p1"), side("parth", "r").rows.keys)
+            assertEquals("heard: $heard", setOf("p2"), friend())
+            assertEquals("heard: $heard", listOf(-100L, 100L), balances("r"))
+        }
+    }
+
+    @Test
     fun `somebody disputes that a move was deleted just as the two compare, and it counts for everyone in it`() {
         connect("r")
         connect("s")
