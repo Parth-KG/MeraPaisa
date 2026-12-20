@@ -1083,6 +1083,24 @@ class RulesTest : TalkingPhones() {
     }
 
     @Test
+    fun `a Settle up deleted while a new connection takes the old one's place takes its closing line with it`() {
+        // Both balances agree as they are, so Parth's "b" and Rondu's "c" and "d" count on one phone only.
+        connect("r", mine = listOf(row("a", 500), row("b", 1_200)), theirs = listOf(row("a", -500), row("c", -700, at = later), row("d", -500, at = later)))
+        settles("rondu")
+        talk()
+        assertEquals("Parth's own 1,200 is closed by a line of his own", 1, (side("parth", "r").rows.keys - setOf("a", "b", "z")).size)
+        deletes("rondu", "z")
+        talk()
+        tap("parth") { dispute(1, "z", false, around) }
+        talk()
+        // What is disputed goes on to the new connection, Rondu's Settle up with it.
+        connectAgain("r", meanwhile = {
+            deletes("parth", "z")
+            assertEquals("the Settle up goes, and so does the line that closed with it", setOf("a", "b"), side("parth", "r").rows.keys)
+        })
+    }
+
+    @Test
     fun `a deleted move that someone who connects again disputes counts for nobody until they accept it`() {
         connect("r")
         connect("s")

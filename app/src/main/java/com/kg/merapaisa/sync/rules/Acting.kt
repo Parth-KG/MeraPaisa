@@ -174,7 +174,10 @@ internal fun Side.writeHere(uid: String, row: Row?, around: Surroundings): Side 
     // The connection is being removed or gone, so this phone's ledger is nobody else's.
     val here = cut(around)
     val apart = here.copy(agreed = here.agreed.copy(entries = here.agreed.entries.filterValues { it.localUid != uid }))
-    return apart.copy(rows = if (row == null) apart.rows - uid else apart.rows + (uid to row))
+    // A Settle up that goes takes its closing line along, as it does where both phones hear of it.
+    val closing = here.agreed.byRow(uid)?.closing?.uid?.takeIf { row == null }
+        ?: return apart.copy(rows = if (row == null) apart.rows - uid else apart.rows + (uid to row))
+    return apart.copy(rows = apart.rows - uid - closing, marks = apart.marks - closing, names = apart.names - closing)
 }
 
 /**
