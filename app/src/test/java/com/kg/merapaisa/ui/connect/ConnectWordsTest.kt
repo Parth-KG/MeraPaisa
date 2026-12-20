@@ -65,6 +65,12 @@ class ConnectWordsTest {
     }
 
     @Test
+    fun whenTheDayIsUsedUpItSaysWhenInThePhonesOwnTime() = assertEquals(
+        "Mera Paisa has passed on all it can for today, so there's no link yet. Try again after ${ConnectWords.time(nextDay(now), now)}.",
+        ConnectWords.problem(ConnectProblem.Relay(Ending.FullToday), "there's no link yet", now)
+    )
+
+    @Test
     fun everySentenceIsPlainAndEnds() {
         val problems = Ending.entries.map { ConnectProblem.Relay(it) } + NotHere.entries.map { ConnectProblem.Refused(it) } +
             ConnectProblem.TooManyToday + ConnectProblem.TooManyConnections
@@ -73,7 +79,7 @@ class ConnectWordsTest {
             BadLink.entries.map { ConnectWords.unreadable(it).second } + ConnectWords.what("Asha")
         for (words in said) {
             assertTrue(words, words.endsWith("."))
-            for (banned in listOf("\u2014", "!", "sync", "pair", "server", "invite", "Oops", "invalid")) assertFalse("$banned in: $words", words.contains(banned, ignoreCase = true))
+            for (banned in listOf("\u2014", "!", "sync", "pair", "server", "relay", "invite", "Oops", "invalid")) assertFalse("$banned in: $words", words.contains(banned, ignoreCase = true))
         }
         assertEquals("each state has words of its own", InviteState.entries.count { it.over }, InviteState.entries.filter { it.over }.map { ConnectWords.over(it, "Asha", now, now).first }.toSet().size)
     }

@@ -119,10 +119,10 @@ internal object ConnectWords {
     }
 
     /** [what] is what hasn't happened because of it. */
-    fun problem(problem: ConnectProblem, what: String): String = when (problem) {
+    fun problem(problem: ConnectProblem, what: String, now: Long = System.currentTimeMillis()): String = when (problem) {
         is ConnectProblem.Relay -> when (problem.why) {
-            Ending.FullToday -> "The relay has reached its limit for today, so $what. Try again after 5:30 am."
-            Ending.Busy -> "The relay couldn't take it just now, so $what. Try again in a minute."
+            Ending.FullToday -> "Mera Paisa has passed on all it can for today, so $what. Try again after ${time(nextDay(now), now)}."
+            Ending.Busy -> "That didn't get through just now, so $what. Try again in a minute."
             else -> "You're offline, so $what. Try again once you're online."
         }
         is ConnectProblem.Refused -> when (problem.why) {

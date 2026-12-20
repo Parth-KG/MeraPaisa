@@ -400,7 +400,7 @@ private class Standing(val person: PersonWithBalance, val phone: Phone, val endi
         return when (ending) {
             Ending.Offline -> "Goes to $name once you're online."
             Ending.Busy -> "Goes to $name in a little while."
-            Ending.FullToday -> "Goes to $name after ${ConnectWords.time(nextDay(now), now)}, when the relay takes more."
+            Ending.FullToday -> "Goes to $name after ${ConnectWords.time(nextDay(now), now)}. Mera Paisa has passed on all it can for today."
             else -> null
         }
     }
