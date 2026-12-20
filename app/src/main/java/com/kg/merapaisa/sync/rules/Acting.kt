@@ -167,10 +167,11 @@ internal fun Side.changeHere(uid: String, change: (Row) -> Row): Side = changing
     copy(
         agreed = agreed.entries[uid]?.let { entry ->
             val now = entry.now.copy(row = entry.now.row?.let(change))
+            val before = entry.before?.let { it.copy(row = it.row?.let(change)) }
             agreed.copy(entries = agreed.entries + (uid to entry.copy(
-                now = now, before = entry.before?.let { it.copy(row = it.row?.let(change)) },
-                // A half whose other half is gone stands for itself from here on.
-                turn = if (now.row?.moveId?.isEmpty() == true) "" else entry.turn
+                now = now, before = before,
+                // A half whose other half is gone stands for itself from here on, also where the delete of it is being taken back.
+                turn = if ((now.row ?: before?.row)?.moveId?.isEmpty() == true) "" else entry.turn
             )))
             // Approved here a moment ago, and the relay hasn't numbered that.
         } ?: agreed.copy(offers = agreed.offers.mapValues { (_, offer) -> if (offer.uid == uid && !offer.mine) offer.copy(row = change(offer.row)) else offer }),

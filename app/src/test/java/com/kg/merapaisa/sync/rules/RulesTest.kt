@@ -1040,6 +1040,35 @@ class RulesTest : TalkingPhones() {
     }
 
     @Test
+    fun `halves let go of right after a delete was taken back are ordinary entries`() {
+        connect("r")
+        change("parth") { copy(ledgers = mapOf(3L to emptyMap())) }
+        fun friend() = phones.getValue("parth").ledgers.getValue(3)
+        moves(sasti = 3)
+        tap("parth") { takeBack(takesBack(clock + 1).map { if (it.personId == 2L) it.copy(personId = 3) else it }, around) }
+        records("parth", row("x", 40, at = clock + 5))
+        talk()
+        deletesMove(sasti = 3)
+        talk()
+        tap("rondu") { dispute(1, "t1", false, around) }
+        talk()
+        assertEquals(setOf("m2", "t2"), friend().keys)
+        // Parth takes the delete back. Before the relay has that, the ledger finds half of the move gone.
+        tap("parth") { withdraw(1, "t1", around) }
+        change("parth") { copy(ledgers = mapOf(3L to friend() - "m2")) }
+        val rows = side("parth", "r").rows
+        tap("parth") {
+            reverse(1, clock + 5, listOf(Written(1, null, row("z", -40, "Reversed", at = clock + 6))) +
+                listOf("m1", "t1").map { Written(1, rows.getValue(it), rows.getValue(it).copy(moveId = "")) }, around)
+        }
+        deletes("parth", "t1")
+        assertEquals("nothing of the friend's changes", setOf("t2"), friend().keys)
+        talk()
+        assertEquals(setOf("t2"), friend().keys)
+        assertEquals(listOf(-100L, 100L), balances("r"))
+    }
+
+    @Test
     fun `a turn they approved later than the move goes by itself from then on`() {
         // Parth moved it and took that back before the two connected, with someone who isn't connected.
         val friends = listOf(half("m2", 100, "Moved from Rondu"), half("t2", -100, "Move from Rondu taken back", clock + 1))
