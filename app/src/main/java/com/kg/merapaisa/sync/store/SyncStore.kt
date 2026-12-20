@@ -107,7 +107,7 @@ class SyncStore(private val db: AppDatabase) : Book {
         return Phone(
             sides = sides,
             ledgers = ledgersOf(transactions.values.flatten(), channels.mapNotNull { it.personId }.toSet()),
-            aside = dao.aside().associate { it.turn to Aside(it.personId, readRow(it.row)!!) }
+            aside = dao.aside().associate { it.uid to Aside(it.personId, readRow(it.row)!!, it.turn) }
         )
     }
 
@@ -125,9 +125,16 @@ class SyncStore(private val db: AppDatabase) : Book {
         ledger.save(before, after)
         for ((id, side) in after.sides) save(before.sides.getValue(id), side)
         (before.aside.keys - after.aside.keys).forEach { dao.deleteAside(it) }
-        after.aside.filter { (turn, half) -> before.aside[turn] != half }
-            .map { (turn, half) -> AsideRow(turn, half.personId, writeRow(half.row)) }
+        after.aside.filter { (uid, half) -> before.aside[uid] != half }
+            .map { (uid, half) -> AsideRow(uid, half.personId, half.turn, writeRow(half.row)) }
             .ifSome { dao.putAside(it) }
+    }
+
+    override suspend fun forgetFinished() {
+        val told = dao.channels().filter { it.stage == Stage.Left.name && it.wrappedKey.isEmpty() }
+        if (told.isEmpty()) return
+        val phone = load()
+        told.filter { phone.sides.getValue(it.channelId).finished }.forEach { dao.deleteChannel(it.channelId) }
     }
 
     private suspend fun save(old: Side, new: Side) {

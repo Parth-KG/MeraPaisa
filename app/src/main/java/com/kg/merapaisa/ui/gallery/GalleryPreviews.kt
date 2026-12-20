@@ -1,6 +1,7 @@
 package com.kg.merapaisa.ui.gallery
 
 import androidx.compose.runtime.remember
+import com.kg.merapaisa.ui.connect.ConnectWords
 import com.kg.merapaisa.ui.dialogs.TakeBackChoice
 import com.kg.merapaisa.ui.dialogs.ReverseQuestion
 import com.kg.merapaisa.ui.dialogs.MoveWords
@@ -522,6 +523,9 @@ fun HistoryDisputedMoveCase() = SharedHistoryCase(SharedFixtures.move)
 @Composable
 fun HistoryDisputedEndedCase() = SharedHistoryCase(SharedFixtures.ended)
 
+@Composable
+fun HistoryConnectionCutCase() = SharedHistoryCase(SharedFixtures.cut)
+
 /** People with something to settle, the longest name among them. */
 @Composable
 fun PeopleDisputedCase() = PeopleRows(Fixtures.mixedPeople, mapOf(1L to "1 disputed", 3L to "2 disputed, 3 to go through", 6L to "1 to go through"))
@@ -647,7 +651,8 @@ fun BackupDoneCase() = Backup(Fixtures.backupDone)
 @Composable
 private fun Connect(step: ConnectStep, entries: Int = 14, asksName: Boolean = false, problem: ConnectProblem? = null) = ConnectSheet(
     state = ConnectSheetState(1, "Asha", entries, if (asksName) "" else "Parth", asksName, step, problem = problem),
-    onYourName = {}, onMake = {}, onSendAgain = {}, onStopShowing = {}, onAnswer = {}, onStopWaiting = {}, onReadOver = {}, onReview = {}, onClose = {}
+    onYourName = {}, onMake = {}, onSendAgain = {}, onStopShowing = {}, onAnswer = {}, onStopWaiting = {}, onReadOver = {}, onReview = {},
+    onCompare = {}, onAgain = {}, onRemove = {}, onClose = {}
 )
 
 @Composable
@@ -675,6 +680,10 @@ fun ConnectPasteCase() = OpenLink(OpeningState.Pasting())
 /** Someone found by name, who is told what they will get. */
 @Composable
 fun ConnectJoiningCase() = OpenLink(OpeningState.Choosing(Fixtures.pairLink, personId = 2, entryCount = 14, yourName = "Asha"))
+
+/** They are connected already, so this has to be another phone of theirs. */
+@Composable
+fun ConnectJoiningAgainCase() = OpenLink(OpeningState.Choosing(Fixtures.pairLink, personId = 2, entryCount = 14, yourName = "Asha", again = true))
 
 /** Nobody by that name in the link's currency, though there is one in another, and your own name not yet given. */
 @Composable
@@ -800,6 +809,7 @@ val GalleryCases: List<Pair<String, @Composable () -> Unit>> = listOf(
     "history-shared" to { HistorySharedCase() },
     "history-disputed-move" to { HistoryDisputedMoveCase() },
     "history-disputed-ended" to { HistoryDisputedEndedCase() },
+    "history-connection-cut" to { HistoryConnectionCutCase() },
     "settings" to { SettingsCase() },
     "settings-upi" to { SettingsUpiCase() },
     "backup-menu" to { BackupMenuCase() },
@@ -811,6 +821,7 @@ val GalleryCases: List<Pair<String, @Composable () -> Unit>> = listOf(
     "first-connection-nothing-left" to { FirstConnectionNothingLeftCase() },
     "connect-paste" to { ConnectPasteCase() },
     "connect-joining" to { ConnectJoiningCase() },
+    "connect-joining-again" to { ConnectJoiningAgainCase() },
     "connect-joining-new" to { ConnectJoiningNewCase() },
     "connect-damaged" to { ConnectDamagedCase() },
     "import-paste" to { ImportPasteCase() },
@@ -955,6 +966,17 @@ val GalleryWindowCases: List<Pair<String, @Composable () -> Unit>> = listOf(
     "sheet-connected" to { Connect(ConnectStep.Connected(matched = 12, toAnswer = 3, asked = 2)) },
     "sheet-connected-comparing" to { Connect(ConnectStep.Connected(comparing = true)) },
     "sheet-connected-nothing-left" to { Connect(ConnectStep.Connected(matched = 12)) },
+    "sheet-connection" to { Connect(Fixtures.connection) },
+    "sheet-connection-comparing" to { Connect(ConnectStep.Connected(comparing = true, steady = true)) },
+    "sheet-connect-again" to { Connect(ConnectStep.Again) },
+    "sheet-connect-asked-again" to { Connect(ConnectStep.Asked("", "Asha K", again = true)) },
+    "sheet-connection-leaving" to { Connect(ConnectStep.Leaving) },
+    "dialog-remove-connection" to {
+        DecisionDialog(
+            title = "Remove the connection with Asha?", body = ConnectWords.removing("Asha", disputed = 2),
+            confirmLabel = "Remove connection", dismissLabel = "Stay connected", destructive = true, onConfirm = {}, onDismiss = {}
+        )
+    },
     "sheet-refused" to { RefusedSheet(Refusal.OffersWait, "Asha", onClose = {}) },
     "sheet-move-debt" to {
         MoveDebtDialog(

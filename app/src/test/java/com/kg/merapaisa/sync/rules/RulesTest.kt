@@ -870,6 +870,123 @@ class RulesTest : TalkingPhones() {
     }
 
     @Test
+    fun `a turn of a move that nobody else has goes with the one before it`() {
+        val move = half("m1", -100, "Moved to Sasti")
+        val back = half("t1", 100, "Move to Sasti taken back", clock + 1)
+        val friends = listOf(half("m2", 100, "Moved from Rondu"), half("t2", -100, "Move from Rondu taken back", clock + 1)).associateBy { it.uid }
+        for (then in listOf("accepts", "withdraws", "deletes", "deletes the last")) with(RulesTest()) {
+            connect("r", mine = listOf(move, back), theirs = listOf(row("m1", 100)))
+            change("parth") { copy(ledgers = mapOf(3L to friends)) }
+            no("rondu", offerTo("rondu").id)
+            talk()
+            fun parths() = side("parth", "r").rows.keys + phones.getValue("parth").ledgers.getValue(3).keys
+            val all = setOf("m1", "t1", "m2", "t2")
+            when (then) {
+                "deletes" -> {
+                    deletesMove(sasti = 3)
+                    talk()
+                    assertEquals(emptySet<String>(), parths())
+                    tap("rondu") { dispute(1, "m1", false, around) }
+                    talk()
+                    assertEquals("with what went along with it", all, parths())
+                }
+                "deletes the last" -> {
+                    tap("parth") { delete(listOf(Written(1, back, null), Written(3, friends["t2"], null)), around) }
+                    assertEquals("nobody else knew of it", emptyMap<String, Aside>(), phones.getValue("parth").aside)
+                    assertEquals(setOf("m1", "m2"), parths())
+                }
+                else -> {
+                    tap("rondu") { dispute(1, "m1", true, around) }
+                    talk()
+                    assertEquals("what undoes it doesn't count without it", emptySet<String>(), parths())
+                    if (then == "accepts") tap("rondu") { accept(1, "m1", around) } else tap("parth") { withdraw(1, "m1", around) }
+                    talk()
+                    assertEquals(if (then == "accepts") all else emptySet(), parths())
+                }
+            }
+            assertTrue(phones.getValue("parth").aside.isEmpty())
+        }
+    }
+
+    @Test
+    fun `half of a disputed move that they still have isn't asked about as something new`() {
+        connect("r")
+        connect("s")
+        moves()
+        talk()
+        connectAgain("s") {
+            tap("rondu") { dispute(1, "m1", true, around) }
+            post("rondu", "r")
+            read("parth", "r")
+            assertEquals(setOf("m2"), phones.getValue("parth").aside.keys)
+        }
+        assertEquals(listOf(0L, 0L, 0L, 0L), everyone())
+        assertTrue(side("parth", "s").toAnswer().isEmpty() && side("sasti", "s").toAnswer().isEmpty())
+        assertTrue(entry("parth", "m2", "s")!!.hub && entry("sasti", "m2", "s")!!.open)
+        tap("rondu") { accept(1, "m1", around) }
+        talk()
+        assertEquals(listOf(-100L, 100L, 100L, -100L), everyone())
+        assertTrue(phones.getValue("parth").aside.isEmpty())
+    }
+
+    @Test
+    fun `a deleted move that someone who connects again disputes counts for nobody until they accept it`() {
+        connect("r")
+        connect("s")
+        moves()
+        talk()
+        tap("sasti") { dispute(1, "m2", true, around) }
+        connectAgain("s") { deletesMove() }
+        assertEquals(listOf(0L, 0L, 0L, 0L), everyone())
+        tap("rondu") { dispute(1, "m1", false, around) }
+        talk()
+        assertEquals("Rondu wants it back, and Sasti still disputes it", listOf(0L, 0L, 0L, 0L), everyone())
+        tap("sasti") { accept(1, "m2", around) }
+        talk()
+        assertEquals(listOf(-100L, 100L, 100L, -100L), everyone())
+        assertTrue(phones.getValue("parth").aside.isEmpty())
+    }
+
+    @Test
+    fun `somebody disputes that a move was deleted just as the two compare, and it counts for everyone in it`() {
+        connect("r")
+        connect("s")
+        moves()
+        tap("parth") { takeBack(takesBack(clock + 1), around) }
+        talk()
+        deletesMove()
+        talk()
+        change("sasti", "s") { askToCompare(around) }
+        post("sasti", "s")
+        tap("sasti") { dispute(1, "t2", false, around) }
+        talk()
+        assertEquals(listOf(100L, -100L, -100L, 100L), everyone())
+        assertTrue(entry("parth", "t2", "s")!!.hub)
+        // What nobody has said anything of stays deleted, and the one who compares isn't asked about it.
+        assertTrue(entry("parth", "m2", "s") == null && side("parth", "s").toAnswer().isEmpty() && side("sasti", "s").toAnswer().isEmpty())
+    }
+
+    @Test
+    fun `a dispute that crosses with the delete of a move does nothing, with a comparing in between too`() {
+        connect("r")
+        connect("s")
+        moves()
+        talk()
+        change("parth", "s") { askToCompare(around) }
+        post("parth", "s")
+        deletesMove()
+        post("parth", "r")
+        read("rondu", "r")
+        tap("rondu") { dispute(1, "m1", false, around) }
+        post("rondu", "r")
+        read("parth", "r")
+        tap("sasti") { dispute(1, "m2", true, around) }
+        talk()
+        assertEquals("Rondu had it back by then", listOf(-100L, 100L, 100L, -100L), everyone())
+        assertEquals(listOf(What.Dispute to "m2"), side("sasti", "s").undone.map { it.what to it.uid })
+    }
+
+    @Test
     fun `half of a move that comes back while the two compare stays here, and can be offered`() {
         connect("r")
         change("parth") { copy(ledgers = mapOf(2L to emptyMap())) }

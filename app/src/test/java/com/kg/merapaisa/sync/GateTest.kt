@@ -32,6 +32,7 @@ class NobodyConnectedTest {
         override suspend fun hasAnyone(): Boolean = false.also { asked++ }
         override suspend fun load(): Phone = error("there is nobody to load")
         override suspend fun save(before: Phone, after: Phone) = error("there is nobody to save")
+        override suspend fun forgetFinished() = error("there is nobody to forget")
     }
 
     private class Ledger(val rows: MemoryLedger, val people: PersonRepository, val groups: GroupRepository)

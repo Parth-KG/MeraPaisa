@@ -37,6 +37,12 @@ sealed interface ConnectStep {
     /** Nobody has been asked yet. */
     data object Start : ConnectStep
 
+    /** They are connected, and a new QR or link is for another phone of the same person. */
+    data object Again : ConnectStep
+
+    /** The connection is removed here, and their phone hasn't heard. */
+    data object Leaving : ConnectStep
+
     /** [link] is null for the moment it takes to read it. */
     data class Qr(val inviteId: String, val link: String?) : ConnectStep
 
@@ -44,7 +50,13 @@ sealed interface ConnectStep {
     data class Sent(val inviteId: String, val expiresAt: Long) : ConnectStep
 
     /** Somebody has opened it. [claimedName] is what they call themself. */
-    data class Asked(val inviteId: String, val claimedName: String, val byQr: Boolean = false) : ConnectStep
+    data class Asked(
+        val inviteId: String,
+        val claimedName: String,
+        val byQr: Boolean = false,
+        /** You are connected with another phone of theirs, which this one would replace. */
+        val again: Boolean = false
+    ) : ConnectStep
 
     /** You have said yes or no, and it hasn't got there. */
     data class Answered(val yes: Boolean) : ConnectStep
@@ -62,7 +74,16 @@ sealed interface ConnectStep {
         /** Theirs, for this person to answer. */
         val toAnswer: Int = 0,
         /** This person's, which they are asked about. */
-        val asked: Int = 0
+        val asked: Int = 0,
+        /** Opened from the menu, for what can be done about the connection, and not just made. */
+        val steady: Boolean = false,
+        /** Only on this phone, and nobody is asked about them. */
+        val onlyHere: Int = 0,
+        val disputed: Int = 0,
+        /** Some of those are about a change, which comparing again lets go of. */
+        val changeDisputed: Boolean = false,
+        /** When something last came from their phone, or 0. */
+        val heardAt: Long = 0
     ) : ConnectStep
 }
 
@@ -79,6 +100,8 @@ sealed interface OpeningState {
         val newName: String? = null,
         /** How many entries you have with whoever is chosen. */
         val entryCount: Int = 0,
+        /** You are connected with another phone of theirs, which this one would replace. */
+        val again: Boolean = false,
         val yourName: String = "",
         val asksName: Boolean = false,
         val busy: Boolean = false,

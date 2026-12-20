@@ -45,6 +45,11 @@ import com.kg.merapaisa.ui.connect.OfferLine
 object Fixtures {
 
     /** A link as long as real ones are, which decides how dense its QR is. */
+    /** A connection that has been there for a while. */
+    val connection = com.kg.merapaisa.ui.connect.ConnectStep.Connected(
+        matched = 14, steady = true, onlyHere = 2, disputed = 1, heardAt = System.currentTimeMillis() - 26 * 60 * 60_000L
+    )
+
     val pairLink = com.kg.merapaisa.sync.pairing.PairLink(
         inviteId = "AAECAwQFBgcICQoLDA0ODw", secret = "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
         signingKey = "gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp8", agreementKey = "wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8",

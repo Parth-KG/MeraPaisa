@@ -56,9 +56,45 @@ internal object ConnectWords {
         return Math.round((day(to) - day(from)) / (24 * 60 * 60 * 1000.0)).toInt()
     }
 
+    /** For a person who is connected already, and has another phone by now. */
+    fun again(name: String) = "For when $name has a new phone, or has installed Mera Paisa again. They open a new QR or link on it. " +
+        "The connection you have now ends once you've said yes to the new one, and the two phones compare your entries again."
+
+    /** Their link came from another phone than the one you're connected with. */
+    fun otherPhone(name: String) = "You're connected with $name on another phone. If theirs changed, connect again to carry on. " +
+        "The connection with the other phone ends then."
+
+    /** The same, on the phone that made the link. */
+    fun replaces(name: String) = "The connection you have with $name's other phone ends when you connect with this one."
+
+    fun removing(name: String, disputed: Int): String = listOfNotNull(
+        "Nothing new reaches either phone after this. You both keep your ledgers as they are.",
+        when (disputed) {
+            0 -> null
+            1 -> "The disputed entry stays marked, for each of you to count or delete."
+            else -> "The $disputed disputed entries stay marked, for each of you to count or delete."
+        },
+        "$name is told. To connect again you'll need a new QR or link."
+    ).joinToString(" ")
+
+    fun comparesAgain(changeDisputed: Boolean) = "If your balances don't agree, this goes through every entry on both phones." +
+        if (changeDisputed) " Where a change is disputed, what counts now stays." else ""
+
     /** What has come of connecting so far, on both phones. */
-    fun connected(name: String, step: ConnectStep.Connected): String = if (step.comparing)
+    fun connected(name: String, step: ConnectStep.Connected, now: Long = System.currentTimeMillis()): String = if (step.comparing)
         "The two phones are comparing what each of you has. That carries on by itself, as soon as both are online."
+    else if (step.steady) listOfNotNull(
+        when (step.matched) {
+            0 -> "The two of you have no entries together yet."
+            1 -> "You both have the same entry."
+            else -> "You both have the same ${step.matched} entries."
+        },
+        when (step.disputed) { 0 -> null; 1 -> "1 is disputed."; else -> "${step.disputed} are disputed." },
+        if (step.toAnswer > 0) "${ReviewWords.theyHave(name, step.toAnswer)}." else null,
+        if (step.asked > 0) "${ReviewWords.youHave(name, step.asked)}, and $name is asked about ${if (step.asked == 1) "it" else "them"}." else null,
+        when (step.onlyHere) { 0 -> null; 1 -> "1 counts only on your phone."; else -> "${step.onlyHere} count only on your phone." },
+        if (step.heardAt > 0) "Last heard from $name's phone at ${time(step.heardAt, now)}." else null
+    ).joinToString(" ")
     else listOfNotNull(
         ReviewWords.matched(step.matched),
         if (step.toAnswer > 0) "${ReviewWords.theyHave(name, step.toAnswer)}." else null,
@@ -92,7 +128,7 @@ internal object ConnectWords {
             NotHere.Own -> "You made this link. It's for the other person to open."
             NotHere.SamePhone -> "You're connected with this phone already, under another name in your ledger."
             NotHere.AnswerFirst -> "They opened a link of yours too, and it waits for your answer. Answer that one first."
-            NotHere.PersonConnected -> "You're connected with this person already. Choose someone else."
+            NotHere.PersonConnected -> "You've been connected with this person meanwhile. Open the link again if it's for another phone of theirs."
             NotHere.PersonGone -> "This person isn't in your ledger any more. Choose someone else."
             NotHere.OtherCurrency -> "You keep this person in another currency. Choose someone else."
         }
@@ -113,6 +149,6 @@ internal object ConnectWords {
             "It was made by a newer version of Mera Paisa. Check for updates in Settings, then open the link again."
         BadLink.Own -> "This is your own link" to "You made it, so it's for the other person to open. Send it to them."
         BadLink.SamePhone -> "You're connected already" to
-            "This link is from a phone you're connected with. To start again with them, remove that connection first."
+            "This link is from a phone you're connected with. If it's for someone else, they have to send theirs. To start again with the same person, remove the connection first."
     }
 }

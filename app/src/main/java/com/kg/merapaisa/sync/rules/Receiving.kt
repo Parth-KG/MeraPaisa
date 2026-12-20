@@ -20,6 +20,12 @@ sealed interface Arrived {
 }
 
 /**
+ * Halves of moves that this phone has taken out of this person's ledger. [held] are those that someone else in
+ * the move disputes, and the rest were deleted.
+ */
+internal class Out(val rows: Map<String, Row> = emptyMap(), val held: Set<String> = emptySet())
+
+/**
  * Applies the message the relay numbered [seq].
  *
  * Both phones apply the same messages in the same order, their own among them, so whatever is decided
@@ -27,7 +33,7 @@ sealed interface Arrived {
  *
  * A message from a later version of the app never gets here: see [waitForUpdate].
  */
-internal fun Side.receive(seq: Long, arrived: Arrived, out: Map<String, Row>, around: Surroundings): Side {
+internal fun Side.receive(seq: Long, arrived: Arrived, out: Out, around: Surroundings): Side {
     // The answer to an older request, or a channel that waits for the app to be updated.
     if (seq <= cursor || newer) return this
     // Some are gone, because this phone was away for longer than the relay keeps them.
@@ -46,7 +52,7 @@ internal fun Side.receive(seq: Long, arrived: Arrived, out: Map<String, Row>, ar
     }
 }
 
-private fun Side.hear(message: Message?, seq: Long, out: Map<String, Row>, around: Surroundings): Side {
+private fun Side.hear(message: Message?, seq: Long, out: Out, around: Surroundings): Side {
     if (message == null) return copy(wantsCompare = true)
     // The relay could hand the same message over again under another number.
     if (message.number <= heard) return this
@@ -61,11 +67,11 @@ private fun Side.hear(message: Message?, seq: Long, out: Map<String, Row>, aroun
 }
 
 /** [sent] is the message as this phone had written it, when it is its own. It leaves the outbox with this. */
-private fun Side.apply(op: Op, seq: Long, sent: Outgoing?, out: Map<String, Row>, around: Surroundings): Side {
+private fun Side.apply(op: Op, seq: Long, sent: Outgoing?, out: Out, around: Surroundings): Side {
     val mine = sent != null
     val here = if (sent == null || sent.aboutEntries) this else copy(outbox = outbox - sent)
     return when (op) {
-        is Op.Hello, is Op.Compare -> here.startMatching(seq, around)
+        is Op.Hello, is Op.Compare -> here.startMatching(seq, out, around)
         is Op.Leave -> here.end(if (mine) Stage.Left else Stage.PeerLeft, around)
         is Op.History -> if (mine || stage != Stage.Matching || op.start != start) here else here.hearHistory(op)
         is Op.Pairs -> if (stage != Stage.Matching || op.start != start || mine != inviter || leaving) here else here.match(op, seq, out, around)
@@ -80,9 +86,9 @@ private fun Side.apply(op: Op, seq: Long, sent: Outgoing?, out: Map<String, Row>
 }
 
 /** They approved half of a move that has been taken back meanwhile. The other half is gone, so this one goes too. */
-private fun Side.withoutLate(before: Side, out: Map<String, Row>, around: Surroundings): Side {
+private fun Side.withoutLate(before: Side, out: Out, around: Surroundings): Side {
     val late = agreed.offers.values.filter { offer ->
-        offer.mine && offer.state == OfferState.Approved && before.agreed.offers[offer.id]?.open == true && offer.row.uid !in before.rows && offer.row.uid !in out
+        offer.mine && offer.state == OfferState.Approved && before.agreed.offers[offer.id]?.open == true && offer.row.uid !in before.rows && offer.row.uid !in out.rows
     }
     return if (late.isEmpty()) this else act(What.Withdraw, late.map { Line.Withdraw(it.uid) }, around)
 }

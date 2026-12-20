@@ -141,6 +141,12 @@ private fun ChooseScreen(
             Paragraph(ConnectWords.otherCurrency(elsewhere.name, normaliseCurrency(elsewhere.currency), currency))
         }
 
+        val other = persons.firstOrNull { state.again && it.id == state.personId }
+        if (other != null) item {
+            Spacer(Modifier.height(Spacing.md))
+            Paragraph(ConnectWords.otherPhone(other.name), colour = theme.textPrimary)
+        }
+
         if (state.asksName) item {
             Spacer(Modifier.height(Spacing.xl))
             YourName(state.yourName, "How you appear on their phone.", onYourName)

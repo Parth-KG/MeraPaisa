@@ -22,8 +22,10 @@ class TestTime(private val network: PretendNetwork) : Surroundings {
 }
 
 /** One whole phone: its ledger, its keys, and the engine that takes its turns with the relay. */
-class Handset(val name: String, val home: Home, val dao: SyncDao, private val network: PretendNetwork, around: Surroundings) {
-    val keys = MemoryKeys()
+class Handset(
+    val name: String, val home: Home, val dao: SyncDao, private val network: PretendNetwork, private val around: Surroundings,
+    val keys: MemoryKeys = MemoryKeys()
+) {
 
     /** How far its clock is from the relay's. */
     var clockOff = 0L
@@ -39,6 +41,14 @@ class Handset(val name: String, val home: Home, val dao: SyncDao, private val ne
         home.run { home.ledger.recordEntries(listOf(Transaction(personId = personId, amountMinor = amountMinor, note = note, timestamp = at))) }
 
     fun balance(personId: Long): Long = home.run { home.people.getBalanceNow(personId) }
+
+    fun lastShared(personId: Long): Long = home.run { home.people.getPersonNow(personId)!!.lastSharedAt }
+
+    /** The app closed and opened again: what isn't stored is forgotten. */
+    fun restarted() = Handset(name, home, dao, network, around, keys)
+
+    /** The same database on another phone, which is what Android's backup brings. The keys stay behind. */
+    fun movedTo(name: String) = Handset(name, home, dao, network, around)
 
     fun side(personId: Long): Side = home.load().sideOf(personId)!!
 

@@ -43,6 +43,8 @@ import kotlin.random.Random
  *
  * Everything follows from [seed], so a failure can be run again.
  *
+ * Two who are connected no more, or one of whom has a new phone, connect again now and then.
+ *
  * With [trouble] the relay also forgets what nobody fetched for 30 days, ledgers are replaced by old
  * backups, and people ask to compare again.
  */
@@ -78,6 +80,9 @@ class Simulator(
         val answers = ArrayList<FakeRelay.Answer>()
         val toldRelay = HashSet<String>()
         val oldLedgers = HashMap<String, Map<String, Row>>()
+
+        /** Connections that both have said yes to, and that this phone hasn't begun. */
+        val toBegin = ArrayList<() -> Unit>()
         override fun toString() = name
     }
 
@@ -91,9 +96,13 @@ class Simulator(
     private val rondu = Handset("rondu", home("rondu", around))
     private val sasti = Handset("sasti", home("sasti", around))
     private val handsets = listOf(you, rondu, sasti)
-    private val others = mapOf(WITH_RONDU to rondu, WITH_SASTI to sasti)
+    /** Who is at the other end, by connection. */
+    private val ends = HashMap(mapOf(WITH_RONDU to rondu, WITH_SASTI to sasti))
 
-    private fun other(h: Handset, channel: String) = if (h === you) others.getValue(channel) else you
+    /** The same without those that a newer one has taken the place of. */
+    private val others = LinkedHashMap(ends)
+
+    private fun other(h: Handset, channel: String) = if (h === you) ends.getValue(channel) else you
 
     // ---------------------------------------------------------------------------------------------
     // What people did, written down apart from the rules
@@ -168,7 +177,7 @@ class Simulator(
         val now = after.ledger(person)
         val parts = (was.keys - now.keys).map { "-$it" } + (now.keys - was.keys).map { "+$it" } + was.keys.filter { it in now && now[it] != was[it] }.map { "~$it" }
         if (parts.isEmpty()) "" else " {$person: ${parts.joinToString(" ")}}"
-    } + (before.aside.keys - after.aside.keys).joinToString("") { " {aside -$it}" } + (after.aside.keys - before.aside.keys).joinToString("") { " {aside +$it ${after.aside[it]?.row?.uid}}" }
+    } + (before.aside.keys - after.aside.keys).joinToString("") { " {aside -$it}" } + (after.aside.keys - before.aside.keys).joinToString("") { " {aside +$it ${after.aside[it]?.turn}}" }
 
     private fun Phone.ledger(person: Long): Map<String, Row> = sideOf(person)?.rows ?: ledgers[person].orEmpty()
 
@@ -187,7 +196,7 @@ class Simulator(
             opens + entries.flatMap { listOfNotNull(it.localUid, it.closing?.uid) } +
                 offers.map { it.row.uid } +
                 people.flatMap { ledger(it).values }.filter { it.moveId in moves }.map { it.uid } +
-                aside.filterKeys { moveOf(it) in moves }.values.map { it.row.uid } +
+                aside.values.map { it.row }.filter { it.moveId in moves }.map { it.uid } +
                 sides.values.flatMap { s -> s.shown.entries.values.filter { it.turn.isNotEmpty() && moveOf(it.turn) in moves }.map { it.localUid } }
         }.toSet()
     }
@@ -212,12 +221,14 @@ class Simulator(
 
     private fun checkStep(h: Handset, before: Phone, after: Phone) {
         for ((channel, new) in after.sides) {
-            val old = before.sides.getValue(channel)
-            if (new.stage == Stage.Lost && old.stage != Stage.Lost) lost += channel
+            val old = before.sides[channel]
+            if (new.stage == Stage.Lost && old?.stage != Stage.Lost) lost += channel
             h.told += new.undone.map { it.id }
             checkSide(h, channel, new)
+            val still = old != null && old.stage == Stage.Active && new.stage == Stage.Active && new.connected && new.cursor == old.cursor
+            if (still && looks(h, new) != looks(h, old!!)) fail("$h changed what both have on $channel without a message")
             // Once the connection is being removed, whatever is done here is for this ledger alone.
-            if (new.stage == Stage.Active && new.connected && new.cursor != old.cursor) compareWithOther(h, channel, new)
+            if (new.stage == Stage.Active && new.connected && new.cursor != old?.cursor) compareWithOther(h, channel, new)
         }
         checkTurns(h, after)
     }
@@ -301,7 +312,7 @@ class Simulator(
                 you.name, other(you, channel).name, mine.looks, side.agreed.entries.values.filter { it.kind == Kind.Move }.map { it.uid }.toSet(),
                 open.associate { it.id to (it.uid to if (h === you) it.row.amountMinor else -it.row.amountMinor) },
                 open.associate { it.id to if (it.mine) h.name else other(h, channel).name }
-            ).also { r -> r.movesOffered += open.filter { it.row.kind == Kind.Move }.map { it.uid } }
+            ).also { r -> r.movesOffered += open.filter { it.row.kind == Kind.Move }.map { it.id } }
             return
         }
         val (from, read) = reference[channel] ?: return
@@ -325,7 +336,7 @@ class Simulator(
             if (side.personId < 0 || side.personId !in you.home.run { you.home.groups.memberIdsNow(GROUP) }) continue
             val now = side.payments()
             now.filterKeys { it !in paidByHand }.forEach { (uid, e) -> if (e.second !in paid) fail("the group isn't paid for $uid, ${e.first}") }
-            before.sides.getValue(channel).payments().filterKeys { it !in now && it !in side.rows }.values
+            before.sideOf(side.personId)?.payments().orEmpty().filterKeys { it !in now && it !in side.rows }.values
                 .filter { it.first.dispute == Dispute.Entry && it.second in paid }
                 .forEach { fail("the group is still paid for ${it.first}, which was taken back") }
         }
@@ -382,6 +393,7 @@ class Simulator(
     private fun take(h: Handset, answer: FakeRelay.Answer, diesAfter: Int = Int.MAX_VALUE) {
         var left = diesAfter
         for ((channel, got) in answer.channels) {
+            if (channel !in h.phone.sides) continue
             for (envelope in got.envelopes) {
                 if (left-- == 0) return
                 if (envelope.seq > h.phone.sides.getValue(channel).cursor + 1) lost += channel
@@ -397,7 +409,7 @@ class Simulator(
                 change(h, "has caught up on $channel") { it.caughtUp(channel, got.last, got.closed, around) }
             }
         }
-        for (channel in answer.gone) {
+        for (channel in answer.gone.filter { it in h.phone.sides }) {
             // Away for so long that the relay gave up on the last of it.
             if ((log[channel]?.keys?.max() ?: 0) > h.phone.sides.getValue(channel).cursor) lost += channel
             change(h, "hears that $channel is gone") { it.caughtUp(channel, 0, closed = true, around) }
@@ -430,20 +442,21 @@ class Simulator(
         return { before, after -> about(channel) { named + pending }(before, after) + gone }
     }
 
-    private fun tellRelay(h: Handset) {
-        h.phone.sides.values.filter { it.ended && it.channelId !in h.toldRelay }.forEach { side ->
-            try {
-                relay.leave(h.name, side.channelId)
-            } catch (e: Refused) {
-                // It forgets a phone that has left every connection, so there is nothing to tell it then.
-                if (e.error != "not_connected" && e.error != "unknown_device") fail("$h: the relay said $e")
-            }
-            h.toldRelay += side.channelId
+    private fun tellRelay(h: Handset) = h.phone.sides.values.filter { it.ended }.forEach { leaves(h, it.channelId) }
+
+    private fun leaves(h: Handset, channel: String) {
+        if (!h.toldRelay.add(channel)) return
+        try {
+            relay.leave(h.name, channel)
+        } catch (e: Refused) {
+            // It forgets a phone that has left every connection, so there is nothing to tell it then.
+            if (e.error != "not_connected" && e.error != "unknown_device") fail("$h: the relay said $e")
         }
     }
 
     private fun network(h: Handset) {
         if (!h.online) return
+        if (h.toBegin.isNotEmpty() && random.nextInt(3) == 0) return h.toBegin.removeAt(0)()
         when (random.nextInt(4)) {
             0 -> h.phone.sides.keys.random(random).let { post(h, it, 1 + random.nextInt(4)) }
             1 -> fetch(h)
@@ -586,10 +599,10 @@ class Simulator(
             22 -> sameOne(h, side)
             in 23..26 -> dispute(h, side)
             in 27..30 -> settleDispute(h, side)
-            31 -> if (random.nextInt(25) == 0) leave(h, side)
+            31 -> if (random.nextInt(12) == 0) leave(h, side)
             32 -> if (h === you) moveFromGroup()
             33 -> if (h === you) undoFromGroup()
-            34 -> afterwards(h)
+            34 -> if (random.nextBoolean()) afterwards(h) else connectAgain(h)
             35 -> if (random.nextInt(4) == 0) change(h, "compares $channel again") { it.with(channel, it.sides.getValue(channel).askToCompare(around)) }
             36 -> if (random.nextInt(8) == 0) {
                 relay.now += 31 * DAY
@@ -654,8 +667,9 @@ class Simulator(
         write(h, "deletes ${person.name}", { _, _ -> gone + theirs }) { ledger.deletePerson(person) }
         // Whatever they disputed, the other half of a move with them counts as it did without a connection.
         val turns = side.shown.entries.values.filter { it.hub && it.now.row != null }.map { it.turn }
-        before.aside.filter { (turn, half) -> turn in turns && half.personId != person.id }.forEach { (_, half) ->
-            if (h.phone.ledger(half.personId)[half.row.uid] == null) fail("$h deleted ${person.name}, and $half is gone")
+        before.aside.values.filter { it.turn in turns && it.personId != person.id }.forEach { half ->
+            val disputed = h.phone.sides.values.any { s -> s.shown.entries.values.any { it.hub && it.open && moveOf(it.turn) == half.row.moveId } }
+            if (h.phone.ledger(half.personId)[half.row.uid] == null && !(disputed && half.row.uid in h.phone.aside)) fail("$h deleted ${person.name}, and $half is gone")
         }
         count("deleted a person")
     }
@@ -794,6 +808,47 @@ class Simulator(
         side(them, YOU, theirRows, theirCleared)
     }
 
+    /**
+     * A new QR or link between two who were connected, or who are and one of them has another phone now. Each
+     * phone begins when it hears the yes, and until then goes on with the old one.
+     */
+    private fun connectAgain(h: Handset) {
+        val side = h.phone.sides.values.filter { it.personId > 0 && it.channelId in others && (it.ended || random.nextInt(6) == 0) }.randomOrNull(random) ?: return
+        val old = side.channelId
+        val them = others.getValue(old)
+        val theirs = if (them === rondu) RONDU else SASTI
+        val both = listOf(you to theirs, them to YOU)
+        if (both.any { (phone, person) -> phone.toBegin.isNotEmpty() || phone.phone.sideOf(person) == null }) return
+        val channel = "$old again"
+        val maker = both.random(random).first
+        val joiner = if (maker === you) them else you
+        fun asks(who: Handset, what: () -> Unit) = try { what() } catch (e: Refused) {
+            if (e.error != "unknown_device") fail("$who: the relay said $e")
+            relay.register(who.name)
+            what()
+        }
+        asks(maker) { relay.invite(maker.name, "invite $channel", 600) }
+        asks(joiner) { relay.join(joiner.name, "invite $channel", channel, "key") }
+        asks(maker) { relay.accept(maker.name, "invite $channel") }
+        story += "$maker and $joiner connect again as $channel"
+        count(if (side.ended) "connected again" else "connected another phone")
+        ends[channel] = them
+        others[channel] = them
+        both.forEach { (phone, person) -> phone.toBegin += { begin(phone, channel, person, inviter = phone === maker) } }
+    }
+
+    private fun begin(h: Handset, channel: String, person: Long, inviter: Boolean) {
+        val last = h.phone.sideOf(person)
+        // Deleted while the yes was on its way, so the relay tells the other phone.
+        if (last == null) return leaves(h, channel)
+        // What an old backup or a message that never came did to a move isn't put right by connecting again.
+        if (last.channelId in lost) h.turns.entries.removeAll { (_, people) -> person in people }
+        leaves(h, last.channelId)
+        write(h, "begins $channel", { _, _ -> emptySet() }) { connectAgain(channel, person, inviter) { it.greet(h.name, "INR", around) } }
+        h.oldLedgers[channel] = h.phone.sides.getValue(channel).rows
+        others -= last.channelId
+    }
+
     private fun people(h: Handset, names: Map<Long, String>) = h.home.run {
         names.forEach { (id, name) -> h.home.people.insertPerson(Person(id = id, name = name, isSelf = id == SELF)) }
     }
@@ -879,6 +934,7 @@ class Simulator(
         repeat(200) {
             val before = handsets.map { it.phone }
             for (h in handsets) {
+                while (h.toBegin.isNotEmpty()) h.toBegin.removeAt(0)()
                 h.phone.sides.keys.filter { it !in h.toldRelay }.forEach { post(h, it, 32) }
                 h.answers.toList().forEach { take(h, it) }
                 h.answers.clear()
@@ -895,9 +951,10 @@ class Simulator(
 
     private fun checkEnd(settled: Boolean) {
         for ((channel, them) in others) {
-            val mine = you.phone.sides.getValue(channel)
-            val theirs = them.phone.sides.getValue(channel)
+            val mine = you.phone.sides[channel]
+            val theirs = them.phone.sides[channel]
             for ((h, side) in listOf(you to mine, them to theirs)) {
+                if (side == null) continue
                 if (side.outbox.isNotEmpty()) fail("$h still has something to send on $channel: ${side.outbox}")
                 if (settled && side.personId > 0 && side.agreed.entries.values.any { it.open }) fail("$h has something disputed left on $channel")
                 if (side.ended) continue
@@ -908,8 +965,10 @@ class Simulator(
                 val untold = void.filter { it.first == channel && it.second == h.name }.map { it.third } - h.told
                 if (untold.isNotEmpty() && channel !in lost) fail("$h was never told that $untold came to nothing")
             }
-            if (mine.ended != theirs.ended) fail("$channel ended for one of them only")
-            if (mine.ended) continue
+            if (mine?.ended != false || theirs?.ended != false) {
+                if (mine?.ended == false || theirs?.ended == false) fail("$channel ended for one of them only")
+                continue
+            }
             val a = mine.agreed.entries.values.filter { it.counting != null }.associate { it.uid to mine.rows[it.localUid]?.amountMinor }
             val b = theirs.agreed.entries.values.filter { it.counting != null }.associate { it.uid to theirs.rows[it.localUid]?.amountMinor?.unaryMinus() }
             if (a != b || null in a.values) fail("$channel: you count $a and $them counts $b")
@@ -919,11 +978,11 @@ class Simulator(
         for (h in handsets) {
             // Half of a move that was deleted is kept for as long as the other person can say that it shouldn't have been.
             val deleted = h.phone.sides.values.flatMap { it.agreed.entries.values }.filter { it.hub && it.now.row == null }.map { it.turn }
-            val left = h.phone.aside.keys - deleted.toSet()
-            if (settled && left.isNotEmpty()) fail("$h has half of a move still set aside: $left of ${h.phone.aside}")
+            val left = h.phone.aside.values.filter { it.turn !in deleted }
+            if (settled && left.isNotEmpty()) fail("$h has half of a move still set aside: $left")
         }
         relay.cleanup()
-        val open = others.keys.count { !you.phone.sides.getValue(it).ended }
+        val open = others.keys.count { you.phone.sides[it]?.ended == false }
         val left = relay.counts
         if (left["channels"] != open || left["envelopes"] != 0) fail("the relay still keeps $left with $open connected")
     }

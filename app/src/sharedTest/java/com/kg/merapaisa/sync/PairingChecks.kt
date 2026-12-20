@@ -19,6 +19,7 @@ import com.kg.merapaisa.sync.relay.RelayRefused
 import com.kg.merapaisa.sync.rules.Dispute
 import com.kg.merapaisa.sync.rules.Stage
 import com.kg.merapaisa.sync.rules.remove
+import com.kg.merapaisa.sync.rules.toAnswer
 import com.kg.merapaisa.sync.store.InviteRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,13 +42,14 @@ abstract class PairingChecks {
     private val ashaHere by lazy { you.add("Asha") }
     private val youThere by lazy { asha.add("Parth") }
 
-    private fun Handset.makes(personId: Long, kind: InviteKind = InviteKind.Link): Invited =
-        home.run { (engine.pair { invite(it, personId, kind, name) } as Stepped.Done).value }
+    private fun Handset.makes(personId: Long, kind: InviteKind = InviteKind.Link, again: Boolean = false): Invited =
+        home.run { (engine.pair { invite(it, personId, kind, name, again) } as Stepped.Done).value }
 
-    private fun Handset.link(personId: Long, kind: InviteKind = InviteKind.Link): PairLink = (makes(personId, kind) as Invited.Ok).link
+    private fun Handset.link(personId: Long, kind: InviteKind = InviteKind.Link, again: Boolean = false): PairLink =
+        (makes(personId, kind, again) as Invited.Ok).link
 
-    private fun Handset.opens(link: PairLink, personId: Long): NotHere? =
-        home.run { (engine.pair { join(it, link, personId, name) } as Stepped.Done).value }
+    private fun Handset.opens(link: PairLink, personId: Long, again: Boolean = false): NotHere? =
+        home.run { (engine.pair { join(it, link, personId, name, again) } as Stepped.Done).value }
 
     private fun Handset.answers(yes: Boolean) {
         val asked = invites().single { it.at == InviteState.Asking }
@@ -332,7 +334,7 @@ abstract class PairingChecks {
         you.looks()
         you.answers(yes = true)
         everyoneCatchesUp(asha, you)
-        assertEquals(Stage.PeerLeft, you.side(ashaHere).stage)
+        assertEquals(Stage.Gone, you.side(ashaHere).stage)
         assertEquals(0, asha.home.load().sides.size)
         nothingIsLeft(you, asha)
     }
@@ -375,6 +377,110 @@ abstract class PairingChecks {
         assertEquals(Outcome.Done, asha.home.run { asha.home.gate.accept(youThere, auto) })
         everyoneCatchesUp(asha, you)
         assertEquals(700L to -700L, you.balance(ashaHere) to asha.balance(youThere))
+    }
+
+    /** Connected, with an entry that Asha disputes and one that hasn't been sent. */
+    private fun connectedWithSomethingOpen(): String {
+        asha.opens(you.link(ashaHere), youThere)
+        you.looks()
+        you.answers(yes = true)
+        together(you, ashaHere, asha, youThere)
+        you.records(ashaHere, 700, "Auto")
+        everyoneCatchesUp(you, asha)
+        val auto = asha.side(youThere).rows.values.single { it.note == "Auto" }.uid
+        asha.home.run { asha.home.gate.dispute(youThere, auto, whole = true) }
+        everyoneCatchesUp(asha, you)
+        you.records(ashaHere, 50, "Chai")
+        return auto
+    }
+
+    private fun carriedOn(auto: String, theirs: Handset) {
+        val here = you.side(ashaHere)
+        val there = theirs.side(youThere)
+        assertEquals("what both have counts once", 12_350L to -12_350L, here.balanceMinor to there.balanceMinor)
+        for (side in listOf(here, there)) assertEquals(Dispute.Entry, side.shown.entries.getValue(auto).dispute)
+        assertEquals(emptyList<InviteRow>(), you.invites() + theirs.invites())
+        assertEquals(Outcome.Done, theirs.home.run { theirs.home.gate.accept(youThere, auto) })
+        everyoneCatchesUp(theirs, you)
+        assertEquals(13_050L to -13_050L, you.balance(ashaHere) to theirs.balance(youThere))
+    }
+
+    @Test
+    fun anotherPhoneOfTheirsTakesThePlaceOfTheOneYouAreConnectedWith() {
+        val auto = connectedWithSomethingOpen()
+        val first = you.side(ashaHere).channelId
+        val moved = asha.movedTo("Asha")
+        assertEquals(Ending.KeysGone, moved.turn())
+        val link = moved.link(youThere)
+        assertEquals("not without saying so", NotHere.PersonConnected, you.opens(link, ashaHere))
+        assertEquals(null, you.opens(link, ashaHere, again = true))
+        assertEquals("until both have said yes the old one goes on", first, you.side(ashaHere).channelId)
+        moved.looks()
+        moved.answers(yes = true)
+        repeat(3) { you.turn(); moved.turn() }
+        assertTrue(first != you.side(ashaHere).channelId)
+        assertEquals(listOf(you.side(ashaHere).channelId), you.home.load().sides.keys.toList())
+        you.home.run { you.home.gate.approve(ashaHere, you.side(ashaHere).toAnswer().map { it.id }.toSet()) }
+        moved.home.run { moved.home.gate.approve(youThere, moved.side(youThere).toAnswer().map { it.id }.toSet()) }
+        everyoneCatchesUp(you, moved)
+        carriedOn(auto, moved)
+        // The phone she had never asks again, so the relay lets go of the old one after a month.
+        relay.now += 31 * FakeRelay.DAY
+        relay.cleanup()
+        assertEquals(1, relay.counts.getValue("channels"))
+    }
+
+    @Test
+    fun theSameFromYourOwnPhone_andTheirOldOneHearsThatItIsOver() {
+        connectedWithSomethingOpen()
+        val fresh = handset("Asha's new phone")
+        val youOnIt = fresh.add("Parth")
+        assertEquals(Invited.NotNow, you.makes(ashaHere))
+        fresh.opens(you.link(ashaHere, again = true), youOnIt)
+        you.looks()
+        assertEquals(InviteState.Asking, you.invites().single().at)
+        everyoneCatchesUp(you, asha)
+        assertEquals("the old one still goes on", 12_350L to -12_350L, you.balance(ashaHere) to asha.balance(youThere))
+        you.answers(yes = true)
+        everyoneCatchesUp(you, fresh, asha)
+        assertEquals(Stage.Gone, asha.side(youThere).stage)
+        assertEquals("and keeps its ledger", -12_350, asha.balance(youThere))
+        assertEquals("everything is asked about on a phone that has nothing", 2, fresh.side(youOnIt).toAnswer().size)
+        fresh.approveAll(youOnIt)
+        everyoneCatchesUp(fresh, you)
+        assertEquals(12_350L to -12_350L, you.balance(ashaHere) to fresh.balance(youOnIt))
+    }
+
+    @Test
+    fun aNoLeavesTheConnectionYouHaveAsItWas() {
+        connectedWithSomethingOpen()
+        val first = you.side(ashaHere).channelId
+        val fresh = handset("Someone else")
+        fresh.opens(you.link(ashaHere, again = true), fresh.add("Parth"))
+        you.looks()
+        you.answers(yes = false)
+        everyoneCatchesUp(you, asha)
+        assertEquals(first, you.side(ashaHere).channelId)
+        assertEquals(12_350L to -12_350L, you.balance(ashaHere) to asha.balance(youThere))
+    }
+
+    @Test
+    fun keysThatCannotBeReadAreReplacedOnlyWhenSomeoneConnects_andWhatTheyHadIsOver() {
+        val auto = connectedWithSomethingOpen()
+        val restarted = asha.restarted()
+        asha.keys.unreadable = true
+        assertEquals(Ending.KeysGone, restarted.turn())
+        assertEquals(Stage.Active, asha.side(youThere).stage)
+        val link = restarted.link(youThere, again = true)
+        assertEquals(Stage.Cut, asha.side(youThere).stage)
+        assertEquals(null, you.opens(link, ashaHere, again = true))
+        restarted.looks()
+        restarted.answers(yes = true)
+        repeat(3) { you.turn(); restarted.turn() }
+        restarted.approveAll(youThere)
+        you.approveAll(ashaHere)
+        everyoneCatchesUp(you, restarted)
+        carriedOn(auto, restarted)
     }
 
     @Test

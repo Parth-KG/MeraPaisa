@@ -64,9 +64,10 @@ data class HistoryLine(
 )
 
 /** What stands above a history, with the button that answers it. */
-data class HistoryNotice(val lines: List<String>, val step: NoticeStep? = null, val ids: Set<String> = emptySet())
+data class HistoryNotice(val lines: List<String>, val steps: List<NoticeStep> = emptyList(), val ids: Set<String> = emptySet())
 
-enum class NoticeStep(val label: String) { GoThrough("Go through them"), GotIt("Got it") }
+/** [GotIt] is for what came to nothing, and [EndRead] for a connection that is over. */
+enum class NoticeStep(val label: String) { GoThrough("Go through them"), ConnectAgain("Connect again"), GotIt("Got it"), EndRead("Got it") }
 
 data class SharedHistory(val lines: List<HistoryLine>, val notices: List<HistoryNotice> = emptyList())
 
@@ -86,7 +87,8 @@ internal fun attentionOf(side: Side): String? {
     val waiting = if (side.connected && side.stage == Stage.Active) side.toAnswer().size else 0
     return listOfNotNull(
         if (disputed > 0) "$disputed disputed" else null,
-        if (waiting > 0) "$waiting to go through" else null
+        if (waiting > 0) "$waiting to go through" else null,
+        if (side.endUnread) "connection ended" else null
     ).joinToString(", ").ifEmpty { null }
 }
 
@@ -118,8 +120,8 @@ private class Standing(val person: PersonWithBalance, val phone: Phone, val endi
             lineOf(entry, row.toTransaction(person.id))
         }
         // The other half of a move, with someone whose phone doesn't have it.
-        val halves = phone.aside.filter { (_, half) -> half.personId == person.id }.mapNotNull { (turn, half) ->
-            val by = disputedElsewhere(moveOf(turn), turn)?.takeIf { !it.deleted } ?: return@mapNotNull null
+        val halves = phone.aside.values.filter { it.personId == person.id }.mapNotNull { half ->
+            val by = disputedElsewhere(half.row.moveId, half.turn)?.takeIf { !it.deleted } ?: return@mapNotNull null
             HistoryLine(
                 half.row.toTransaction(person.id), counts = false, status = heldBy(by.name), disputed = true,
                 actions = if (by.canSettle) listOf(LineAction(Step.Withdraw, by.uid, "Withdraw", about = by.person)) else emptyList()
@@ -273,15 +275,31 @@ private class Standing(val person: PersonWithBalance, val phone: Phone, val endi
 
     fun notices(): List<HistoryNotice> {
         val side = side ?: return emptyList()
-        if (!side.connected) return emptyList()
         val nothing = side.undone.mapNotNull { undone -> nothingCame(undone.what, undone.uid)?.let { undone.id to it } }
         val waiting = side.toAnswer().size
         return listOfNotNull(
+            whyOver(side),
+            if (side.connected && ending == Ending.KeysGone) HistoryNotice(
+                listOf("This phone can't read its keys for the connection with $name, so nothing goes out or comes in. Restart the phone, and if that doesn't help, connect again."),
+                listOf(NoticeStep.ConnectAgain)
+            ) else null,
             if (side.newer) HistoryNotice(listOf("$name has a later version of Mera Paisa, and sent something this one can't read. Update Mera Paisa to see it.")) else null,
-            if (side.stage != Stage.Active) HistoryNotice(listOf("Your phone and $name's are comparing what they have. Until that's done, only new entries can be recorded.")) else null,
-            if (settled && waiting > 0) HistoryNotice(listOf(if (waiting == 1) "$name has an entry you don't." else "$name has $waiting entries you don't."), NoticeStep.GoThrough) else null,
-            if (nothing.isNotEmpty()) HistoryNotice(nothing.map { it.second }, NoticeStep.GotIt, side.undone.map { it.id }.toSet()) else null
+            if (side.connected && side.stage != Stage.Active) HistoryNotice(listOf("Your phone and $name's are comparing what they have. Until that's done, only new entries can be recorded.")) else null,
+            if (settled && waiting > 0) HistoryNotice(listOf(if (waiting == 1) "$name has an entry you don't." else "$name has $waiting entries you don't."), listOf(NoticeStep.GoThrough)) else null,
+            if (nothing.isNotEmpty()) HistoryNotice(nothing.map { it.second }, listOf(NoticeStep.GotIt), side.undone.map { it.id }.toSet()) else null
         )
+    }
+
+    private fun whyOver(side: Side): HistoryNotice? = when (side.stage) {
+        Stage.PeerLeft -> HistoryNotice(listOf("$name removed the connection. Your ledger stays as it is."), listOf(NoticeStep.EndRead))
+        Stage.Gone -> HistoryNotice(
+            listOf("The connection with $name has ended. Your ledger stays as it is. Connect again to carry on."), listOf(NoticeStep.ConnectAgain, NoticeStep.EndRead)
+        )
+        Stage.Cut -> HistoryNotice(
+            listOf("Your connection with $name stayed on the phone you had before. Your ledger is all here. Connect again to carry on."),
+            listOf(NoticeStep.ConnectAgain, NoticeStep.EndRead)
+        )
+        else -> null
     }
 
     /** Why something this person did came to nothing. */

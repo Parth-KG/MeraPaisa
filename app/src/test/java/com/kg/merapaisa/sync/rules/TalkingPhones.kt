@@ -31,6 +31,19 @@ abstract class TalkingPhones {
         talk()
     }
 
+    /** Both remove it and then make a new one, with [between] in the middle. */
+    protected fun connectAgain(channel: String, between: () -> Unit = {}) {
+        members.getValue(channel).forEach { change(it) { ended(channel, Stage.Left, around) } }
+        between()
+        log.getValue(channel).clear()
+        members.getValue(channel).forEach { who ->
+            change(who, channel) {
+                Side(channel, personId, inviter, rows = rows, cleared = cleared).following(this).let { if (inviter) it.greet("Parth", "INR", around) else it }
+            }
+        }
+        talk()
+    }
+
     protected fun side(who: String, channel: String) = phones.getValue(who).sides.getValue(channel)
     protected fun change(who: String, step: Phone.() -> Phone) { phones[who] = phones.getValue(who).step() }
     protected fun change(who: String, channel: String, step: Side.() -> Side) = change(who) { with(channel, sides.getValue(channel).step()) }

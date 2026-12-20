@@ -47,7 +47,7 @@ class SharedHistoryTest {
     private val taken = ArrayList<LineAction>()
     private val fixed = ArrayList<Pair<String, Transaction>>()
     private val refused = ArrayList<Refusal>()
-    private val answered = ArrayList<HistoryNotice>()
+    private val answered = ArrayList<Pair<HistoryNotice, NoticeStep>>()
 
     private fun show(vararg lines: HistoryLine, notices: List<HistoryNotice> = emptyList()) {
         val theme = themes.first()
@@ -57,7 +57,7 @@ class SharedHistoryTest {
                     EntryHistoryContent(
                         person = asha, entries = lines.filter { it.counts }.map { it.entry }, shared = SharedHistory(lines.toList(), notices),
                         onBack = {}, onEdit = {}, onDelete = {}, onReverse = {}, onClear = {},
-                        onStep = { taken += it }, onFix = { uid, to -> fixed += uid to to }, onRefused = { refused += it }, onNotice = { answered += it }
+                        onStep = { taken += it }, onFix = { uid, to -> fixed += uid to to }, onRefused = { refused += it }, onNotice = { notice, step -> answered += notice to step }
                     )
                 }
             }
@@ -144,9 +144,18 @@ class SharedHistoryTest {
 
     @Test
     fun whatWaitsForAnAnswerStandsAboveTheDays() {
-        val notice = HistoryNotice(listOf("Asha has 3 you don't."), NoticeStep.GoThrough)
+        val notice = HistoryNotice(listOf("Asha has 3 you don't."), listOf(NoticeStep.GoThrough))
         show(theirs, notices = listOf(notice))
         compose.onNodeWithText("Go through them").performClick()
-        compose.runOnIdle { assertEquals(listOf(notice), answered) }
+        compose.runOnIdle { assertEquals(listOf(notice to NoticeStep.GoThrough), answered) }
+    }
+
+    @Test
+    fun aConnectionThatIsOverCanBeMadeAgainOrRead() {
+        val notice = HistoryNotice(listOf("The connection with Asha has ended."), listOf(NoticeStep.ConnectAgain, NoticeStep.EndRead))
+        show(theirs, notices = listOf(notice))
+        compose.onNodeWithText("Connect again").performClick()
+        compose.onNodeWithText("Got it").performClick()
+        compose.runOnIdle { assertEquals(listOf(notice to NoticeStep.ConnectAgain, notice to NoticeStep.EndRead), answered) }
     }
 }

@@ -66,9 +66,19 @@ enum class Stage {
     /** This phone missed something, or its ledger was replaced. It has asked to compare. */
     Lost,
 
-    /** Ended, by this person or the other. */
+    /** Ended by this person, or by the other one and this person has read it. */
     Left,
-    PeerLeft
+
+    /** The other person removed it. */
+    PeerLeft,
+
+    /** The other phone is gone without a word: not seen for months, or another one of theirs took its place. */
+    Gone,
+
+    /** This phone has lost the keys to it, as after moving to a new one. */
+    Cut;
+
+    val over: Boolean get() = this >= Left
 }
 
 /** A message waiting to be sent. [number] and [tally] are given when it is first sent, and then kept. */
@@ -139,10 +149,16 @@ data class Side(
     /** A message came that only a later version of the app can read. Everything after it waits. */
     val newer: Boolean = false
 ) {
-    val ended: Boolean get() = stage == Stage.Left || stage == Stage.PeerLeft
+    val ended: Boolean get() = stage.over
 
-    /** Ended by this person, who needn't be told of it. */
-    val endedHere: Boolean get() = stage == Stage.Left
+    /** Ended, and this person has still to read it. */
+    val endUnread: Boolean get() = ended && stage != Stage.Left
+
+    /** Ended, with nothing left to say or to settle. */
+    val finished: Boolean get() = stage == Stage.Left && agreed.entries.isEmpty() && undone.isEmpty()
+
+    /** The other phone is being asked what it has, or is about to be. */
+    val comparing: Boolean get() = connected && (stage != Stage.Active || outbox.any { it.op is Op.Compare })
 
     /** Removed here, and the relay hasn't heard yet. */
     val leaving: Boolean get() = outbox.any { it.op is Op.Leave }
@@ -184,7 +200,12 @@ data class Side(
 }
 
 /** Half of a move with someone whose phone doesn't have it, taken out of the ledger while the move doesn't count. */
-data class Aside(val personId: Long, val row: Row)
+data class Aside(
+    val personId: Long,
+    val row: Row,
+    /** The turn it goes with, as [Shared.turn] names it: its own, or the one before where nobody else has its own. */
+    val turn: String
+)
 
 const val UNKNOWN = -1L
 
@@ -195,7 +216,7 @@ data class Phone(
     val sides: Map<String, Side> = emptyMap(),
     /** The ledgers of people who aren't connected. */
     val ledgers: Map<Long, Map<String, Row>> = emptyMap(),
-    /** By the turn of the move, as [Shared.turn] names it. */
+    /** By the uid of the row. */
     val aside: Map<String, Aside> = emptyMap()
 ) {
     fun sideOf(personId: Long): Side? = sides.values.firstOrNull { it.personId == personId }

@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 15,
-    "identityHash": "ffe64a090fe155a0857c95f4dab97784",
+    "identityHash": "4230e17a487fc6ca0f908752cf4b325d",
     "entities": [
       {
         "tableName": "persons",
@@ -1092,11 +1092,11 @@
       },
       {
         "tableName": "sync_aside",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`turn` TEXT NOT NULL, `personId` INTEGER NOT NULL, `row` TEXT NOT NULL, PRIMARY KEY(`turn`), FOREIGN KEY(`personId`) REFERENCES `persons`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`uid` TEXT NOT NULL, `personId` INTEGER NOT NULL, `turn` TEXT NOT NULL, `row` TEXT NOT NULL, PRIMARY KEY(`uid`), FOREIGN KEY(`personId`) REFERENCES `persons`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
-            "fieldPath": "turn",
-            "columnName": "turn",
+            "fieldPath": "uid",
+            "columnName": "uid",
             "affinity": "TEXT",
             "notNull": true
           },
@@ -1104,6 +1104,12 @@
             "fieldPath": "personId",
             "columnName": "personId",
             "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "turn",
+            "columnName": "turn",
+            "affinity": "TEXT",
             "notNull": true
           },
           {
@@ -1116,7 +1122,7 @@
         "primaryKey": {
           "autoGenerate": false,
           "columnNames": [
-            "turn"
+            "uid"
           ]
         },
         "indices": [
@@ -1417,7 +1423,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'ffe64a090fe155a0857c95f4dab97784')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '4230e17a487fc6ca0f908752cf4b325d')"
     ]
   }
 }

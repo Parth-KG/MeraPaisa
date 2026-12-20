@@ -235,6 +235,86 @@ abstract class EngineChecks {
     }
 
     @Test
+    fun whoDidNotRemoveItIsToldUntilTheyHaveReadIt() {
+        val channel = connected()
+        you.records(ronduHere, 1_500, "Auto", at = 4_000)
+        everyoneCatchesUp(you, rondu)
+        rondu.home.run { rondu.home.gate.remove(youThere) }
+        assertTrue("nothing is said of it before the relay knows", rondu.side(youThere).leaving && !you.side(ronduHere).ended)
+        everyoneCatchesUp(rondu, you)
+        assertTrue(you.side(ronduHere).endUnread)
+        assertEquals("an update link would start after what both have", listOf(4_000L, 4_000L), listOf(you to ronduHere, rondu to youThere).map { (it, person) -> it.lastShared(person) })
+        assertEquals(Outcome.Done, you.home.run { you.home.gate.endRead(ronduHere) })
+        assertNull("read, and nothing is left to settle", you.home.load().sides[channel])
+        assertEquals(1_500, you.balance(ronduHere))
+    }
+
+    @Test
+    fun comparingAgainWhenAskedLeavesBothAsTheyWere() {
+        connected()
+        you.records(ronduHere, 1_500, "Auto")
+        everyoneCatchesUp(you, rondu)
+        assertFalse(you.side(ronduHere).comparing)
+        you.home.run { you.home.gate.compare(ronduHere) }
+        assertTrue(you.side(ronduHere).comparing)
+        val before = you.side(ronduHere).start
+        everyoneCatchesUp(you, rondu)
+        assertFalse(you.side(ronduHere).comparing || rondu.side(youThere).comparing)
+        assertTrue("they did compare", you.side(ronduHere).start > before)
+        bothAgree(1_500)
+    }
+
+    @Test
+    fun whatIsSettledLastEndsItForGood() {
+        val channel = connected()
+        you.records(ronduHere, 1_500, "Auto")
+        everyoneCatchesUp(you, rondu)
+        val auto = rondu.side(youThere).rows.keys.single()
+        rondu.home.run { rondu.home.gate.dispute(youThere, auto, whole = true) }
+        rondu.home.run { rondu.home.gate.remove(youThere) }
+        everyoneCatchesUp(rondu, you)
+        rondu.home.run { rondu.home.gate.settleHere(youThere, auto, count = false) }
+        assertNull(rondu.home.load().sides[channel])
+        you.home.run { you.home.gate.endRead(ronduHere) }
+        assertEquals("it still has to be settled here", setOf(auto), you.side(ronduHere).shown.entries.keys)
+        you.home.run { you.home.gate.settleHere(ronduHere, auto, count = true) }
+        assertNull(you.home.load().sides[channel])
+        assertEquals(1_500L to 0L, you.balance(ronduHere) to rondu.balance(youThere))
+    }
+
+    @Test
+    fun aLedgerThatCameToAnotherPhoneWithoutTheKeysIsWhole_andItsConnectionsAreOver() {
+        val channel = connected()
+        you.records(ronduHere, 1_500, "Auto")
+        everyoneCatchesUp(you, rondu)
+        you.records(ronduHere, 200, "Chai")
+        val moved = you.movedTo("Parth's new phone")
+        val asked = network.asked.size
+        assertEquals(Ending.KeysGone, moved.turn())
+        assertEquals(Stage.Cut, moved.side(ronduHere).stage)
+        assertEquals("what hadn't been sent is here as well", 1_700, moved.balance(ronduHere))
+        assertEquals(listOf("", 1), listOf(moved.home.run { moved.dao.channel(channel)!!.wrappedKey }, moved.isAlone))
+        assertEquals("from then on nobody is asked anything", Ending.Nobody, moved.turn())
+        assertEquals(asked, network.asked.size)
+        moved.records(ronduHere, 300)
+        assertEquals("and an entry counts as it always did", 2_000, moved.balance(ronduHere))
+    }
+
+    @Test
+    fun keysThatCannotBeReadJustNowEndNothing() {
+        connected()
+        val fresh = rondu.restarted()
+        rondu.keys.unreadable = true
+        assertEquals(Ending.KeysGone, fresh.turn())
+        assertEquals(Stage.Active, rondu.side(youThere).stage)
+        you.records(ronduHere, 1_500, "Auto")
+        you.turn()
+        rondu.keys.unreadable = false
+        assertEquals(Ending.CaughtUp, fresh.turn())
+        bothAgree(1_500)
+    }
+
+    @Test
     fun oneConnectionGoesWhileAnotherStays() {
         val sasti = handset("Sasti")
         val channel = connected()

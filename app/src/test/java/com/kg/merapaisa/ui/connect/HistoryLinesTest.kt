@@ -16,6 +16,7 @@ import com.kg.merapaisa.sync.rules.ThisTest
 import com.kg.merapaisa.sync.rules.accept
 import com.kg.merapaisa.sync.rules.decline
 import com.kg.merapaisa.sync.rules.dispute
+import com.kg.merapaisa.sync.rules.endRead
 import com.kg.merapaisa.sync.rules.fix
 import com.kg.merapaisa.sync.rules.offer
 import com.kg.merapaisa.sync.rules.remove
@@ -183,7 +184,7 @@ class HistoryLinesTest : TalkingPhones() {
         assertEquals("Rondu is asked to add this. It counts only here until then.", line("parth").status)
         assertEquals(Refusal.EntryWaits, line("parth").stays)
         assertEquals(listOf("Rondu has an entry you don't."), history("parth").notices.single().lines)
-        assertEquals(NoticeStep.GoThrough, history("parth").notices.single().step)
+        assertEquals(listOf(NoticeStep.GoThrough), history("parth").notices.single().steps)
         assertEquals("1 to go through", attentionOf(side("parth", "r")))
 
         val asked = line("parth").actions.single()
@@ -300,7 +301,35 @@ class HistoryLinesTest : TalkingPhones() {
         tap("rondu") { settleHere(1, nine.id, true, around) }
         assertEquals(900L, line("rondu", "b").entry.amountMinor)
         assertNull(line("rondu", "b").status)
-        assertTrue(history("parth").notices.isEmpty())
+        assertTrue("whoever removed it knows", history("parth").notices.isEmpty())
+    }
+
+    @Test
+    fun `whoever didn't end the connection is told of it until they have read it`() {
+        rondusEntry()
+        assertNull(attentionOf(side("rondu", "r")))
+        change("parth") { remove("r", around) }
+        assertTrue("on its way", history("rondu").notices.isEmpty() && history("parth").notices.isEmpty())
+        talk()
+        val notice = history("rondu").notices.single()
+        assertEquals(listOf("Parth removed the connection. Your ledger stays as it is."), notice.lines)
+        assertEquals(listOf(NoticeStep.EndRead), notice.steps)
+        assertEquals("connection ended", attentionOf(side("rondu", "r")))
+        assertNull(attentionOf(side("parth", "r")))
+        change("rondu", "r") { endRead() }
+        assertTrue(history("rondu").notices.isEmpty())
+        assertNull(attentionOf(side("rondu", "r")))
+    }
+
+    @Test
+    fun `a connection lost with a phone is one to make again`() {
+        rondusEntry()
+        for ((stage, says) in listOf(Stage.Gone to "The connection with Rondu has ended.", Stage.Cut to "Your connection with Rondu stayed on the phone you had before.")) {
+            change("parth") { copy(sides = sides + ("r" to sides.getValue("r").copy(stage = stage))) }
+            val notice = history("parth").notices.single()
+            assertTrue(notice.lines.single(), notice.lines.single().startsWith(says) && notice.lines.single().endsWith("Connect again to carry on."))
+            assertEquals(listOf(NoticeStep.ConnectAgain, NoticeStep.EndRead), notice.steps)
+        }
     }
 
     @Test
@@ -324,7 +353,7 @@ class HistoryLinesTest : TalkingPhones() {
         atOnce("r", "rondu", "parth")
         val notice = history("parth").notices.single()
         assertEquals(listOf("Your change to “Lunch” wasn't used, because Rondu did something to it first."), notice.lines)
-        assertEquals(NoticeStep.GotIt, notice.step)
+        assertEquals(listOf(NoticeStep.GotIt), notice.steps)
         assertEquals(side("parth", "r").undone.map { it.id }.toSet(), notice.ids)
     }
 

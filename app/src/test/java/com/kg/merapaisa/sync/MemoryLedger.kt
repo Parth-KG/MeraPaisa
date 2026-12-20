@@ -282,6 +282,11 @@ private class MemoryBook(private val ledger: MemoryLedger) : Book {
         keeper.save(before, after)
         now = now.copy(sides = after.sides.mapValues { it.value.copy(rows = emptyMap(), cleared = emptySet()) }, aside = after.aside)
     }
+
+    override suspend fun forgetFinished() {
+        val finished = now.channels.filter { (id, row) -> row.wrappedKey.isEmpty() && now.sides.getValue(id).finished }.keys
+        now = now.copy(channels = now.channels - finished, sides = now.sides - finished)
+    }
 }
 
 /** What the engine asks for directly. The rest goes through [MemoryBook]. */
@@ -330,7 +335,7 @@ private class MemorySyncDao(private val ledger: MemoryLedger) : SyncDao {
     override suspend fun deleteUndone(channelId: String, changeId: String): Unit = unused()
     override suspend fun aside(): List<AsideRow> = unused()
     override suspend fun putAside(halves: List<AsideRow>): Unit = unused()
-    override suspend fun deleteAside(turn: String): Unit = unused()
+    override suspend fun deleteAside(uid: String): Unit = unused()
     override suspend fun history(): List<HistoryPartRow> = unused()
     override suspend fun putHistory(parts: List<HistoryPartRow>): Unit = unused()
     override suspend fun deleteHistory(channelId: String, mine: Boolean): Unit = unused()
@@ -351,7 +356,7 @@ object AtOnce : Runner {
 /** A phone whose ledger and connections are in memory. */
 fun memoryHome(around: Surroundings): Home {
     val ledger = MemoryLedger(around)
-    return Home(ledger, ledger.groups, ledger.book, around, AtOnce) { channelId, personId, inviter ->
+    return Home(ledger, ledger.groups, ledger.book, around, AtOnce, close = { ledger.connections.deleteChannel(it) }) { channelId, personId, inviter ->
         ledger.now = ledger.now.copy(sides = ledger.now.sides + (channelId to Side(channelId, personId, inviter)))
     }
 }

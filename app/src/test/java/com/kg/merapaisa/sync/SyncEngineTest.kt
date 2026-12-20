@@ -13,7 +13,7 @@ private object Blocking : Runner {
 fun memoryHandset(name: String, network: PretendNetwork): Handset {
     val ledger = MemoryLedger()
     val around = TestTime(network)
-    val home = Home(ledger, ledger.groups, ledger.book, around, Blocking) { channelId, personId, inviter ->
+    val home = Home(ledger, ledger.groups, ledger.book, around, Blocking, close = { ledger.connections.deleteChannel(it) }) { channelId, personId, inviter ->
         ledger.now = ledger.now.copy(sides = ledger.now.sides + (channelId to Side(channelId, personId, inviter)))
     }
     return Handset(name, home, ledger.connections, network, around)

@@ -113,11 +113,17 @@ enum class Standing(val code: String) {
     /** Half of a move that someone else in it has disputed. */
     Held("held"),
 
+    /** The same, and the sender doesn't know whether the other phone has it. It matters only where that does. */
+    Out("out"),
+
     /** The sender deleted it, and it counts only for as long as the other person says that it should. */
     Deleted("deleted"),
 
     /** The sender deleted this half of a move, and it counts because someone else in it says that it should. */
-    Back("back");
+    Back("back"),
+
+    /** The sender deleted this half of a move, and tells it in case the other person has just disputed that. */
+    Gone("gone");
 
     val disputed: Boolean get() = this == Disputed || this == Fixed
 }

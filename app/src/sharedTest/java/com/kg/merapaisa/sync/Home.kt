@@ -8,10 +8,13 @@ import com.kg.merapaisa.data.RetiredUid
 import com.kg.merapaisa.data.Transaction
 import com.kg.merapaisa.repository.GroupRepository
 import com.kg.merapaisa.repository.PersonRepository
+import com.kg.merapaisa.sync.pairing.lastWith
 import com.kg.merapaisa.sync.rules.Phone
 import com.kg.merapaisa.sync.rules.Row
 import com.kg.merapaisa.sync.rules.Side
 import com.kg.merapaisa.sync.rules.Surroundings
+import com.kg.merapaisa.sync.rules.following
+import com.kg.merapaisa.sync.rules.with
 import com.kg.merapaisa.sync.store.Book
 import com.kg.merapaisa.sync.store.NOBODY
 import com.kg.merapaisa.sync.store.toTransaction
@@ -28,8 +31,9 @@ class Home(
     val people: PersonDao,
     val groups: GroupDao,
     kept: Book,
-    around: Surroundings,
+    private val around: Surroundings,
     private val runner: Runner,
+    private val close: suspend (channelId: String) -> Unit,
     private val open: suspend (channelId: String, personId: Long, inviter: Boolean) -> Unit
 ) {
     val book = CheckedBook(kept)
@@ -63,6 +67,17 @@ class Home(
             if (side.rows.isNotEmpty()) people.insertTransactions(side.rows.values.map { it.toTransaction(side.personId) })
             people.insertRetiredUids(side.cleared.map { RetiredUid(side.personId, it, RETIRED_CLEARED, 0) })
             open(side.channelId, side.personId, side.inviter)
+        }
+    }
+
+    /** A new connection with someone takes the place of the last one, as [com.kg.merapaisa.sync.pairing.Pairing] does it. */
+    fun connectAgain(channelId: String, personId: Long, inviter: Boolean, greet: (Side) -> Side) = run {
+        book.transaction {
+            val last = book.lastWith(personId, around)?.also { close(it.channelId) }
+            open(channelId, personId, inviter)
+            val phone = book.load()
+            val side = phone.sides.getValue(channelId).let { if (last == null) it else it.following(last) }
+            book.save(phone, phone.with(channelId, if (inviter) greet(side) else side))
         }
     }
 

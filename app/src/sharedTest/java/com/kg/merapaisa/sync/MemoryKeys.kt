@@ -12,8 +12,10 @@ fun newKeys(signing: KeysetHandle = KeysetHandle.generateNew(DeviceKeys.SIGNING.
 )
 
 class MemoryKeys(private var keys: DeviceKeys? = null) : Keys {
+    /** As when the phone's own store won't open them. */
+    var unreadable = false
     override fun hasKeys() = keys != null
-    override fun existing() = keys
+    override fun existing() = keys.takeIf { !unreadable }
     override fun getOrCreate() = keys ?: newKeys().also { keys = it }
-    override fun delete() { keys = null }
+    override fun delete() { keys = null; unreadable = false }
 }

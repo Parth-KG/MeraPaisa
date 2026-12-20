@@ -35,6 +35,9 @@ interface Book {
     suspend fun load(): Phone
 
     suspend fun save(before: Phone, after: Phone)
+
+    /** Lets go of every connection that is [Side.finished], once the relay knows that it is over. */
+    suspend fun forgetFinished()
 }
 
 /** A connection whose person is gone: deleted, or replaced by a backup. Nothing is written for it. */
@@ -80,6 +83,14 @@ class LedgerKeeper(private val people: PersonDao, private val groups: GroupDao) 
             }
         }
         payGroups(before, after)
+        after.sides.values.filter { it.ended }.forEach { side -> before.sides[side.channelId]?.takeIf { !it.ended }?.let { sharedUpTo(it) } }
+    }
+
+    /** An update link sent after a connection has ended starts where that stopped, so it leaves out what they have. */
+    private suspend fun sharedUpTo(side: Side) {
+        val person = people.getPersonNow(side.personId) ?: return
+        val newest = side.shown.rows.values.maxOfOrNull { it.timestamp } ?: return
+        if (newest > person.lastSharedAt) people.setLastSharedAt(person.id, newest)
     }
 
     private fun Phone.byPerson(): Map<Long, Map<String, Row>> = ledgers + sides.values.associate { it.personId to it.rows }

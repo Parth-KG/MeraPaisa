@@ -24,7 +24,9 @@ import com.kg.merapaisa.sync.pairing.Invited
 import com.kg.merapaisa.sync.pairing.LinkRead
 import com.kg.merapaisa.sync.pairing.PairLink
 import com.kg.merapaisa.sync.pairing.at
+import com.kg.merapaisa.sync.pairing.isOn
 import com.kg.merapaisa.sync.pairing.other
+import com.kg.merapaisa.sync.rules.Dispute
 import com.kg.merapaisa.sync.rules.Refusal
 import com.kg.merapaisa.sync.rules.Side
 import com.kg.merapaisa.sync.rules.Stage
@@ -76,12 +78,16 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
     val lastTurn = graph.lastTurn
 
     /** Everyone connected, for their menus. */
-    val connected = channels.map { rows -> rows.orEmpty().filter { it.isOn }.mapNotNull { it.personId }.toSet() }
+    val connected = sides.map { sides -> sides.filterValues { it.connected }.keys }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
     /** The person the sheet is open for, with what isn't in the database. */
     private data class Open(
         val personId: Long, val name: String, val entryCount: Int, val yourName: String, val asksName: Boolean,
+        /** They were connected when it was opened. */
+        val steady: Boolean = false,
+        /** "Connect again": a new QR or link for someone connected. */
+        val again: Boolean = false,
         val busy: ConnectAct? = null, val problem: ConnectProblem? = null, val link: PairLink? = null
     )
 
@@ -114,11 +120,16 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun stepFor(open: Open, row: InviteRow?, channels: List<ChannelRow>, side: Side?): ConnectStep = when (row?.at) {
-        null -> if (channels.any { it.personId == open.personId && it.isOn }) connected(side) else ConnectStep.Start
+        null -> when {
+            side?.leaving == true -> ConnectStep.Leaving
+            !isConnected(open.personId, channels) -> ConnectStep.Start
+            open.again -> ConnectStep.Again
+            else -> connected(side, open.steady)
+        }
         InviteState.Open ->
             if (row.kind == InviteKind.Qr.code) ConnectStep.Qr(row.inviteId, open.link?.takeIf { it.inviteId == row.inviteId }?.write(BuildConfig.PAIR_LINK))
             else ConnectStep.Sent(row.inviteId, row.expiresAt)
-        InviteState.Asking -> ConnectStep.Asked(row.inviteId, claimedNameForDisplay(row.other!!.name), byQr = row.kind == InviteKind.Qr.code)
+        InviteState.Asking -> ConnectStep.Asked(row.inviteId, claimedNameForDisplay(row.other!!.name), byQr = row.kind == InviteKind.Qr.code, again = isConnected(open.personId, channels))
         InviteState.Accepting -> ConnectStep.Answered(yes = true)
         InviteState.Declining -> ConnectStep.Answered(yes = false)
         InviteState.Joining -> ConnectStep.Waiting(row.inviteId, sent = false)
@@ -128,24 +139,33 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
             ConnectStep.Over(row.inviteId, row.at, row.expiresAt)
     }
 
-    private fun connected(side: Side?): ConnectStep.Connected = when {
-        side == null || side.stage != Stage.Active -> ConnectStep.Connected(comparing = true)
-        else -> ConnectStep.Connected(
-            matched = side.shown.entries.values.count { it.counting != null },
-            toAnswer = side.toAnswer().size, asked = side.shown.offers.values.count { it.open && it.mine }
-        )
+    private fun isConnected(personId: Long, channels: List<ChannelRow>) = channels.any { it.personId == personId && it.isOn }
+
+    private fun connected(side: Side?, steady: Boolean): ConnectStep.Connected = when {
+        side == null || side.comparing -> ConnectStep.Connected(comparing = true, steady = steady)
+        else -> {
+            val shared = side.shown.entries.values
+            val closings = shared.mapNotNull { it.closing?.uid }.toSet()
+            ConnectStep.Connected(
+                matched = shared.count { it.counting != null },
+                toAnswer = side.toAnswer().size, asked = side.shown.offers.values.count { it.open && it.mine },
+                steady = steady, onlyHere = side.alone.keys.count { it !in side.offered && it !in closings && !side.isClosed(it) },
+                disputed = shared.count { it.open }, changeDisputed = shared.any { it.dispute == Dispute.Change }, heardAt = side.heardAt
+            )
+        }
     }
 
     // --- The sheet -----------------------------------------------------------------------------
 
-    /** "Connect with Asha" from the menu, or their question when it comes. */
-    fun openFor(personId: Long) {
+    /** "Connect with Asha" and "Your connection with Asha" from the menu, or their question when it comes. */
+    fun openFor(personId: Long, again: Boolean = false) {
         viewModelScope.launch {
             val person = db.personDao().getPersonNow(personId) ?: return@launch
             val yourName = yourName()
             open.value = Open(
                 personId, person.name, db.personDao().getTransactionsForPersonNow(personId).size,
-                yourName.orEmpty(), asksName = yourName == null
+                yourName.orEmpty(), asksName = yourName == null,
+                steady = isConnected(personId, db.syncDao().channels()), again = again
             )
             val shown = db.syncDao().invites().lastOrNull { it.personId == personId && it.mine && it.at == InviteState.Open }
             if (shown != null) readLink(shown.inviteId)
@@ -173,8 +193,10 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
     /** "Send a link", "Show a QR" and "Make a new one". [onMessage] gets the words to send, with the link in them. */
     fun make(kind: InviteKind, onMessage: (String) -> Unit) = act(kind.act) { open ->
         val name = open.yourName.trim()
+        // Where they were already connected when this was made, it stays so until both say yes to the new one.
+        val again = sheet.value?.step != ConnectStep.Start
         people.renameSelf(name)
-        when (val made = graph.pair { invite(it, open.personId, kind, name) }) {
+        when (val made = graph.pair { invite(it, open.personId, kind, name, again) }) {
             is Stepped.No -> ConnectProblem.Relay(made.why)
             is Stepped.Done -> when (val invited = made.value) {
                 is Invited.Ok -> {
@@ -230,6 +252,20 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
         open.value = null
         viewModelScope.launch { if (row.at.over) db.syncDao().deleteInvite(row.inviteId) }
     }
+
+    // --- A connection that is there ------------------------------------------------------------
+
+    fun compareAgain() { tap(open.value?.personId ?: return) { compare(it) } }
+
+    fun connectAgain() = open.update { it?.copy(again = true, problem = null) }
+
+    fun remove() {
+        val personId = open.value?.personId ?: return
+        open.value = null
+        tap(personId) { remove(it) }
+    }
+
+    fun endRead(personId: Long) = tap(personId) { endRead(it) }
 
     private fun act(act: ConnectAct, step: suspend (Open) -> ConnectProblem?) {
         val now = open.value ?: return
@@ -344,19 +380,23 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
                 _opening.value = null
                 return openFor(known.personId)
             }
-            dao.channels().any { it.isOn && it.peerDeviceId == them && it.currency == link.currency } ->
-                return _opening.update { OpeningState.Unreadable(BadLink.SamePhone) }
         }
-        val connected = dao.channels().filter { it.isOn }.mapNotNull { it.personId }.toSet()
-        val match = people.personsForImport().firstOrNull {
-            it.name.trim().equals(link.name.trim(), ignoreCase = true) && normaliseCurrency(it.currency) == link.currency && it.id !in connected
-        }
+        suspend fun isSamePhone() = dao.channels().any { it.isOn && it.peerDeviceId == them && it.currency == link.currency }
+        // They may have removed the connection a moment ago, and this phone hasn't heard.
+        if (isSamePhone()) graph.sync()
+        if (isSamePhone()) return _opening.update { OpeningState.Unreadable(BadLink.SamePhone) }
+        val connected = connectedNow()
+        val match = people.personsForImport().filter {
+            it.name.trim().equals(link.name.trim(), ignoreCase = true) && normaliseCurrency(it.currency) == link.currency
+        }.minByOrNull { it.id in connected }
         val yourName = yourName()
         _opening.value = OpeningState.Choosing(
             link, personId = match?.id, newName = if (match == null) claimedNameForDisplay(link.name) else null,
-            entryCount = match?.let { countOf(it.id) } ?: 0, yourName = yourName.orEmpty(), asksName = yourName == null
+            entryCount = match?.let { countOf(it.id) } ?: 0, again = match?.id in connected, yourName = yourName.orEmpty(), asksName = yourName == null
         )
     }
+
+    private suspend fun connectedNow(): Set<Long> = db.syncDao().channels().filter { it.isOn }.mapNotNull { it.personId }.toSet()
 
     private suspend fun countOf(personId: Long) = db.personDao().getTransactionsForPersonNow(personId).size
 
@@ -364,14 +404,15 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
         _opening.update { (it as? OpeningState.Choosing)?.let(change) ?: it }
 
     fun choosePerson(personId: Long) {
-        choosing { it.copy(personId = personId, newName = null, entryCount = 0, problem = null) }
+        choosing { it.copy(personId = personId, newName = null, entryCount = 0, again = false, problem = null) }
         viewModelScope.launch {
             val entries = countOf(personId)
-            choosing { if (it.personId == personId) it.copy(entryCount = entries) else it }
+            val again = personId in connectedNow()
+            choosing { if (it.personId == personId) it.copy(entryCount = entries, again = again) else it }
         }
     }
 
-    fun chooseNew(name: String) = choosing { it.copy(personId = null, newName = typedUpTo(name, MAX_NAME_CHARS), entryCount = 0, problem = null) }
+    fun chooseNew(name: String) = choosing { it.copy(personId = null, newName = typedUpTo(name, MAX_NAME_CHARS), entryCount = 0, again = false, problem = null) }
 
     fun setYourNameHere(name: String) = choosing { it.copy(yourName = typedUpTo(name, MAX_NAME_CHARS)) }
 
@@ -384,10 +425,10 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
             // Chosen from here on, so a second try doesn't add them twice.
             choosing { it.copy(personId = personId, newName = null) }
             people.renameSelf(now.yourName)
-            val joined = graph.pair { join(it, now.link, personId, now.yourName.trim()) }
+            val joined = graph.pair { join(it, now.link, personId, now.yourName.trim(), now.again) }
             val problem = when {
                 // On its way, or there already: the sheet says which.
-                db.syncDao().invite(now.link.inviteId) != null || db.syncDao().channels().any { it.personId == personId && it.isOn } -> null
+                db.syncDao().invite(now.link.inviteId) != null || db.syncDao().channels().any { it.isOn && it.personId == personId && it.peerDeviceId == deviceIdOf(now.link.signingKey) } -> null
                 joined is Stepped.No -> ConnectProblem.Relay(joined.why)
                 else -> (joined as Stepped.Done).value?.let { ConnectProblem.Refused(it) }
             }
@@ -402,6 +443,4 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
     private suspend fun addPerson(name: String, currency: String): Long = people.addPerson(
         Person(name = name, pfpValue = initialsOf(name), pfpColor = hueForName(name), sortOrder = people.nextSortOrder(), currency = currency)
     )
-
-    private val ChannelRow.isOn: Boolean get() = stage != Stage.Left.name && stage != Stage.PeerLeft.name
 }

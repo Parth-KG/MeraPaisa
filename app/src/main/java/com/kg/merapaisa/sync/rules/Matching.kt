@@ -49,8 +49,10 @@ internal fun matchHistories(
     inviter.forEachIndexed { i, a ->
         val (j, b) = joinerByUid[a.uid]?.takeIf { it.index !in takenB } ?: return@forEachIndexed
         if (i in goneA || j in goneB) return@forEachIndexed
+        // A deleted half of a move is nothing, unless they have just said that it should count.
+        if (a.standing == Standing.Gone && !b.fresh || b.standing == Standing.Gone && !a.fresh) return@forEachIndexed
         // Changed or disputed on one of them since they last agreed. Nobody has to be asked about that.
-        if (a.amountMinor == b.amountMinor || a.fresh || b.fresh || a.standing.disputed || b.standing.disputed) {
+        if (a.amountMinor == b.amountMinor || a.fresh || b.fresh || a.standing.settled || b.standing.settled) {
             same += i to j
             takenA += i
             takenB += j
@@ -100,6 +102,9 @@ internal fun matchHistories(
 
     return Op.Pairs(start, same.sortedBy { it.first }, keepA.sorted(), keepB.sorted())
 }
+
+/** Whoever made it has the say on its amount. */
+private val Standing.settled: Boolean get() = disputed || this == Standing.Out
 
 /** 0 for the same words, 1 for words in common, 2 for none. */
 private fun wordsApart(one: Set<String>, other: Set<String>): Int =

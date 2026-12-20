@@ -20,8 +20,10 @@ import com.kg.merapaisa.sync.crypto.sealFor
 import com.kg.merapaisa.sync.relay.InviteSeen
 import com.kg.merapaisa.sync.relay.RelayClient
 import com.kg.merapaisa.sync.relay.RelayRefused
+import com.kg.merapaisa.sync.rules.Side
 import com.kg.merapaisa.sync.rules.Stage
 import com.kg.merapaisa.sync.rules.Surroundings
+import com.kg.merapaisa.sync.rules.ended
 import com.kg.merapaisa.sync.rules.following
 import com.kg.merapaisa.sync.rules.greet
 import com.kg.merapaisa.sync.rules.with
@@ -101,6 +103,9 @@ data class Peer(val name: String, val signingKey: String)
  * Every step is stored before the relay hears of it, so a phone that dies, or loses its connection halfway,
  * goes on with the same one. The engine calls [look] on each turn. With each person there is one at a time:
  * were both to open each other's, the two connections would shut each other out.
+ *
+ * Someone who is connected already can be connected again, for when they have a new phone. The connection they
+ * have goes on until both have said yes to the new one.
  */
 class Pairing(
     private val book: Book,
@@ -113,10 +118,10 @@ class Pairing(
 
     // --- Making one ----------------------------------------------------------------------------
 
-    /** A new QR or link for [personId]. It takes the place of the last one. */
-    suspend fun invite(device: Device, personId: Long, kind: InviteKind, name: String): Invited {
+    /** A new QR or link for [personId]. It takes the place of the last one. [again] when they are known to be connected. */
+    suspend fun invite(device: Device, personId: Long, kind: InviteKind, name: String, again: Boolean = false): Invited {
         val person = people.getPersonNow(personId) ?: return Invited.NotNow
-        if (isConnected(personId)) return Invited.NotNow
+        if (!again && isConnected(personId)) return Invited.NotNow
         if (!isFree(device, personId)) return Invited.AnswerFirst
 
         val id = newRandomId()
@@ -199,25 +204,25 @@ class Pairing(
     // --- Opening one ---------------------------------------------------------------------------
 
     /** Why [link] can't be opened for [personId], or null when nothing is in the way. */
-    suspend fun inTheWay(keys: DeviceKeys?, link: PairLink, personId: Long): NotHere? {
+    private suspend fun inTheWay(keys: DeviceKeys?, link: PairLink, personId: Long, again: Boolean): NotHere? {
         if (link.signingKey == keys?.signingKey) return NotHere.Own
         val person = people.getPersonNow(personId) ?: return NotHere.PersonGone
         if (normaliseCurrency(person.currency) != link.currency) return NotHere.OtherCurrency
-        if (isConnected(personId)) return NotHere.PersonConnected
+        if (!again && isConnected(personId)) return NotHere.PersonConnected
         val them = deviceIdOf(link.signingKey)
         val already = dao.channels().any { it.isOn && it.peerDeviceId == them && it.currency == link.currency }
         return if (already) NotHere.SamePhone else null
     }
 
-    /** Opens [link] for [personId]. What becomes of it is in the invite from here on. */
-    suspend fun join(device: Device, link: PairLink, personId: Long, name: String): NotHere? {
+    /** Opens [link] for [personId]. What becomes of it is in the invite from here on. [again] as for [invite]. */
+    suspend fun join(device: Device, link: PairLink, personId: Long, name: String, again: Boolean = false): NotHere? {
         val known = dao.invite(link.inviteId)
         if (known?.mine == true) return NotHere.Own
         if (known != null && !known.at.over) {
             look(device, known)
             return null
         }
-        inTheWay(device.keys, link, personId)?.let { return it }
+        inTheWay(device.keys, link, personId, again)?.let { return it }
         // The same one again after it came to nothing: the relay says why once more.
         if (known != null) dao.deleteInvite(known.inviteId)
         if (!isFree(device, personId)) return NotHere.AnswerFirst
@@ -325,7 +330,7 @@ class Pairing(
         val sound = secret != null && said?.string("secret")?.let(::base64UrlDecode).contentEquals(secret) &&
             from.isNotEmpty() && deviceIdOf(from) == seen.joiner &&
             key?.size == ChannelBox.KEY_BYTES && name.isNotBlank() && name.length <= MAX_NAME_CHARS && !seen.channel.isNullOrEmpty() &&
-            person != null && said?.string("currency") == normaliseCurrency(person.currency) && !isConnected(row.personId)
+            person != null && said?.string("currency") == normaliseCurrency(person.currency)
         if (!sound) {
             val declined = row.copy(state = InviteState.Declining.name)
             dao.updateInvite(declined)
@@ -364,6 +369,8 @@ class Pairing(
 
     /** The connection, from here on. */
     private suspend fun open(device: Device, row: InviteRow, inviter: Boolean) {
+        // The phone they had before hears from the relay that it is over, should it still be in use.
+        dao.channels().filter { it.personId == row.personId && it.isOn }.forEach { leave(device, it.channelId) }
         // Deleted while the yes was on its way: nobody is left here to connect with, so the other phone is told.
         if (!start(device, row, inviter)) leave(device, row.channelId)
         dao.deleteInvite(row.inviteId)
@@ -381,13 +388,11 @@ class Pairing(
         val channelId = row.channelId
         val person = if (dao.invite(row.inviteId) == null) null else people.getPersonNow(row.personId)
         val secret = device.keys.unwrap(row.wrappedSecret, row.inviteId)
-        if (person == null || secret == null || isConnected(row.personId)) return@transaction false
+        if (person == null || secret == null) return@transaction false
         dao.deleteInvite(row.inviteId)
 
         // What is still disputed from an earlier connection with them goes on in this one.
-        val before = dao.channels().firstOrNull { it.personId == person.id }?.let { old ->
-            book.load().sides.getValue(old.channelId).also { dao.deleteChannel(old.channelId) }
-        }
+        val before = book.lastWith(person.id, around)?.also { dao.deleteChannel(it.channelId) }
         val peer = readPeer(row.peer)
         dao.insertChannel(
             ChannelRow(
@@ -411,8 +416,6 @@ class Pairing(
 
     private suspend fun isConnected(personId: Long) = dao.channels().any { it.personId == personId && it.isOn }
 
-    private val ChannelRow.isOn: Boolean get() = stage != Stage.Left.name && stage != Stage.PeerLeft.name
-
     private suspend fun InviteRow.becomes(state: InviteState) = dao.updateInvite(copy(state = state.name))
 
     private companion object {
@@ -426,6 +429,18 @@ class Pairing(
         const val UNANSWERED_MS = 6 * 24 * 60 * 60_000L
     }
 }
+
+/** The connection there has been with someone, which is over from here on: another one takes its place. */
+internal suspend fun Book.lastWith(personId: Long, around: Surroundings): Side? {
+    val phone = load()
+    val old = phone.sideOf(personId) ?: return null
+    val after = phone.ended(old.channelId, Stage.Left, around)
+    if (after != phone) save(phone, after)
+    return after.sides.getValue(old.channelId)
+}
+
+/** Not over, for either person. */
+val ChannelRow.isOn: Boolean get() = !Stage.valueOf(stage).over
 
 val InviteRow.at: InviteState get() = InviteState.valueOf(state)
 

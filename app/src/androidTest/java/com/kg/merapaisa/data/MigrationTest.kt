@@ -817,7 +817,7 @@ class MigrationTest {
                     "INSERT INTO sync_outbox (channelId, envelopeId, body, own, taken, urgent, number, tally, attempts, createdAt) " +
                         "VALUES ('$channel', 'env-$channel', '{}', '', 0, 0, 1, '', 0, 1)"
                 )
-                db.execSQL("INSERT INTO sync_aside (turn, personId, row) VALUES ('t$person', $person, '{}')")
+                db.execSQL("INSERT INTO sync_aside (uid, personId, turn, row) VALUES ('u$person', $person, 't@1', '{}')")
             }
 
             db.execSQL("DELETE FROM persons WHERE id = 2")

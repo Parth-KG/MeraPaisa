@@ -21,11 +21,11 @@ fun emptyDatabase(): AppDatabase =
 
 /** A phone whose ledger and connections are in [db]. */
 fun databaseHome(db: AppDatabase, around: Surroundings, kept: Book = SyncStore(db)) =
-    Home(db.personDao(), db.groupDao(), kept, around, OnDevice) { channelId, personId, inviter ->
+    Home(db.personDao(), db.groupDao(), kept, around, OnDevice, close = { db.syncDao().deleteChannel(it) }) { channelId, personId, inviter ->
         db.syncDao().insertChannel(
             ChannelRow(
                 channelId = channelId, personId = personId, personUid = "", inviter = inviter, stage = Stage.Pairing.name,
-                peerDeviceId = "", peerSignKey = "", peerName = "", currency = "INR", wrappedKey = "", createdAt = 0
+                peerDeviceId = "", peerSignKey = "", peerName = "", currency = "INR", wrappedKey = "a key", createdAt = 0
             )
         )
     }

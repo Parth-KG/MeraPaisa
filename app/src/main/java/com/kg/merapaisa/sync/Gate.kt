@@ -12,23 +12,28 @@ import com.kg.merapaisa.sync.rules.Asked
 import com.kg.merapaisa.sync.rules.Phone
 import com.kg.merapaisa.sync.rules.Refusal
 import com.kg.merapaisa.sync.rules.Row
+import com.kg.merapaisa.sync.rules.Side
 import com.kg.merapaisa.sync.rules.Surroundings
 import com.kg.merapaisa.sync.rules.Written
 import com.kg.merapaisa.sync.rules.accept
 import com.kg.merapaisa.sync.rules.approve
+import com.kg.merapaisa.sync.rules.askToCompare
 import com.kg.merapaisa.sync.rules.decline
 import com.kg.merapaisa.sync.rules.delete
 import com.kg.merapaisa.sync.rules.dispute
+import com.kg.merapaisa.sync.rules.endRead
 import com.kg.merapaisa.sync.rules.fix
 import com.kg.merapaisa.sync.rules.heardOf
 import com.kg.merapaisa.sync.rules.letGo
 import com.kg.merapaisa.sync.rules.offer
 import com.kg.merapaisa.sync.rules.record
+import com.kg.merapaisa.sync.rules.remove
 import com.kg.merapaisa.sync.rules.rewritten
 import com.kg.merapaisa.sync.rules.sayTheSame
 import com.kg.merapaisa.sync.rules.settleHere
 import com.kg.merapaisa.sync.rules.settleMoves
 import com.kg.merapaisa.sync.rules.tied
+import com.kg.merapaisa.sync.rules.with
 import com.kg.merapaisa.sync.rules.withdraw
 import com.kg.merapaisa.sync.store.Book
 import com.kg.merapaisa.sync.store.GroupPayment
@@ -187,15 +192,28 @@ class Gate(
 
     suspend fun settleHere(personId: Long, uid: String, count: Boolean): Outcome = tap { it.settleHere(personId, uid, count, around) }
 
+    // --- The connection itself -----------------------------------------------------------------
+
     /** They have read what came to nothing. */
-    suspend fun heardOf(personId: Long, changes: Set<String>): Outcome = tap { phone ->
-        phone.sideOf(personId)?.let { Asked.Ok(phone.copy(sides = phone.sides + (it.channelId to it.heardOf(changes)))) } ?: Asked.Ok(phone)
+    suspend fun heardOf(personId: Long, changes: Set<String>): Outcome = about(personId) { it.heardOf(changes) }
+
+    /** They have read that the connection is over. */
+    suspend fun endRead(personId: Long): Outcome = about(personId) { it.endRead() }
+
+    /** Compare again. */
+    suspend fun compare(personId: Long): Outcome = about(personId) { it.askToCompare(around) }
+
+    /** Remove connection. */
+    suspend fun remove(personId: Long): Outcome = tap { phone -> Asked.Ok(phone.sideOf(personId)?.let { phone.remove(it.channelId, around) } ?: phone) }
+
+    private suspend fun about(personId: Long, step: (Side) -> Side): Outcome = tap { phone ->
+        Asked.Ok(phone.sideOf(personId)?.let { phone.with(it.channelId, step(it)) } ?: phone)
     }
 
     private suspend fun tap(rule: (Phone) -> Asked): Outcome = book.transaction {
         if (!book.hasAnyone()) return@transaction Outcome.Done
         val phone = book.load()
-        keep(phone, rule(phone))
+        keep(phone, rule(phone)).also { book.forgetFinished() }
     }.also(::report)
 
     // --- The rows ------------------------------------------------------------------------------

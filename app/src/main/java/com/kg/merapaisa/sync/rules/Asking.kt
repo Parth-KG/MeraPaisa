@@ -210,9 +210,12 @@ fun Phone.delete(written: List<Written>, around: Surroundings): Asked {
         theirs.chunked(MAX_LINES).fold(phone) { p, some -> p.changing(p.sides.getValue(channel)) { act(What.Delete, some, around) } }
     }
     // The other person in the move can dispute that it was deleted. This half comes back with theirs then.
-    val turns = sent.sides.values.flatMap { side -> side.shown.entries.values.filter { it.hub }.map { it.turn } }.toSet()
-    val halves = (gone - single.toSet()).filter { (person, row) -> row.turn().let { it.isNotEmpty() && it in turns } && sent.sides.values.none { it.personId == person && it.shown.entries.values.any { e -> e.turn == row.turn() } } }
-    return Asked.Ok(sent.copy(aside = sent.aside + halves.associate { (person, row) -> row.turn() to Aside(person, row) }))
+    val turns = sent.turns()
+    val halves = (gone - single.toSet()).filter { (person, row) -> row.moveId.isNotEmpty() && sent.sideOf(person)?.shown?.entries?.values?.any { it.turn == row.turn() } != true }
+        .mapNotNull { (person, row) -> turns.goesWith(row.turn())?.let { Aside(person, row, it) } }
+        // Nobody else knew of one that was deleted without the turn it goes with, so it is gone for good.
+        .filter { half -> half.turn == half.row.turn() || turns.getValue(half.turn).all { (_, it) -> it.now.row == null } }
+    return Asked.Ok(sent.copy(aside = sent.aside + halves.associateBy { it.row.uid }))
 }
 
 /** Where the halves of a move no longer match, the ledger deletes one of them alone. */
@@ -301,7 +304,7 @@ private fun Phone.halvesOf(personId: Long, moveId: String): List<Row> =
 
 private fun Phone.undo(turn: Turn, around: Surroundings): Phone {
     // What was kept for a turn that has been deleted can't come back once another one follows.
-    val done = copy(aside = aside.filterKeys { moveOf(it) != turn.new.moveId }).turnOver(turn, around)
+    val done = copy(aside = aside.filterValues { it.row.moveId != turn.new.moveId }).turnOver(turn, around)
     val side = done.sideOf(turn.personId) ?: return done
     // Where this turn says nothing to them, they still have to hear that.
     val deleted = side.deletedOf(turn.new.moveId).map { it.forGood() }
@@ -454,8 +457,8 @@ fun Phone.letGo(personId: Long, around: Surroundings): Phone {
     val left = side.cut(around)
     val turns = side.shown.entries.values.filter { it.hub && it.now.row != null }.map { it.turn }.toSet()
     val without = here.with(side.channelId, left.copy(rows = emptyMap(), agreed = Agreed()))
-    return here.aside.filterKeys { it in turns }.entries
-        .fold(without) { phone, (turn, half) -> phone.alone(half.personId, half.row, around).let { it.copy(aside = it.aside - turn) } }
+    return here.aside.values.filter { it.turn in turns }
+        .fold(without) { phone, half -> phone.alone(half.personId, half.row, around).let { it.copy(aside = it.aside - half.row.uid) } }
         .remove(side.channelId, around)
 }
 
@@ -464,7 +467,7 @@ fun Phone.tied(personId: Long): Refusal? {
     val side = sideOf(personId)
     return when {
         side?.connected == true -> Refusal.NotWhileConnected
-        side?.agreed?.entries?.isNotEmpty() == true || aside.any { (turn, half) -> half.personId == personId && isDisputed(moveOf(turn)) } ->
+        side?.agreed?.entries?.isNotEmpty() == true || aside.values.any { it.personId == personId && isDisputed(it.row.moveId) } ->
             Refusal.Disputed
         else -> null
     }

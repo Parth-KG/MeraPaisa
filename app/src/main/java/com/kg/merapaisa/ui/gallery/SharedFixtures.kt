@@ -108,5 +108,10 @@ object SharedFixtures {
     }
 
     /** The same disputes once the connection is gone, which each settles alone. */
-    val ended: Pair<List<Transaction>, SharedHistory> by lazy { history(asha, Phone(mapOf("a" to side(asha, disputed.filter { it.open }, stage = Stage.PeerLeft)))) }
+    val ended: Pair<List<Transaction>, SharedHistory> by lazy { over(Stage.PeerLeft) }
+
+    /** This person has a new phone, and the connection stayed on the one before. */
+    val cut: Pair<List<Transaction>, SharedHistory> by lazy { over(Stage.Cut) }
+
+    private fun over(stage: Stage) = history(asha, Phone(mapOf("a" to side(asha, disputed.filter { it.open }, stage = stage))))
 }

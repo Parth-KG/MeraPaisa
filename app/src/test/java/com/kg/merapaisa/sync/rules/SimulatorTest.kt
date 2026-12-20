@@ -57,6 +57,6 @@ class SimulatorTest {
             listOf("disputes an entry", "disputes a change", "disputes a move", "accepts", "fixes", "withdraws", "says the same") +
             listOf("approves", "declines", "takes an offer back", "offers again", "counts it here", "deletes it here") +
             listOf("EntryWaits", "OffersWait", "Disputed", "HalfOfMove").map { "refused $it" } +
-            listOf("removed", "deleted a person", "moved from the group", "undone in the group", "died halfway", "both the same", "ended alike")
+            listOf("removed", "deleted a person", "connected again", "connected another phone", "moved from the group", "undone in the group", "died halfway", "both the same", "ended alike")
     }
 }

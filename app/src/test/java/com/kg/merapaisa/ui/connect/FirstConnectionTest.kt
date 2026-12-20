@@ -107,6 +107,28 @@ class FirstConnectionTest {
     }
 
     @Test
+    fun `a connection that has been there for a while says what both have and when something last came`() {
+        val now = Calendar.getInstance().apply { clear(); set(2026, Calendar.DECEMBER, 20, 16, 17) }.timeInMillis
+        fun says(step: ConnectStep.Connected) = ConnectWords.connected("Asha", step.copy(steady = true), now)
+        assertEquals("The two of you have no entries together yet.", says(ConnectStep.Connected()))
+        assertEquals("You both have the same entry. 1 counts only on your phone.", says(ConnectStep.Connected(matched = 1, onlyHere = 1)))
+        val before = Calendar.getInstance().apply { timeInMillis = now; add(Calendar.DAY_OF_YEAR, -1) }.timeInMillis
+        assertEquals(
+            "You both have the same 14 entries. 2 are disputed. 3 count only on your phone. Last heard from Asha's phone at ${ConnectWords.time(before, now)}.",
+            says(ConnectStep.Connected(matched = 14, disputed = 2, onlyHere = 3, heardAt = before))
+        )
+        assertTrue(says(ConnectStep.Connected(comparing = true)).startsWith("The two phones are comparing"))
+    }
+
+    @Test
+    fun `removing a connection says what becomes of both ledgers, and of what is disputed`() {
+        val plain = "Nothing new reaches either phone after this. You both keep your ledgers as they are. Asha is told. To connect again you'll need a new QR or link."
+        assertEquals(plain, ConnectWords.removing("Asha", 0))
+        assertTrue("The disputed entry stays marked" in ConnectWords.removing("Asha", 1))
+        assertTrue("The 2 disputed entries stay marked" in ConnectWords.removing("Asha", 2))
+    }
+
+    @Test
     fun `an entry with no note says which way it went, and its time has the year only when that isn't this one`() {
         assertEquals("You paid for them", ReviewWords.title(row("a", 5_00, note = " ")))
         assertEquals("They paid for you", ReviewWords.title(row("a", -5_00, note = "")))

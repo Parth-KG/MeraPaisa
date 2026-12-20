@@ -76,21 +76,21 @@ class Reference(private val you: String, private val them: String, entries: Map<
             val offer = offers[id] ?: continue
             val uid = offer.uid
             if (offer.owner == who || uid in things) continue
-            things[uid] = Thing(offer.owner, uid in movesOffered, Said(offer.owner, offer.since, offer.amount)).also { it.touched[who] = seq }
+            things[uid] = Thing(offer.owner, id in movesOffered, Said(offer.owner, offer.since, offer.amount)).also { it.touched[who] = seq }
             offers.values.removeAll { it.uid == uid }
         }
         op.no.forEach { offers.remove(it) }
         return true
     }
 
-    /** Of what kind an offered entry is. */
+    /** Those of them that are part of a move. */
     val movesOffered = HashSet<String>()
 
     private fun changed(seq: Long, who: String, op: Op.Change): Boolean {
         if (op.what == What.Offer) {
             val put = op.lines.single() as Line.Put
             if (put.uid in things || offers.values.any { it.owner == who && it.uid == put.uid }) return false
-            if (put.kind == Kind.Move) movesOffered += put.uid
+            if (put.kind == Kind.Move) movesOffered += op.id
             offers[op.id] = Waits(who, put.uid, put.amountMinor, seq)
             return true
         }

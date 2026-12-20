@@ -123,7 +123,14 @@ fun EntryHistoryScreen(person: PersonWithBalance, viewModel: MainViewModel, conn
         onStep = { connecting.take(person.id, it) },
         onFix = { uid, to -> connecting.fix(person.id, uid, to) },
         onRefused = { connecting.sayWhyNot(person.id, it) },
-        onNotice = { if (it.step == NoticeStep.GoThrough) connecting.openReview(person.id) else connecting.heardOf(person.id, it.ids) }
+        onNotice = { notice, step ->
+            when (step) {
+                NoticeStep.GoThrough -> connecting.openReview(person.id)
+                NoticeStep.ConnectAgain -> connecting.openFor(person.id, again = true)
+                NoticeStep.GotIt -> connecting.heardOf(person.id, notice.ids)
+                NoticeStep.EndRead -> connecting.endRead(person.id)
+            }
+        }
     )
 }
 
@@ -149,7 +156,7 @@ fun EntryHistoryContent(
     onStep: (LineAction) -> Unit = {},
     onFix: (String, Transaction) -> Unit = { _, _ -> },
     onRefused: (Refusal) -> Unit = {},
-    onNotice: (HistoryNotice) -> Unit = {}
+    onNotice: (HistoryNotice, NoticeStep) -> Unit = { _, _ -> }
 ) {
     val theme = LocalAppTheme.current
     val lines = shared.lines
@@ -253,7 +260,7 @@ fun EntryHistoryContent(
                 ),
             contentPadding = PaddingValues(bottom = Spacing.lg)
         ) {
-            items(shared.notices) { notice -> Notice(notice) { onNotice(notice) } }
+            items(shared.notices) { notice -> Notice(notice) { onNotice(notice, it) } }
             days.forEach { day ->
                 item(key = "day-${day.key}") { DayHeading(day.heading) }
                 // The index restarts inside each day, so the first line of a day carries no
@@ -521,14 +528,16 @@ internal fun asksFirst(line: HistoryLine, action: LineAction, person: PersonWith
 
 /** Something to answer or to know about, above the days. */
 @Composable
-private fun Notice(notice: HistoryNotice, onAnswer: () -> Unit) {
+private fun Notice(notice: HistoryNotice, onAnswer: (NoticeStep) -> Unit) {
     val theme = LocalAppTheme.current
     Column(Modifier.fillMaxWidth().padding(top = Spacing.lg)) {
         Column(Modifier.padding(horizontal = Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             notice.lines.forEach { Text(it, style = MeraPaisaType.body, color = theme.textPrimary) }
         }
-        if (notice.step != null) TextButton(onClick = onAnswer, modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = Spacing.xs)) {
-            ButtonLabel(notice.step.label, color = theme.primary)
+        if (notice.steps.isNotEmpty()) FlowRow(Modifier.padding(horizontal = Spacing.xs)) {
+            notice.steps.forEach { step ->
+                TextButton(onClick = { onAnswer(step) }, modifier = Modifier.heightIn(min = 48.dp)) { ButtonLabel(step.label, color = theme.primary) }
+            }
         }
     }
 }

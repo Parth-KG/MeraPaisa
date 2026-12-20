@@ -8,22 +8,31 @@ import com.kg.merapaisa.sync.wire.What
 /** Applies a message to the connection it came on, and then to any move it has something to say about. */
 fun Phone.receive(channelId: String, seq: Long, arrived: Arrived, around: Surroundings): Phone {
     val side = sides[channelId] ?: return this
-    val out = aside.values.filter { it.personId == side.personId }.associate { it.row.uid to it.row }
-    val next = side.receive(seq, arrived, out, around).matchIfReady(around)
+    val next = side.receive(seq, arrived, outOf(side.personId), around).matchIfReady(around)
     // A comparing says nothing of what was deleted before it.
     val compared = side.stage == Stage.Matching && next.stage == Stage.Active
     val here = if (compared) keeping(side, next) else this
-    return here.with(channelId, next).let { if (compared) it.goneAfter(side, next, around) else it }.settleMoves(around)
+    return here.with(channelId, next).let { if (compared) it.goneAfter(side, next, turns(), around) else it }.settleMoves(around)
+}
+
+private fun Phone.outOf(personId: Long): Out {
+    val theirs = aside.values.filter { it.personId == personId }.ifEmpty { return Out() }
+    val turns = turns()
+    return Out(
+        rows = theirs.associate { it.row.uid to it.row },
+        held = theirs.filter { half -> turns[half.turn]?.any { (_, it) -> it.now.row != null } == true }.map { it.row.uid }.toSet()
+    )
 }
 
 /**
  * They had said that a move shouldn't have been deleted, and accepted it just before the two were compared.
  * Their half is gone with that, and nobody else is left to say so about the rest.
  */
-private fun Phone.goneAfter(before: Side, after: Side, around: Surroundings): Phone {
+private fun Phone.goneAfter(before: Side, after: Side, were: Turns, around: Surroundings): Phone {
     val accepted = before.shown.entries.values.filter { it.hub && it.now.row == null && it.counting != null && it.localUid !in after.rows }.map { it.turn }.toSet()
     if (accepted.isEmpty()) return this
-    return looseHalves(accepted - turns().keys).values.flatten().fold(this) { phone, (person, row) -> phone.writeHere(person, row.uid, null, around) }
+    val gone = looseHalves(were).filterKeys { it in accepted && it !in turns() }
+    return gone.values.flatten().fold(this) { phone, (person, row) -> phone.writeHere(person, row.uid, null, around) }
 }
 
 /**
@@ -33,8 +42,14 @@ private fun Phone.goneAfter(before: Side, after: Side, around: Surroundings): Ph
 fun Phone.caughtUp(channelId: String, last: Long, closed: Boolean, around: Surroundings): Phone {
     val side = sides[channelId] ?: return this
     if (side.newer) return this
-    val told = if (last > side.cursor) side.missed(last, around) else side
-    return with(channelId, if (closed && !told.ended) told.end(Stage.PeerLeft, around) else told).settleMoves(around)
+    val told = with(channelId, if (last > side.cursor) side.missed(last, around) else side)
+    return if (closed) told.ended(channelId, Stage.Gone, around) else told.settleMoves(around)
+}
+
+/** A connection that is over without this person having removed it. One that had ended before stays as it was. */
+fun Phone.ended(channelId: String, stage: Stage, around: Surroundings): Phone {
+    val side = sides[channelId] ?: return this
+    return (if (side.ended) this else with(channelId, side.end(stage, around))).settleMoves(around)
 }
 
 /** Remove connection. From here on this person's ledger is nobody else's again. */
@@ -52,14 +67,18 @@ internal fun Phone.with(channelId: String, side: Side): Phone = copy(sides = sid
  *
  * The phone that made the move is the only one that knows everyone in it. When one of them disputes it,
  * this phone tells the others that it doesn't count, and tells them again when it does. Someone whose
- * phone hasn't got their half has it taken out of the ledger here, and put back the same way.
+ * phone hasn't got their half has it taken out of the ledger here, and put back the same way. A turn that
+ * nobody else has stands or falls with the one before it, which it undoes.
  */
 fun Phone.settleMoves(around: Surroundings): Phone {
     val turns = turns()
     if (turns.isEmpty() && aside.isEmpty() && sides.values.none { it.ended }) return this
     // What was taken out went with the move, when that was taken back for good. Or they have it now as well.
-    var phone = copy(aside = aside.filter { (turn, out) -> turns[turn]?.none { (_, half) -> half.localUid == out.row.uid } == true })
-    val loose = phone.looseHalves(turns.keys)
+    val kept = aside.filterValues { out -> out.turn in turns && sideOf(out.personId)?.shown?.entries?.values?.any { it.localUid == out.row.uid } != true }
+    // Someone can have got the turn it belongs to since, or the one before it.
+    var phone = copy(aside = kept.mapValues { (_, out) -> out.copy(turn = turns.goesWith(out.row.turn()) ?: out.turn) })
+    val loose = phone.looseHalves(turns)
+    val out = phone.aside.values.groupBy { turns.goesWith(it.row.turn()) }
     val counting = turns.keys.groupBy { moveOf(it) }.values.flatMap { counting(it, turns) }.toSet()
     val disputed = turns.filterValues { halves -> halves.any { (_, half) -> half.dispute != Dispute.None } }.keys.map { moveOf(it) }.toSet()
     for ((turn, halves) in turns) {
@@ -72,11 +91,10 @@ fun Phone.settleMoves(around: Surroundings): Phone {
             if (stands) phone = phone.with(channelId, on.act(What.Withdraw, listOf(Line.Withdraw(half.uid)), around))
             else if ((half.counting != null) != wanted) phone = phone.with(channelId, on.count(half.uid, wanted, around))
         }
-        val out = phone.aside[turn]
-        if (wanted && out != null) {
-            phone = phone.alone(out.personId, out.row, around).let { it.copy(aside = it.aside - turn) }
-        } else if (!wanted) loose[turn]?.forEach { (person, row) ->
-            phone = phone.writeHere(person, row.uid, null, around).let { it.copy(aside = it.aside + (turn to Aside(person, row))) }
+        if (wanted) out[turn]?.forEach { (person, row) ->
+            phone = phone.alone(person, row, around).let { it.copy(aside = it.aside - row.uid) }
+        } else loose[turn]?.forEach { (person, row) ->
+            phone = phone.writeHere(person, row.uid, null, around).let { it.copy(aside = it.aside + (row.uid to Aside(person, row, turn))) }
         }
     }
     // After a connection is gone, only what is still disputed has to be remembered.
@@ -86,7 +104,7 @@ fun Phone.settleMoves(around: Surroundings): Phone {
     }
     if (settled.aside.isEmpty()) return settled
     val left = settled.turns().keys
-    return settled.copy(aside = settled.aside.filterKeys { it in left })
+    return settled.copy(aside = settled.aside.filterValues { it.turn in left })
 }
 
 /**
@@ -96,13 +114,15 @@ fun Phone.settleMoves(around: Surroundings): Phone {
 private fun Phone.keeping(side: Side, after: Side): Phone {
     val lost = side.shown.entries.values
         .filter { it.hub && it.turn.isNotEmpty() && it.now.row == null && it.uid !in after.shown.entries && (it.counting == null || it.localUid !in after.rows) }
-        .mapNotNull { half -> half.before?.row?.let { half.turn to Aside(side.personId, it) } }
-        .filter { (turn, _) -> sides.values.any { other -> other !== side && other.shown.entries.values.any { it.hub && it.turn == turn } } }
-    return if (lost.isEmpty()) this else copy(aside = aside + lost)
+        .mapNotNull { half -> half.before?.row?.let { Aside(side.personId, it, half.turn) } }
+        .filter { lost -> sides.values.any { other -> other !== side && other.shown.entries.values.any { it.hub && it.turn == lost.turn } } }
+    return if (lost.isEmpty()) this else copy(aside = aside + lost.associateBy { it.row.uid })
 }
 
 /** The halves both phones have of every move made here, by its turn and with the connection each is on. */
-private fun Phone.turns(): Map<String, List<Pair<String, Shared>>> {
+private typealias Turns = Map<String, List<Pair<String, Shared>>>
+
+internal fun Phone.turns(): Turns {
     val turns = LinkedHashMap<String, MutableList<Pair<String, Shared>>>()
     sides.values.forEach { side ->
         side.shown.entries.values.forEach { if (it.hub && it.turn.isNotEmpty()) turns.getOrPut(it.turn) { mutableListOf() } += side.channelId to it }
@@ -111,10 +131,19 @@ private fun Phone.turns(): Map<String, List<Pair<String, Shared>>> {
 }
 
 /**
+ * The turn that [turn] stands or falls with: itself, or where no other phone has it, the last one before it
+ * that one does. Null where it stands for itself. One that can't come back any more has nothing after it.
+ */
+internal fun Turns.goesWith(turn: String): String? =
+    if (turn in this) turn else keys.filter { other ->
+        moveOf(other) == moveOf(turn) && timeOf(other) < timeOf(turn) && getValue(other).any { (_, half) -> !half.final }
+    }.maxByOrNull { timeOf(it) }
+
+/**
  * Which turns of one move count. While one is disputed, neither does what came after it in that move: it
  * would undo something that doesn't count. A disputed delete brings back what went with it.
  */
-private fun counting(move: List<String>, turns: Map<String, List<Pair<String, Shared>>>): List<String> {
+private fun counting(move: List<String>, turns: Turns): List<String> {
     val halves = move.flatMap { turn -> turns.getValue(turn).map { (channel, half) -> Triple(timeOf(turn), channel, half) } }
     val until = halves.filter { it.third.dispute == Dispute.Entry }.minOfOrNull { it.first } ?: Long.MAX_VALUE
     val back = halves.filter { it.third.dispute == Dispute.Change }.maxOfOrNull { (_, channel, half) -> halves.deletedWith(channel, half) } ?: Long.MIN_VALUE
@@ -134,7 +163,7 @@ internal fun Phone.takeOut(channelId: String, entry: Shared, around: Surrounding
     val turns = turns().filterKeys { moveOf(it) == move }
     // What they are comparing has the other half in it, and one phone can't take it out of that.
     sides.values.firstOrNull { side ->
-        side.connected && side.stage == Stage.Matching && (aside.any { (turn, half) -> half.personId == side.personId && moveOf(turn) == move } || turns.values.any { halves -> halves.any { it.first == side.channelId } })
+        side.connected && side.stage == Stage.Matching && (aside.values.any { half -> half.personId == side.personId && half.row.moveId == move } || turns.values.any { halves -> halves.any { it.first == side.channelId } })
     }?.let { return Asked.No(it.personId, Refusal.Comparing) }
     val halves = turns.flatMap { (turn, halves) -> halves.map { (channel, half) -> Triple(timeOf(turn), channel, half) } }
     val lines: List<Pair<String, Line>> = if (entry.now.row == null) {
@@ -154,11 +183,15 @@ internal fun Phone.takeOut(channelId: String, entry: Shared, around: Surrounding
     })
 }
 
-/** Halves that are only in this phone's own ledger, by the turn they are part of. */
-private fun Phone.looseHalves(turns: Set<String>): Map<String, List<Pair<Long, Row>>> {
+/** Halves that are only in this phone's own ledger, by the turn they go with. */
+private fun Phone.looseHalves(turns: Turns): Map<String, List<Pair<Long, Row>>> {
+    if (turns.isEmpty()) return emptyMap()
+    val moves = turns.keys.map { moveOf(it) }.toSet()
     val rows = ledgers.flatMap { (person, rows) -> rows.values.map { person to it } } +
-        sides.values.flatMap { side -> if (turns.isEmpty()) emptyList() else side.alone.values.map { side.personId to it } }
-    return rows.filter { (_, row) -> row.moveId.isNotEmpty() && row.turn() in turns }.groupBy { it.second.turn() }
+        sides.values.flatMap { side -> side.alone.values.map { side.personId to it } }
+    val loose = LinkedHashMap<String, MutableList<Pair<Long, Row>>>()
+    rows.filter { (_, row) -> row.moveId in moves }.forEach { half -> turns.goesWith(half.second.turn())?.let { loose.getOrPut(it) { mutableListOf() } += half } }
+    return loose
 }
 
 private fun Side.count(uid: String, counts: Boolean, around: Surroundings): Side {

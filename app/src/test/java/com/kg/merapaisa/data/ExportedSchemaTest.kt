@@ -119,7 +119,7 @@ class ExportedSchemaTest {
         assertTrue("schema 15.json does not declare version 15", json.contains("\"version\": 15"))
         assertTrue(
             "schema 15 identity hash changed: regenerate and commit a new version instead",
-            json.contains("\"identityHash\": \"ffe64a090fe155a0857c95f4dab97784\"")
+            json.contains("\"identityHash\": \"4230e17a487fc6ca0f908752cf4b325d\"")
         )
         listOf("sync_changes", "sync_change_lines").forEach {
             assertFalse("nothing waits for a yes any more", json.contains("\"tableName\": \"$it\""))

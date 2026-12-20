@@ -94,8 +94,8 @@ interface SyncDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putAside(halves: List<AsideRow>)
 
-    @Query("DELETE FROM sync_aside WHERE turn = :turn")
-    suspend fun deleteAside(turn: String)
+    @Query("DELETE FROM sync_aside WHERE uid = :uid")
+    suspend fun deleteAside(uid: String)
 
     @Query("SELECT * FROM sync_history ORDER BY channelId ASC, part ASC")
     suspend fun history(): List<HistoryPartRow>

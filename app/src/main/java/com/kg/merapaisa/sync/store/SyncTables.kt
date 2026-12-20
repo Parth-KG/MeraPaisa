@@ -134,8 +134,10 @@ data class UndoneRow(
 )
 data class AsideRow(
     @PrimaryKey
-    val turn: String,
+    val uid: String,
     val personId: Long,
+    /** The turn of the move that it goes with. */
+    val turn: String,
     /** The row, as JSON. */
     val row: String
 )

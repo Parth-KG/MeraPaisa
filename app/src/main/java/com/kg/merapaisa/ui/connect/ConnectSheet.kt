@@ -31,6 +31,7 @@ import com.kg.merapaisa.ui.QrImage
 import com.kg.merapaisa.ui.SecondaryAction
 import com.kg.merapaisa.ui.SheetFoot
 import com.kg.merapaisa.ui.SheetFrame
+import com.kg.merapaisa.ui.dialogs.ActionRow
 import com.kg.merapaisa.ui.theme.MeraPaisaType
 import com.kg.merapaisa.ui.theme.Shapes
 import com.kg.merapaisa.ui.theme.Spacing
@@ -52,6 +53,9 @@ fun ConnectSheet(
     onStopWaiting: () -> Unit,
     onReadOver: () -> Unit,
     onReview: () -> Unit,
+    onCompare: () -> Unit,
+    onAgain: () -> Unit,
+    onRemove: () -> Unit,
     onClose: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -74,6 +78,18 @@ fun ConnectSheet(
                         YourName(state.yourName, "How you appear on $name's phone.", onYourName)
                     }
                 }
+                ConnectStep.Again -> {
+                    Title("Connect again with $name")
+                    Words(ConnectWords.again(name))
+                    if (state.asksName) {
+                        Gap()
+                        YourName(state.yourName, "How you appear on $name's phone.", onYourName)
+                    }
+                }
+                ConnectStep.Leaving -> {
+                    Title("You've removed the connection")
+                    Words("$name hears of it once you're online. Your ledger stays as it is.")
+                }
                 is ConnectStep.Qr -> {
                     Title("Connect with $name")
                     Words("$name scans this with their phone's camera. It works once, in the next 10 minutes.")
@@ -88,12 +104,15 @@ fun ConnectSheet(
                 is ConnectStep.Sent -> {
                     Title("Connect with $name")
                     Words("Your link works until ${ConnectWords.time(step.expiresAt, now)}, and nobody has opened it yet. When $name does, you'll be asked here.")
+                    Gap()
+                    ActionRow("Stop the link", "It won't connect anyone after that.", enabled = state.busy == null) { onStopShowing() }
                 }
                 is ConnectStep.Asked -> {
                     Title("$name's phone wants to connect")
                     ClaimedName(step.claimedName)
                     Gap()
                     Words(ConnectWords.makeSure(name, step.byQr))
+                    if (step.again) { Gap(); Words(ConnectWords.replaces(name)) }
                     ConnectWords.gets(name, state.entryCount)?.let { Gap(); Words(it) }
                 }
                 is ConnectStep.Answered -> {
@@ -114,7 +133,13 @@ fun ConnectSheet(
                 }
                 is ConnectStep.Connected -> {
                     Title("You and $name are connected")
-                    Words(ConnectWords.connected(name, step))
+                    Words(ConnectWords.connected(name, step, now))
+                    if (step.steady) {
+                        Gap()
+                        if (!step.comparing) ActionRow("Compare again", ConnectWords.comparesAgain(step.changeDisputed), onClick = onCompare)
+                        ActionRow("Connect again", "For when $name has a new phone, or has installed Mera Paisa again.", onClick = onAgain)
+                        ActionRow("Remove connection", "You both keep your ledgers as they are.", onClick = onRemove)
+                    }
                 }
             }
             state.problem?.let { FootLine(ConnectWords.problem(it, notDone(step, name)), failure = true) }
@@ -122,7 +147,7 @@ fun ConnectSheet(
 
         SheetFoot(above = scroll) {
             when (step) {
-                ConnectStep.Start -> {
+                ConnectStep.Start, ConnectStep.Again -> {
                     SecondaryAction("Show a QR", enabled = state.canAct) { onMake(InviteKind.Qr) }
                     PrimaryAction("Send a link", enabled = state.canAct || state.busy == ConnectAct.Link, busyLabel = "Making it".takeIf { state.busy != null }) { onMake(InviteKind.Link) }
                 }
@@ -146,7 +171,7 @@ fun ConnectSheet(
                     SecondaryAction("Decide later", enabled = true) { close() }
                     PrimaryAction("Go through them", enabled = true) { scope.launch { sheetState.hide() }.invokeOnCompletion { onReview() } }
                 }
-                is ConnectStep.Answered -> PrimaryAction("Back to your ledger", enabled = true) { close() }
+                is ConnectStep.Answered, ConnectStep.Leaving -> PrimaryAction("Back to your ledger", enabled = true) { close() }
             }
         }
     }
@@ -155,6 +180,7 @@ fun ConnectSheet(
 /** What hasn't happened, after the reason why. */
 private fun notDone(step: ConnectStep, name: String): String = when (step) {
     is ConnectStep.Qr -> "the QR still works"
+    is ConnectStep.Sent -> "the link still works"
     is ConnectStep.Asked -> "$name hasn't had your answer"
     else -> "there's no link yet"
 }

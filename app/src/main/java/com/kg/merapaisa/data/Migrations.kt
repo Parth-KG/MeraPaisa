@@ -533,7 +533,7 @@ val MIGRATION_14_15 = object : Migration(14, 15) {
         )
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS `sync_aside` (" +
-                "`turn` TEXT NOT NULL, `personId` INTEGER NOT NULL, `row` TEXT NOT NULL, PRIMARY KEY(`turn`), " +
+                "`uid` TEXT NOT NULL, `personId` INTEGER NOT NULL, `turn` TEXT NOT NULL, `row` TEXT NOT NULL, PRIMARY KEY(`uid`), " +
                 "FOREIGN KEY(`personId`) REFERENCES `persons`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_aside_personId` ON `sync_aside` (`personId`)")

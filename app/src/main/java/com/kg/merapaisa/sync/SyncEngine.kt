@@ -8,6 +8,7 @@ import com.kg.merapaisa.sync.crypto.Keys
 import com.kg.merapaisa.sync.pairing.Device
 import com.kg.merapaisa.sync.pairing.PairLink
 import com.kg.merapaisa.sync.pairing.Pairing
+import com.kg.merapaisa.sync.pairing.at
 import com.kg.merapaisa.sync.relay.Envelope
 import com.kg.merapaisa.sync.relay.NotTheRelay
 import com.kg.merapaisa.sync.relay.Posting
@@ -17,9 +18,11 @@ import com.kg.merapaisa.sync.relay.SyncAnswer
 import com.kg.merapaisa.sync.rules.Arrived
 import com.kg.merapaisa.sync.rules.Phone
 import com.kg.merapaisa.sync.rules.Side
+import com.kg.merapaisa.sync.rules.Stage
 import com.kg.merapaisa.sync.rules.Surroundings
 import com.kg.merapaisa.sync.rules.caughtUp
 import com.kg.merapaisa.sync.rules.compareIfNeeded
+import com.kg.merapaisa.sync.rules.ended
 import com.kg.merapaisa.sync.rules.hasToSend
 import com.kg.merapaisa.sync.rules.receive
 import com.kg.merapaisa.sync.rules.stamped
@@ -125,7 +128,7 @@ class SyncEngine(
     private suspend fun withDevice(makes: Boolean = false, unless: suspend () -> Boolean, work: suspend Device.() -> Unit): Ending = turn.withLock {
         withContext(Dispatchers.IO) {
             if (unless()) return@withContext if (live().isEmpty()) Ending.Nobody else Ending.CaughtUp
-            val device = device ?: (if (makes) madeKeys() else keys.existing())?.let { Device(it, relayFor(it)) } ?: return@withContext Ending.KeysGone
+            val device = device ?: (if (makes) madeKeys() else keys.existing())?.let { Device(it, relayFor(it)) } ?: return@withContext withoutKeys()
             this@SyncEngine.device = device
             try {
                 device.work()
@@ -142,9 +145,31 @@ class SyncEngine(
     }
 
     /** Keys that can't be read any more are of no use to anyone, so new ones take their place. */
-    private fun madeKeys(): DeviceKeys = keys.existing() ?: run {
+    private suspend fun madeKeys(): DeviceKeys = keys.existing() ?: run {
+        cutOff()
         if (keys.hasKeys()) keys.delete()
         keys.getOrCreate()
+    }
+
+    /**
+     * The connections came along to another phone and their keys didn't, because those stay where they were made.
+     * Keys that are here and can't be read are another matter: that can pass.
+     */
+    private suspend fun withoutKeys(): Ending {
+        if (!keys.hasKeys()) {
+            cutOff()
+            alone()
+        }
+        return Ending.KeysGone
+    }
+
+    /** Without its keys this phone can't say or hear a word on any connection, so they are over. The ledger stays as it is. */
+    private suspend fun cutOff() = book.transaction {
+        for (row in live()) {
+            change { it.ended(row.channelId, Stage.Cut, around) }
+            over(row.channelId)
+        }
+        dao.invites().filter { !it.at.over }.forEach { dao.deleteInvite(it.inviteId) }
     }
 
     /** Connections the relay still knows of. Once it has been told that one is over, its key is gone. */
@@ -282,8 +307,8 @@ class SyncEngine(
     /** The relay has nothing more for this connection, so its key goes. An entry that is still disputed stays. */
     private suspend fun over(id: String) = book.transaction {
         val row = dao.channel(id) ?: return@transaction
-        val side = book.load().sides.getValue(id)
-        if (side.endedHere && side.agreed.entries.isEmpty() && side.undone.isEmpty()) dao.deleteChannel(id) else dao.updateChannel(row.copy(wrappedKey = ""))
+        dao.updateChannel(row.copy(wrappedKey = ""))
+        book.forgetFinished()
     }
 
     private suspend fun change(rule: (Phone) -> Phone): Phone {

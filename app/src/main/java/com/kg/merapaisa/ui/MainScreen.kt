@@ -55,9 +55,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.kg.merapaisa.data.isShareLink
 import com.kg.merapaisa.ui.connect.ConnectSheet
+import com.kg.merapaisa.ui.connect.ConnectStep
 import com.kg.merapaisa.ui.connect.FirstConnectionScreen
 import com.kg.merapaisa.ui.connect.RefusedSheet
 import com.kg.merapaisa.ui.connect.ConnectViewModel
+import com.kg.merapaisa.ui.connect.ConnectWords
 import com.kg.merapaisa.ui.connect.OpenLinkScreen
 import com.kg.merapaisa.ui.connect.OpeningState
 import com.kg.merapaisa.ui.connect.lookEveryMs
@@ -893,6 +895,7 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
             else -> " Their share of $groupSharedCount group expenses passes to whoever paid " +
                 "for each."
         }
+        val connectionNote = if (target.id in connected) " Your connection with them ends, and their own ledger stays as it is." else ""
         // An even balance is nothing to lose, so it is not named as a loss: "Removes their ₹0
         // balance and 0 entries" read as though something were at stake.
         //
@@ -912,7 +915,7 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
         }
         DecisionDialog(
             title = "Delete ${target.name}?",
-            body = "$lead$groupNote$sharedNote This can't be undone.",
+            body = "$lead$groupNote$sharedNote$connectionNote This can't be undone.",
             confirmLabel = "Delete",
             dismissLabel = "Keep ${target.name}",
             destructive = true,
@@ -1038,7 +1041,7 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
     openingLink?.let { opening ->
         OpenLinkScreen(
             state = opening,
-            persons = persons.filter { it.id !in connected },
+            persons = persons,
             onText = connecting::setPasted,
             onOpenText = {
                 val pasted = (opening as? OpeningState.Pasting)?.text.orEmpty()
@@ -1055,6 +1058,7 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
             backLabel = if (ui.showSettingsDialog) "Back to Settings" else "Back to your ledger"
         )
     }
+    var removing by remember(connectSheet?.personId) { mutableStateOf(false) }
     connectSheet?.takeIf { openingLink == null }?.let { sheet ->
         val owner = LocalLifecycleOwner.current
         val lookEveryMs = sheet.step.lookEveryMs
@@ -1073,7 +1077,19 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
             onStopWaiting = connecting::stopWaiting,
             onReadOver = connecting::readOver,
             onReview = { connecting.openReview(sheet.personId) },
+            onCompare = connecting::compareAgain,
+            onAgain = connecting::connectAgain,
+            onRemove = { removing = true },
             onClose = connecting::closeSheet
+        )
+        if (removing) DecisionDialog(
+            title = "Remove the connection with ${sheet.personName}?",
+            body = ConnectWords.removing(sheet.personName, (sheet.step as? ConnectStep.Connected)?.disputed ?: 0),
+            confirmLabel = "Remove connection",
+            dismissLabel = "Stay connected",
+            destructive = true,
+            onConfirm = { removing = false; connecting.remove() },
+            onDismiss = { removing = false }
         )
     }
     review?.let {
