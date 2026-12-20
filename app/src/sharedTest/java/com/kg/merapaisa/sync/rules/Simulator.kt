@@ -232,6 +232,15 @@ class Simulator(
             if (new.stage == Stage.Active && new.connected && new.cursor != old?.cursor) compareWithOther(h, channel, new)
         }
         checkTurns(h, after)
+        checkAside(h, after)
+    }
+
+    /** Half of a move set aside goes by its own turn wherever a connection has that, by the one before only while none does. */
+    private fun checkAside(h: Handset, phone: Phone) {
+        if (phone.aside.isEmpty()) return
+        val turns = phone.turns().keys
+        val behind = phone.aside.values.filter { it.row.turn() in turns && it.turn != it.row.turn() }
+        if (behind.isNotEmpty()) fail("$h has $behind set aside by an older turn than their own, which a connection has")
     }
 
     /** Nothing that is disputed counts, and what does is in the ledger as both have it. */
