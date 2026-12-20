@@ -4,6 +4,7 @@ import com.kg.merapaisa.data.Person
 import com.kg.merapaisa.data.PersonWithBalance
 import com.kg.merapaisa.data.Transaction
 import com.kg.merapaisa.data.planTakeBack
+import com.kg.merapaisa.ui.connect.OnPhones
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -31,8 +32,11 @@ class MoveWordsTest {
     private fun turn(of: List<Transaction>, at: Long) =
         of.map { it.copy(id = ++id, uid = "u$id", amountMinor = -it.amountMinor, timestamp = at) }
 
-    private fun words(on: PersonWithBalance, rows: List<Transaction>) =
-        MoveWords(on, rows.filter { it.personId == on.id }, rows.filter { it.moveId.isNotEmpty() }, people)
+    private fun words(on: PersonWithBalance, rows: List<Transaction>, phones: OnPhones = OnPhones()) =
+        MoveWords(on, rows.filter { it.personId == on.id }, rows.filter { it.moveId.isNotEmpty() }, people, phones)
+
+    private fun onPhonesOf(rows: List<Transaction>, closedHere: List<Transaction> = emptyList()) =
+        OnPhones(rows.map { it.personId to it.uid }.toSet(), closedHere.map { it.uid }.toSet())
 
     private fun List<Transaction>.of(person: PersonWithBalance) = first { it.personId == person.id }
     private val kept = "Nothing is deleted: the old entries stay in the history."
@@ -210,5 +214,56 @@ class MoveWordsTest {
         val alone = words(rondu, half).delete(half[0])
         assertEquals("Delete", alone.confirm)
         assertTrue(alone.body.contains("The other half of this move is gone, so only this one goes."))
+    }
+
+    @Test
+    fun `whoever has it on their phone too is named, for a delete, a take-back and a Reverse`() {
+        val move = move(rondu, sasti, 10, 100_00)
+        val all = words(rondu, move, onPhonesOf(move))
+        assertTrue(all.delete(move.of(rondu)).body.endsWith("both balances change back. Both are told, and can dispute that. This can't be undone."))
+        val three = move + move(rondu, jo, 20, 50_00) + move(rondu, kamal, 30, 85_00, 1_00)
+        fun after(vararg not: PersonWithBalance) =
+            words(rondu, three, onPhonesOf(three.filter { row -> not.none { it.id == row.personId } })).reverse(move.of(rondu)).body
+        assertTrue(after(), "All 4 are told, and can dispute it." in after())
+        assertTrue(after(kamal), "Rondu, Sasti and Jo are told, and can dispute it." in after(kamal))
+        val sastis = words(rondu, move, onPhonesOf(listOf(move.of(sasti))))
+        assertEquals(
+            "Adds an entry of ₹100 that cancels it. Sasti's ₹100 from this move is taken back too. Sasti is told, and can dispute it. $kept",
+            sastis.takeBack(planTakeBack(move.of(rondu), move)!!).body
+        )
+        val dinner = entry(rondu, 500_00, 5)
+        val lunch = entry(rondu, 50_00, 6)
+        assertEquals(
+            "Adds one entry of ₹550 in their favour that cancels this entry and the 1 newer one, so Rondu's balance goes back to what it was " +
+                "before. Rondu is told, and can dispute it. $kept",
+            words(rondu, listOf(dinner, lunch), onPhonesOf(listOf(dinner, lunch))).reverse(dinner).body
+        )
+    }
+
+    @Test
+    fun `a Reverse that isn't the same on both phones says what each of them gets`() {
+        val dinner = entry(rondu, 500_00, 5)
+        val lunch = entry(rondu, 50_00, 6)
+        val one = words(rondu, listOf(dinner, lunch), onPhonesOf(listOf(dinner))).reverse(dinner).body
+        assertTrue(one, one.startsWith("Cancels this entry and the 1 newer one, ₹550 in their favour"))
+        assertTrue(one, "On Rondu's phone it cancels only the entries you both have. Rondu is told, and can dispute it." in one)
+        // Zero here, and not there: an entry is added on both.
+        val against = entry(rondu, -500_00, 7)
+        val two = words(rondu, listOf(dinner, against), onPhonesOf(listOf(dinner))).reverse(dinner).body
+        assertTrue(two, two.startsWith("Cancels this entry and the 1 newer one. They come to zero, so Rondu's balance stays as it is."))
+        val alone = words(rondu, listOf(dinner, lunch)).reverse(dinner).body
+        assertFalse(alone, "phone" in alone || "told" in alone)
+    }
+
+    @Test
+    fun `what a Settle up closed on this phone alone is left out of a Reverse, and said to stay`() {
+        val only = entry(rondu, 70_00, 1)
+        val dinner = entry(rondu, 500_00, 5)
+        val settled = entry(rondu, -500_00, 8)
+        val closing = entry(rondu, -70_00, 8)
+        val words = words(rondu, listOf(only, dinner, settled, closing), onPhonesOf(listOf(dinner, settled), closedHere = listOf(only, closing)))
+        assertEquals(500_00L, words.planFrom(settled).hereMinor)
+        assertTrue(words.reverse(settled).body, "What was settled up on this phone alone stays that way. Rondu is told" in words.reverse(settled).body)
+        assertFalse("with both in the range nothing is left over", "stays that way" in words.reverse(only).body)
     }
 }

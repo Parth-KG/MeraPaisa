@@ -46,7 +46,8 @@ class FirstConnectionTest {
         assertEquals(1_200_00L, state.balanceMinor)
         assertEquals(1_450_00L, state.balanceAfterMinor)
         assertEquals("Now Asha owes you ₹1,200. With these 2, Asha owes you ₹1,450.", ReviewWords.balances(state))
-        assertEquals("Approve all 2", ReviewWords.approveAll(state.theirs.size))
+        assertEquals("Approve both", ReviewWords.approveAll(state.theirs.size))
+        assertEquals("Approve all 3", ReviewWords.approveAll(3))
     }
 
     @Test

@@ -50,8 +50,10 @@ class ConnectWordsTest {
     fun whatTheyGetIsCounted() {
         assertNull(ConnectWords.gets("Asha", 0))
         assertEquals("Asha gets the one entry you have together, its note included.", ConnectWords.gets("Asha", 1))
+        assertEquals("Asha gets both entries you have together, notes included.", ConnectWords.gets("Asha", 2))
         assertEquals("Asha gets all 14 entries you have together, notes included.", ConnectWords.gets("Asha", 14))
         assertNull(ConnectWords.theyGet(0))
+        assertEquals("They get both entries you have with them, notes included.", ConnectWords.theyGet(2))
         assertEquals("They get all 14 entries you have with them, notes included.", ConnectWords.theyGet(14))
     }
 

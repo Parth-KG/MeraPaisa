@@ -91,6 +91,7 @@ class DialogButtonsTest {
         val confirm = bounds("confirm")
         val dismiss = bounds("dismiss")
         assertEquals("one line", confirm.top, dismiss.top)
-        assertEquals(dismiss.across(), confirm.across())
+        // Whole pixels, so the two can differ by a hair once they are turned back into dp.
+        assertEquals(dismiss.across().value, confirm.across().value, 0.01f)
     }
 }

@@ -56,7 +56,9 @@ fun ConnectSheet(
     onCompare: () -> Unit,
     onAgain: () -> Unit,
     onRemove: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    /** Where closing goes, named: Settings when it was opened from there, the ledger otherwise. */
+    backLabel: String = "Back to your ledger"
 ) {
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -162,16 +164,16 @@ fun ConnectSheet(
                 }
                 is ConnectStep.Waiting -> {
                     SecondaryAction("Stop waiting", enabled = state.busy == null) { onStopWaiting() }
-                    PrimaryAction("Back to your ledger", enabled = true) { close() }
+                    PrimaryAction(backLabel, enabled = true) { close() }
                 }
-                is ConnectStep.Over -> PrimaryAction("Back to your ledger", enabled = true) {
+                is ConnectStep.Over -> PrimaryAction(backLabel, enabled = true) {
                     scope.launch { sheetState.hide() }.invokeOnCompletion { onReadOver() }
                 }
-                is ConnectStep.Connected -> if (step.toAnswer == 0) PrimaryAction("Back to your ledger", enabled = true) { close() } else {
+                is ConnectStep.Connected -> if (step.toAnswer == 0) PrimaryAction(backLabel, enabled = true) { close() } else {
                     SecondaryAction("Decide later", enabled = true) { close() }
                     PrimaryAction("Go through them", enabled = true) { scope.launch { sheetState.hide() }.invokeOnCompletion { onReview() } }
                 }
-                is ConnectStep.Answered, ConnectStep.Leaving -> PrimaryAction("Back to your ledger", enabled = true) { close() }
+                is ConnectStep.Answered, ConnectStep.Leaving -> PrimaryAction(backLabel, enabled = true) { close() }
             }
         }
     }

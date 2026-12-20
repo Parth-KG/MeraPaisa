@@ -172,6 +172,22 @@ abstract class RestoringChecks {
     }
 
     @Test
+    fun aConnectionWithNobodyInTheFileCanBeRemovedWithoutSayingWhoTheyAre() {
+        val file = you.saves()
+        val channel = connected()
+        you.records(ronduHere, 500, "Lunch")
+        everyoneCatchesUp(you, rondu)
+        rondu.disputes(youThere, "Lunch")
+        everyoneCatchesUp(rondu, you)
+        assertEquals(listOf("Rondu"), you.restores(file, RestoreMode.Replace))
+        rondu.records(youThere, -50, "Tea")
+        you.home.run { you.restoring.remove(channel) }
+        everyoneCatchesUp(rondu, you)
+        assertNull("nothing of it is left here", you.home.load().sides[channel])
+        assertTrue("and Rondu is told", rondu.side(youThere).endUnread)
+    }
+
+    @Test
     fun someoneKeptInAnotherCurrencyInTheFileIsntThem() {
         connected()
         you.records(ronduHere, 500, "Lunch")

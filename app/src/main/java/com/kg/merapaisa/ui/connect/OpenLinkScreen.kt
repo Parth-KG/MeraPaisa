@@ -113,6 +113,12 @@ private fun ChooseScreen(
         item { Spacer(Modifier.height(Spacing.lg)) }
         item { Paragraph("This name came with the link, so make sure you were expecting it.", colour = theme.textPrimary) }
 
+        // Above the people, who can be a long list: without it there is no connecting.
+        if (state.asksName) item {
+            Spacer(Modifier.height(Spacing.lg))
+            YourName(state.yourName, "How you appear on their phone.", onYourName)
+        }
+
         item { SectionHeading("Who is this in your ledger?") }
         itemsIndexed(eligible, key = { _, person -> "person-${person.id}" }) { index, person ->
             if (index > 0) RowDivider()
@@ -147,10 +153,6 @@ private fun ChooseScreen(
             Paragraph(ConnectWords.otherPhone(other.name), colour = theme.textPrimary)
         }
 
-        if (state.asksName) item {
-            Spacer(Modifier.height(Spacing.xl))
-            YourName(state.yourName, "How you appear on their phone.", onYourName)
-        }
         item {
             Spacer(Modifier.height(Spacing.xl))
             Paragraph(

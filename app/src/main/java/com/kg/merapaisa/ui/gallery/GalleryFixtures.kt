@@ -30,7 +30,10 @@ import com.kg.merapaisa.ui.RestoreSource
 import com.kg.merapaisa.ui.ShareFlowState
 import com.kg.merapaisa.ui.UpdateFlowState
 import com.kg.merapaisa.ui.backup.restoreDoneMessage
+import com.kg.merapaisa.ui.connect.ConnectedPeople
+import com.kg.merapaisa.ui.connect.ConnectedPerson
 import com.kg.merapaisa.ui.connect.FirstConnectionState
+import com.kg.merapaisa.ui.connect.Nameless
 import com.kg.merapaisa.ui.connect.OfferLine
 
 /**
@@ -370,6 +373,15 @@ object Fixtures {
     val backupDoneConnected: BackupFlowState.Done
         get() = restoreDoneMessage(backupReviewConnected.plan, asked = listOf("Asha"), alone = listOf("Bilal")).let { (title, detail) -> BackupFlowState.Done(title, detail) }
     private val connected = mapOf(asha.id to "Asha", bilal.id to "Bilal")
+
+    /** Two people connected, one of them with something to settle, and a connection a restored backup has nobody for. */
+    val connections = ConnectedPeople(
+        people = listOf(
+            ConnectedPerson(asha, "14 entries on both phones, last heard from at 6:40 pm"),
+            ConnectedPerson(chaitanya, "128 entries on both phones, 2 disputed, 1 to go through, last heard from at 11:05 am on 12 Nov")
+        ),
+        nameless = listOf(Nameless("c", "Bilal", "INR"))
+    )
 
     val backupDone = BackupFlowState.Done(
         "Ledger restored",

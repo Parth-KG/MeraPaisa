@@ -74,8 +74,27 @@ data class SharedHistory(
     val lines: List<HistoryLine>,
     val notices: List<HistoryNotice> = emptyList(),
     /** Why this history can't be cleared, or null when it can. */
-    val tied: Refusal? = null
+    val tied: Refusal? = null,
+    val phones: OnPhones = OnPhones()
 )
+
+/** What undoing something has to say of the phones this one is connected with. */
+data class OnPhones(
+    /** Entries that the person they are with has as well, by person and uid. */
+    val both: Set<Pair<Long, String>> = emptySet(),
+    /** What a Settle up or a Reverse closed on this phone alone, and what closed it. Another Reverse leaves these as they are. */
+    val closedHere: Set<String> = emptySet()
+)
+
+private fun onPhones(personId: Long, phone: Phone): OnPhones {
+    val sides = phone.sides.values.filter { it.connected }
+    val side = sides.firstOrNull { it.personId == personId }
+    val closings = side?.shown?.entries?.values.orEmpty().mapNotNull { it.closing?.uid }
+    return OnPhones(
+        both = sides.flatMap { one -> one.shown.entries.values.filter { it.counting != null }.map { one.personId to it.localUid } }.toSet(),
+        closedHere = side?.rows?.keys.orEmpty().filter { side!!.shown.byRow(it) == null && side.isClosed(it) }.toSet() + closings
+    )
+}
 
 /** The history of someone, with what the two phones have to say about it. With nobody connected it is just the entries. */
 internal fun historyOf(person: PersonWithBalance, entries: List<Transaction>, phone: Phone?, ending: Ending?, people: Map<Long, String>, now: Long): SharedHistory {
@@ -84,7 +103,7 @@ internal fun historyOf(person: PersonWithBalance, entries: List<Transaction>, ph
     val here = entries.map(words::lineOf)
     val uids = entries.map { it.uid }.toSet()
     val away = words.away().filter { it.entry.uid !in uids }
-    return SharedHistory((here + away).sortedByDescending { it.entry.timestamp }, words.notices(), phone.tied(person.id))
+    return SharedHistory((here + away).sortedByDescending { it.entry.timestamp }, words.notices(), phone.tied(person.id), onPhones(person.id, phone))
 }
 
 /** What Balances says beside which way the balance runs, or null. */
@@ -285,6 +304,7 @@ private class Standing(val person: PersonWithBalance, val phone: Phone, val endi
         val waiting = side.toAnswer().size
         return listOfNotNull(
             whyOver(side),
+            if (side.leaving) HistoryNotice(listOf(leavingWords(side.shown.entries.values.count { it.open }))) else null,
             if (side.connected && ending == Ending.KeysGone) HistoryNotice(
                 listOf("This phone can't read its keys for the connection with $name, so nothing goes out or comes in. Restart the phone, and if that doesn't help, connect again."),
                 listOf(NoticeStep.ConnectAgain)
@@ -308,9 +328,17 @@ private class Standing(val person: PersonWithBalance, val phone: Phone, val endi
         else -> null
     }
 
+    /** Until the other phone can hear of it, nothing here can be settled by either of them. */
+    private fun leavingWords(disputed: Int) = "You've removed the connection, and $name hears of it once you're online." + when (disputed) {
+        0 -> ""
+        1 -> " After that you can count or delete the disputed entry."
+        else -> " After that you can count or delete the disputed entries."
+    }
+
     /** Why something this person did came to nothing. */
     private fun nothingCame(what: What, uid: String): String? {
-        val row = side!!.shown.entries[uid]?.version?.row
+        // Once the connection is over its entries are only lines of this ledger.
+        val row = side!!.shown.entries[uid]?.version?.row ?: side.rows[uid]
         val it = when {
             row == null -> "an entry"
             row.note.isBlank() -> "an entry of ${money(row.amountMinor)}"

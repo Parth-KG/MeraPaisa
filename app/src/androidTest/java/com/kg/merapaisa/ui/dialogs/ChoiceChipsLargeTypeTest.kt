@@ -97,8 +97,9 @@ class ChoiceChipsLargeTypeTest {
         val form = compose.onNodeWithTag("form").getUnclippedBoundsInRoot()
         SUPPORTED_CURRENCIES.forEach { code ->
             val chip = compose.onNodeWithContentDescription(code).getUnclippedBoundsInRoot()
-            assertTrue("$code is ${chip.right - chip.left} wide", chip.right - chip.left >= 48.dp)
-            assertTrue("$code is ${chip.bottom - chip.top} tall", chip.bottom - chip.top >= 48.dp)
+            // Whole pixels, so the two edges can lose a hair when they are turned back into dp.
+            assertTrue("$code is ${chip.right - chip.left} wide", chip.right - chip.left >= 47.99.dp)
+            assertTrue("$code is ${chip.bottom - chip.top} tall", chip.bottom - chip.top >= 47.99.dp)
             assertInside(chip, form, code)
         }
     }

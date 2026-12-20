@@ -285,6 +285,59 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    // --- Everyone, in Settings ------------------------------------------------------------------
+
+    val connections = combine(phone, channels, people.personsWithBalances()) { phone, channels, persons ->
+        connectedPeopleOf(phone, channels.orEmpty(), persons, System.currentTimeMillis())
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, ConnectedPeople())
+
+    private val _naming = MutableStateFlow<NamingState?>(null)
+
+    /** Saying who a connection is with, after a backup has left it with nobody. */
+    val naming = _naming.asStateFlow()
+
+    fun openNaming(them: Nameless) {
+        _naming.value = NamingState(them)
+        viewModelScope.launch {
+            val taken = connectedNow()
+            val match = people.personsForImport().firstOrNull {
+                it.id !in taken && it.name.trim().equals(them.name.trim(), ignoreCase = true) && normaliseCurrency(it.currency) == them.currency
+            } ?: return@launch
+            _naming.update { if (it?.them == them && it.personId == null && it.newName == null) it.copy(personId = match.id) else it }
+        }
+    }
+
+    fun closeNaming() { _naming.value = null }
+
+    fun nameAs(personId: Long) = _naming.update { it?.copy(personId = personId, newName = null, refused = false) }
+
+    fun nameAsNew(name: String) = _naming.update { it?.copy(personId = null, newName = typedUpTo(name, MAX_NAME_CHARS), refused = false) }
+
+    fun connectNamed() {
+        val now = _naming.value?.takeIf { it.canConnect } ?: return
+        _naming.value = now.copy(busy = true)
+        viewModelScope.launch {
+            val personId = now.personId ?: addPerson(now.newName!!.trim(), now.them.currency)
+            if (!graph.restoring.link(now.them.channelId, personId)) {
+                _naming.value = NamingState(now.them, refused = true)
+                return@launch
+            }
+            _naming.value = null
+            notifier.onLedgerChanged()
+            openFor(personId)
+            graph.sync()
+        }
+    }
+
+    fun removeNameless() {
+        val now = _naming.value ?: return
+        _naming.value = null
+        viewModelScope.launch {
+            graph.restoring.remove(now.them.channelId)
+            graph.sync()
+        }
+    }
+
     // --- The two histories ---------------------------------------------------------------------
 
     private val reviewing = MutableStateFlow<Long?>(null)
@@ -374,7 +427,7 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
         val known = dao.invite(link.inviteId)
         val them = deviceIdOf(link.signingKey)
         when {
-            known?.mine == true -> return _opening.update { OpeningState.Unreadable(BadLink.Own) }
+            known?.mine == true || graph.isOwn(link) -> return _opening.update { OpeningState.Unreadable(BadLink.Own) }
             // Opened before, so this only shows how it stands.
             known != null -> {
                 _opening.value = null

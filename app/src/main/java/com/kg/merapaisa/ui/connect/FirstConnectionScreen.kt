@@ -45,7 +45,9 @@ fun FirstConnectionScreen(
     state: FirstConnectionState,
     onApprove: (Set<String>) -> Unit,
     onDecline: (Set<String>) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    /** Where closing goes, named: Settings when it was opened from there, the ledger otherwise. */
+    backLabel: String = "Back to your ledger"
 ) {
     val theme = LocalAppTheme.current
     val now = System.currentTimeMillis()
@@ -54,7 +56,7 @@ fun FirstConnectionScreen(
         onBack = onClose,
         footer = {
             FootActions {
-                if (state.theirs.isEmpty()) PrimaryAction("Back to your ledger", enabled = true, onClick = onClose)
+                if (state.theirs.isEmpty()) PrimaryAction(backLabel, enabled = true, onClick = onClose)
                 else {
                     SecondaryAction("Decide later", enabled = true, onClick = onClose)
                     PrimaryAction(ReviewWords.approveAll(state.theirs.size), enabled = true) { onApprove(state.theirs.map { it.id }.toSet()) }

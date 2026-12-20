@@ -101,6 +101,8 @@ class SyncGraph private constructor(private val context: Context) {
 
     suspend fun linkOf(inviteId: String): PairLink? = guarded({ null }) { engine.linkOf(inviteId) }
 
+    suspend fun isOwn(link: PairLink): Boolean = guarded({ false }) { engine.isOwn(link) }
+
     /** The ledger works without any of this, so a fault here must never close the app on someone. */
     private inline fun <T> guarded(instead: () -> T, work: () -> T): T = try {
         work()

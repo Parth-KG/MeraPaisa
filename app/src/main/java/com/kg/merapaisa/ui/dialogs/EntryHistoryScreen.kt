@@ -162,7 +162,7 @@ fun EntryHistoryContent(
 ) {
     val theme = LocalAppTheme.current
     val lines = shared.lines
-    val words = remember(person, entries, linked, people) { MoveWords(person, entries, linked, people) }
+    val words = remember(person, entries, linked, people, shared.phones) { MoveWords(person, entries, linked, people, shared.phones) }
 
     var showClearConfirm by remember { mutableStateOf(false) }
     var pendingReversal by remember { mutableStateOf<Transaction?>(null) }
@@ -309,7 +309,7 @@ fun EntryHistoryContent(
             onDismiss = { editing = null },
             focus = editingField,
             isMove = words.moveOf(target) != null,
-            deleting = words.delete(target, both = line.both),
+            deleting = words.delete(target),
             name = person.name,
             theirMove = line.stays == Refusal.HalfOfMove,
             noteStays = line.noteStays,
@@ -358,6 +358,7 @@ fun EntryHistoryContent(
             entries = entries,
             linked = linked,
             people = people,
+            phones = shared.phones,
             onReverse = {
                 onReverse(it)
                 pendingReversal = null

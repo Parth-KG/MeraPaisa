@@ -93,7 +93,7 @@ internal object ReviewWords {
         "You have ${amountString(line.hereMinor!!, currency, SignStyle.None)} for this. " +
             "Approving it uses $name's ${amountString(line.row.amountMinor, currency, SignStyle.None)}."
 
-    fun approveAll(entries: Int) = if (entries == 1) "Approve it" else "Approve all $entries"
+    fun approveAll(entries: Int) = when (entries) { 1 -> "Approve it"; 2 -> "Approve both"; else -> "Approve all $entries" }
 
     /** What an entry is called when nobody wrote anything on it. */
     fun title(row: Row): String = row.note.ifBlank { if (row.amountMinor > 0) "You paid for them" else "They paid for you" }

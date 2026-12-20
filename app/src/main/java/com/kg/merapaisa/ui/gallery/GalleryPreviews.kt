@@ -2,6 +2,11 @@ package com.kg.merapaisa.ui.gallery
 
 import androidx.compose.runtime.remember
 import com.kg.merapaisa.ui.connect.ConnectWords
+import com.kg.merapaisa.ui.connect.ConnectedPeopleScreen
+import com.kg.merapaisa.ui.connect.ConnectedWords
+import com.kg.merapaisa.ui.connect.NamingScreen
+import com.kg.merapaisa.ui.connect.NamingState
+import com.kg.merapaisa.ui.connect.OnPhones
 import com.kg.merapaisa.ui.connect.whyNotClear
 import com.kg.merapaisa.ui.connect.whyNotCurrency
 import com.kg.merapaisa.ui.dialogs.TakeBackChoice
@@ -55,6 +60,7 @@ import com.kg.merapaisa.ui.dialogs.MoveDebtDialog
 import com.kg.merapaisa.ui.dialogs.SeenBy
 import com.kg.merapaisa.ui.dialogs.ReminderSheet
 import com.kg.merapaisa.ui.dialogs.SettingsScreen
+import com.kg.merapaisa.ui.dialogs.WhatLeavesScreen
 import com.kg.merapaisa.ui.format.amountString
 import com.kg.merapaisa.ui.groups.AddExpenseDialog
 import com.kg.merapaisa.ui.groups.GroupDetailScreen
@@ -534,7 +540,9 @@ fun PeopleDisputedCase() = PeopleRows(Fixtures.mixedPeople, mapOf(1L to "1 dispu
 
 /** What the arrow beside entry [id] asks, in [Fixtures.moves]. */
 @Composable
-private fun ReverseCase(person: PersonWithBalance, id: Int, choice: TakeBackChoice? = null, onlyUpTo: Int = Int.MAX_VALUE) {
+private fun ReverseCase(
+    person: PersonWithBalance, id: Int, choice: TakeBackChoice? = null, onlyUpTo: Int = Int.MAX_VALUE, phones: OnPhones = OnPhones()
+) {
     val entries = remember { Fixtures.movesOf(person).filter { it.id <= onlyUpTo } }
     val linked = remember { Fixtures.moves.filter { it.moveId.isNotEmpty() } }
     ReverseQuestion(
@@ -544,9 +552,12 @@ private fun ReverseCase(person: PersonWithBalance, id: Int, choice: TakeBackChoi
         linked = linked,
         people = Fixtures.mixedPeople,
         onReverse = {}, onTakeBack = {}, onDismiss = {},
-        firstChoice = choice
+        firstChoice = choice,
+        phones = phones
     )
 }
+
+private fun everyoneHas(entries: List<Transaction>) = OnPhones(both = entries.map { it.personId to it.uid }.toSet())
 
 /** What deleting Asha's entry [id] in [Fixtures.moves] asks. */
 private fun deleteQuestion(id: Int): Question {
@@ -626,8 +637,28 @@ fun SettingsUpiCase() = SettingsScreen(
     appVersion = "3.6.0",
     onDismiss = {},
     onApply = {},
-    myUpiId = "parth@example"
+    myUpiId = "parth@example",
+    connected = ConnectedWords.summary(Fixtures.connections)
 )
+
+@Composable
+fun ConnectedPeopleCase() = ConnectedPeopleScreen(Fixtures.connections.copy(nameless = emptyList()), onPerson = {}, onNameless = {}, onClose = {})
+
+@Composable
+fun ConnectedNamelessCase() = ConnectedPeopleScreen(Fixtures.connections, onPerson = {}, onNameless = {}, onClose = {})
+
+@Composable
+private fun Naming(state: NamingState) =
+    NamingScreen(state, persons = Fixtures.mixedPeople, onPerson = {}, onNewName = {}, onConnect = {}, onRemove = {}, onClose = {})
+
+@Composable
+fun NamingCase() = Naming(NamingState(Fixtures.connections.nameless.single(), personId = Fixtures.bilal.id))
+
+@Composable
+fun NamingNewCase() = Naming(NamingState(Fixtures.connections.nameless.single(), newName = "Bilal"))
+
+@Composable
+fun WhatLeavesCase() = WhatLeavesScreen(onClose = {})
 
 @Composable
 private fun Backup(state: com.kg.merapaisa.ui.BackupFlowState) = BackupDialog(
@@ -826,6 +857,11 @@ val GalleryCases: List<Pair<String, @Composable () -> Unit>> = listOf(
     "history-connection-cut" to { HistoryConnectionCutCase() },
     "settings" to { SettingsCase() },
     "settings-upi" to { SettingsUpiCase() },
+    "connected-people" to { ConnectedPeopleCase() },
+    "connected-people-nameless" to { ConnectedNamelessCase() },
+    "connected-naming" to { NamingCase() },
+    "connected-naming-new" to { NamingNewCase() },
+    "what-leaves" to { WhatLeavesCase() },
     "backup-menu" to { BackupMenuCase() },
     "backup-review" to { BackupReviewCase() },
     "backup-review-merge" to { BackupReviewMergeCase() },
@@ -1321,6 +1357,8 @@ val GalleryWindowCases: List<Pair<String, @Composable () -> Unit>> = listOf(
     // Nothing newer, so one question; then a range with several moves in it; then a lone half.
     "dialog-take-back-move" to { ReverseCase(Fixtures.asha, 43, onlyUpTo = 43) },
     "dialog-reverse-with-moves" to { ReverseCase(Fixtures.asha, 40) },
+    "dialog-reverse-connected" to { ReverseCase(Fixtures.asha, 40, phones = everyoneHas(Fixtures.moves)) },
+    "sheet-take-back-connected" to { ReverseCase(Fixtures.asha, 41, TakeBackChoice.EverythingAfter, phones = everyoneHas(Fixtures.moves)) },
     "dialog-reverse-move-half-gone" to { ReverseCase(Fixtures.shortName, 52) },
     // Not destructive: it adds a line and removes none, so its confirm keeps the accent.
     "dialog-reverse" to {

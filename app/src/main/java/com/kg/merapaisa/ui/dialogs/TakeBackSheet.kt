@@ -29,6 +29,7 @@ import com.kg.merapaisa.ui.SecondaryAction
 import com.kg.merapaisa.ui.SheetFoot
 import com.kg.merapaisa.ui.SheetFrame
 import com.kg.merapaisa.ui.backup.ModeOption
+import com.kg.merapaisa.ui.connect.OnPhones
 import com.kg.merapaisa.ui.theme.MeraPaisaType
 import com.kg.merapaisa.ui.theme.Spacing
 import kotlinx.coroutines.launch
@@ -54,9 +55,10 @@ internal fun ReverseQuestion(
     onReverse: (Transaction) -> Unit,
     onTakeBack: (Transaction) -> Unit,
     onDismiss: () -> Unit,
-    firstChoice: TakeBackChoice? = null
+    firstChoice: TakeBackChoice? = null,
+    phones: OnPhones = OnPhones()
 ) {
-    val words = remember(person, entries, linked, people) { MoveWords(person, entries, linked, people) }
+    val words = remember(person, entries, linked, people, phones) { MoveWords(person, entries, linked, people, phones) }
     val undoing = if (words.canTakeBack(target)) planTakeBack(target, linked) else null
 
     when {
@@ -94,10 +96,7 @@ internal fun ReverseQuestion(
                 justTheMove = "${person.name}'s $entriesAfter ${if (newer == 1) "stays" else "stay"}.",
                 everythingAfter = "Cancels it and ${person.name}'s $entriesAfter, so ${person.name}'s " +
                     "balance goes back to what it was before.",
-                othersFor = { choice ->
-                    val undone = if (choice == TakeBackChoice.EverythingAfter) words.planFrom(target).moves else listOf(undoing)
-                    words.others(undone, undoing.move.id)
-                },
+                othersFor = { choice -> words.foot(target, undoing, choice == TakeBackChoice.EverythingAfter) },
                 onConfirm = { choice ->
                     if (choice == TakeBackChoice.JustTheMove) onTakeBack(target) else onReverse(target)
                 },

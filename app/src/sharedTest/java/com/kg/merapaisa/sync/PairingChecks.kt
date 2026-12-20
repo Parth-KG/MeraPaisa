@@ -183,6 +183,19 @@ abstract class PairingChecks {
     }
 
     @Test
+    fun aLinkIsYourOwnEvenOnceItIsUsed() {
+        val link = you.link(ashaHere)
+        assertTrue(you.home.run { you.engine.isOwn(link) })
+        asha.opens(link, youThere)
+        you.looks()
+        you.answers(yes = true)
+        asha.looks()
+        assertEquals("the invite has gone with it", 0, you.invites().size)
+        assertTrue(you.home.run { you.engine.isOwn(link) })
+        assertTrue(!asha.home.run { asha.engine.isOwn(link) })
+    }
+
+    @Test
     fun aNoIsTold() {
         val link = you.link(ashaHere)
         asha.opens(link, youThere)

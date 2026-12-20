@@ -2,9 +2,12 @@ package com.kg.merapaisa.ui.whatsnew
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kg.merapaisa.LocalAppTheme
 import com.kg.merapaisa.themes
@@ -76,6 +79,7 @@ class WhatsNewSheetTest {
                 }
             }
         }
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("How Mera Paisa works"))
         compose.onNodeWithText("How Mera Paisa works").performClick()
         assertEquals(1, opened)
     }

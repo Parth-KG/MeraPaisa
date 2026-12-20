@@ -61,7 +61,7 @@ class DesignGalleryTest {
      * where large text breaks first, and it breaks silently: nothing throws, the figure is just
      * clipped. Restricted to the screens where that matters most: Balances, the split's shares,
      * a group, a person's history, Settings, and the screens whose words wrap: an update link's
-     * confirm screens and the split's amount.
+     * confirm screens, the split's amount, and everything about a connection.
      */
     @Test
     fun captureLargeTypeCases() = capture(
@@ -72,7 +72,9 @@ class DesignGalleryTest {
             "net-total-single-both-sides", "numpad", "group-detail",
             "split-adjustments", "split-adjustments-locked", "history", "history-moves", "settings",
             "import-confirm", "import-held-back", "split-amount", "settings-upi", "groups-archived", "groups-all-archived", "group-detail-moved", "group-detail-payments",
-            "group-detail-even-pairs", "backup-review-merge"
+            "group-detail-even-pairs", "backup-review-merge",
+            "people-disputed", "history-disputed", "history-shared", "history-connection-cut", "first-connection", "connect-joining-new",
+            "connected-people-nameless", "connected-naming-new", "what-leaves"
         ) + GalleryCases.map { it.first }.filter { it.startsWith("walkthrough-") }
     )
 

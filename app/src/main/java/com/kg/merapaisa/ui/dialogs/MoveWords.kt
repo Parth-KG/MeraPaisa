@@ -1,5 +1,6 @@
 package com.kg.merapaisa.ui.dialogs
 
+import com.kg.merapaisa.data.DeletePlan
 import com.kg.merapaisa.data.LinkedMove
 import com.kg.merapaisa.data.MoveUndoing
 import com.kg.merapaisa.data.PersonWithBalance
@@ -10,6 +11,7 @@ import com.kg.merapaisa.data.normaliseCurrency
 import com.kg.merapaisa.data.planDelete
 import com.kg.merapaisa.data.planReverse
 import com.kg.merapaisa.data.wholeMoves
+import com.kg.merapaisa.ui.connect.OnPhones
 import com.kg.merapaisa.ui.format.SignStyle
 import com.kg.merapaisa.ui.format.amountString
 import com.kg.merapaisa.ui.format.listed
@@ -31,7 +33,8 @@ internal class MoveWords(
     private val person: PersonWithBalance,
     private val entries: List<Transaction>,
     private val linked: List<Transaction>,
-    people: List<PersonWithBalance>
+    people: List<PersonWithBalance>,
+    private val phones: OnPhones = OnPhones()
 ) {
     private val byId = people.associateBy { it.id } + (person.id to person)
     private val moves = wholeMoves(linked)
@@ -52,7 +55,45 @@ internal class MoveWords(
         return move.counts && move.pairs.indexOfFirst { it.timestamp == entry.timestamp } % 2 == 0
     }
 
-    fun planFrom(target: Transaction): ReversePlan = planReverse(person.id, target.timestamp, entries, linked)
+    private val open = entries.filter { it.uid !in phones.closedHere }
+
+    fun planFrom(target: Transaction): ReversePlan = planReverse(person.id, target.timestamp, open, linked)
+
+    /** Who hears of something happening to [rows], because they have them too. When that is everyone in it, they needn't be named again. */
+    private fun told(rows: List<Transaction>, of: String = "it"): String {
+        val heard = rows.filter { it.personId to it.uid in phones.both }.map { it.personId }.distinct()
+        val everyone = heard.size == rows.map { it.personId }.distinct().size
+        val who = when {
+            heard.isEmpty() -> return ""
+            heard.size == 1 -> "${name(heard.single())} is"
+            everyone -> if (heard.size == 2) "Both are" else "All ${heard.size} are"
+            else -> "${listed(heard.map(::name), MOST_NAMED)} are"
+        }
+        return "$who told, and can dispute $of."
+    }
+
+    private fun halvesOf(undoings: List<MoveUndoing>): List<Transaction> {
+        val ids = undoings.map { it.move.id }.toSet()
+        return linked.filter { it.moveId in ids }
+    }
+
+    /** What a Reverse from [target] means on the other phones, and what it leaves alone on this one. */
+    private fun elsewhere(target: Transaction, plan: ReversePlan): String {
+        val (range, left) = entries.filter { it.timestamp >= target.timestamp }.partition { it.uid !in phones.closedHere }
+        val (both, alone) = range.partition { person.id to it.uid in phones.both }
+        return listOf(
+            if (left.sumOf { it.amountMinor } == 0L) "" else "What was settled up on this phone alone stays that way.",
+            if (both.isEmpty() || alone.isEmpty()) "" else "On ${person.name}'s phone it cancels only the entries you both have.",
+            told(range + halvesOf(plan.moves))
+        ).filter { it.isNotEmpty() }.joinToString(" ")
+    }
+
+    /** What sits above the buttons that take a move back, alone or with everything after it. */
+    fun foot(target: Transaction, undoing: MoveUndoing, everythingAfter: Boolean): String {
+        val plan = planFrom(target)
+        return if (everythingAfter) listOf(others(plan.moves, undoing.move.id), elsewhere(target, plan)).filter { it.isNotEmpty() }.joinToString(" ")
+        else listOf(others(listOf(undoing), undoing.move.id), told(halvesOf(listOf(undoing)))).filter { it.isNotEmpty() }.joinToString(" ")
+    }
 
     /** How many entries a reversal from [target] reaches besides it. */
     fun newerThan(target: Transaction): Int = entries.count { it.timestamp >= target.timestamp } - 1
@@ -72,8 +113,10 @@ internal class MoveWords(
     /** Taking back a move with nothing newer than it, where there is only one thing it can mean. */
     fun takeBack(undoing: MoveUndoing) = Question(
         title = "Take back this move?",
-        body = "Adds an entry of ${size(undoing.hereMinor, person.id)} that cancels it. " +
-            "${others(listOf(undoing), undoing.move.id)} $NOTHING_DELETED"
+        body = listOf(
+            "Adds an entry of ${size(undoing.hereMinor, person.id)} that cancels it.",
+            others(listOf(undoing), undoing.move.id), told(halvesOf(listOf(undoing))), NOTHING_DELETED
+        ).filter { it.isNotEmpty() }.joinToString(" ")
     )
 
     /** Today's Reverse, from an ordinary entry, a take-back, or a move that can't be taken back. */
@@ -87,14 +130,17 @@ internal class MoveWords(
         }
         val figure = size(plan.hereMinor, person.id)
         val side = if (plan.hereMinor >= 0) "your" else "their"
+        // They can come to zero here and not on the other phone, and then each gets an entry of its own.
+        val inTwo = open.filter { it.timestamp >= target.timestamp }.partition { person.id to it.uid in phones.both }
+            .let { (both, alone) -> both.sumOf { it.amountMinor } != 0L && alone.sumOf { it.amountMinor } != 0L }
         val here = when {
-            plan.hereMinor == 0L && plan.moves.isEmpty() ->
+            plan.hereMinor == 0L && plan.moves.isEmpty() && !inTwo ->
                 "No entry is added: $which already come to zero, so ${person.name}'s balance stays as it is."
 
             plan.hereMinor == 0L ->
                 "Cancels $which. They come to zero, so ${person.name}'s balance stays as it is."
 
-            plan.moves.isEmpty() ->
+            plan.moves.isEmpty() && !inTwo ->
                 "Adds one entry of $figure in $side favour that cancels $which, so ${person.name}'s " +
                     "balance goes back to what it was before."
 
@@ -104,7 +150,7 @@ internal class MoveWords(
         }
         return Question(
             title = if (newer == 0) "Reverse this entry?" else "Reverse this entry and the newer ones?",
-            body = listOf(here, others(plan.moves, target.moveId), leftAlone(target, plan), NOTHING_DELETED)
+            body = listOf(here, others(plan.moves, target.moveId), leftAlone(target, plan), elsewhere(target, plan), NOTHING_DELETED)
                 .filter { it.isNotEmpty() }.joinToString(" ")
         )
     }
@@ -167,17 +213,17 @@ internal class MoveWords(
     }
 
     /**
-     * Deleting [entry], which for a move takes it from the other person's history as well. With [both], the
-     * person themself has the entry on their phone, where it goes too, and they can dispute that.
+     * Deleting [entry], which for a move takes it from the other person's history as well. Whoever is connected
+     * and has it on their phone loses it there too, and can dispute that.
      */
-    fun delete(entry: Transaction, both: Boolean = false): Question {
-        val asked = delete(entry)
-        if (!both) return asked
-        return asked.copy(body = asked.body.removeSuffix(CANT_UNDO) + "${person.name} is told, and can dispute that. $CANT_UNDO")
+    fun delete(entry: Transaction): Question {
+        val plan = planDelete(entry, entries, linked)
+        val asked = delete(entry, plan)
+        val told = told(plan.rows, "that").ifEmpty { return asked }
+        return asked.copy(body = "${asked.body.removeSuffix(CANT_UNDO)}$told $CANT_UNDO")
     }
 
-    private fun delete(entry: Transaction): Question {
-        val plan = planDelete(entry, entries, linked)
+    private fun delete(entry: Transaction, plan: DeletePlan): Question {
         val move = plan.move
         val figure = size(entry.amountMinor, person.id)
         if (move == null) {

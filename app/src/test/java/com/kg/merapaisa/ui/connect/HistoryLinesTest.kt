@@ -309,7 +309,8 @@ class HistoryLinesTest : TalkingPhones() {
         rondusEntry()
         assertNull(attentionOf(side("rondu", "r")))
         change("parth") { remove("r", around) }
-        assertTrue("on its way", history("rondu").notices.isEmpty() && history("parth").notices.isEmpty())
+        assertTrue("on its way", history("rondu").notices.isEmpty())
+        assertEquals(listOf("You've removed the connection, and Rondu hears of it once you're online."), history("parth").notices.single().lines)
         talk()
         val notice = history("rondu").notices.single()
         assertEquals(listOf("Parth removed the connection. Your ledger stays as it is."), notice.lines)
@@ -355,6 +356,30 @@ class HistoryLinesTest : TalkingPhones() {
         assertEquals(listOf("Your change to “Lunch” wasn't used, because Rondu did something to it first."), notice.lines)
         assertEquals(listOf(NoticeStep.GotIt), notice.steps)
         assertEquals(side("parth", "r").undone.map { it.id }.toSet(), notice.ids)
+    }
+
+    @Test
+    fun `an entry keeps its name in that once the connection is over`() {
+        rondusEntry()
+        edits("parth", "a", -600)
+        edits("rondu", "a", 700)
+        atOnce("r", "rondu", "parth")
+        change("parth") { remove("r", around) }
+        talk()
+        assertEquals(listOf("Your change to “Lunch” wasn't used, because Rondu did something to it first."), history("parth").notices.last().lines)
+    }
+
+    @Test
+    fun `a removal that waits for the phone to be online says so, since nothing can be settled meanwhile`() {
+        rondusEntry()
+        tap("parth") { dispute(1, "a", true, around) }
+        talk()
+        change("parth") { remove("r", around) }
+        assertEquals(emptyList<LineAction>(), line("parth").actions)
+        assertEquals(
+            listOf("You've removed the connection, and Rondu hears of it once you're online. After that you can count or delete the disputed entry."),
+            history("parth").notices.single().lines
+        )
     }
 
     @Test
@@ -446,5 +471,22 @@ class HistoryLinesTest : TalkingPhones() {
         val entries = phone.rowsOf(person).values.sortedByDescending { it.timestamp }.mapIndexed { i, row -> row.toTransaction(person, i + 1) }
         val them = PersonWithBalance(Person(id = person, name = names.getValue(person)), entries.sumOf { it.amountMinor })
         return historyOf(them, entries, phone, ending, names, now)
+    }
+
+    @Test
+    fun `what undoing something has to name is who else has it, and what was closed on this phone alone`() {
+        connect("r", mine = listOf(row("old", 70)))
+        talk()
+        no("rondu", offerTo("rondu").id)
+        talk()
+        records("parth", row("a", 200))
+        talk()
+        assertEquals(setOf(1L to "a"), history("parth").phones.both)
+        assertEquals(emptySet<String>(), history("parth").phones.closedHere)
+        settles("parth")
+        talk()
+        val phones = history("parth").phones
+        assertTrue("the entry only this phone has is closed, and so is what closed it", "old" in phones.closedHere && phones.closedHere.size == 2)
+        assertEquals(2, phones.both.size)
     }
 }

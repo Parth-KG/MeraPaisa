@@ -78,7 +78,11 @@ fun SettingsScreen(
     /** The walkthrough again (v3.8.0). */
     onHowItWorks: () -> Unit = {},
     /** For a link that was tapped and didn't open the app. */
-    onConnectLink: () -> Unit = {}
+    onConnectLink: () -> Unit = {},
+    /** Who this phone is connected with, in a line, or null with nobody. */
+    connected: String? = null,
+    onConnectedPeople: () -> Unit = {},
+    onWhatLeaves: () -> Unit = {}
 ) {
     val theme = LocalAppTheme.current
     // Turning the phone keeps the sheet open, and the sheet keeps the theme being tried.
@@ -150,6 +154,10 @@ fun SettingsScreen(
             }
 
             item { SectionHeading("People you're connected with") }
+            if (connected != null) {
+                item { ActionRow(title = "Connected people", subtitle = connected, onClick = onConnectedPeople) }
+                item { RowDivider(TextRowInset) }
+            }
             item {
                 ActionRow(
                     title = "Connect with a link",
@@ -182,17 +190,15 @@ fun SettingsScreen(
             item {
                 ActionRow(title = "Back up and restore", onClick = onBackupRestore)
             }
+            item { RowDivider(TextRowInset) }
             item {
                 // The manifest allows Android's own backup, so the database leaves the phone
                 // whether or not anybody saves a file. Better said here, plainly, than discovered
-                // on a new phone: it is the system's feature, and this app has no account of its
-                // own to confuse it with.
-                Text(
-                    "Android's own backup also copies your ledger to your Google account. " +
-                        "Mera Paisa has no account or server of its own.",
-                    style = MeraPaisaType.label,
-                    color = theme.textSecondary,
-                    modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm)
+                // on a new phone, and the rest is a tap away.
+                ActionRow(
+                    title = "What leaves this phone",
+                    subtitle = "Android's own backup to your Google account, and everything else that does.",
+                    onClick = onWhatLeaves
                 )
             }
 

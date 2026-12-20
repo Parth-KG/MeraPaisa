@@ -9,11 +9,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kg.merapaisa.LocalAppTheme
 import com.kg.merapaisa.ThemeStore
@@ -115,6 +118,7 @@ class WalkthroughThemesPageTest {
 
         // Settings, drawn in the stored theme as the app draws it, names the choice.
         compose.runOnUiThread { showSettings.value = true }
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Theme"))
         compose.onNodeWithText("Theme").assertIsDisplayed()
         compose.onNodeWithText("Kaapi").assertIsDisplayed()
         assertEquals("Kaapi", runBlocking { ThemeStore.getTheme(context).first() })

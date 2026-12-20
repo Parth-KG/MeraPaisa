@@ -13,6 +13,7 @@ import com.kg.merapaisa.sync.rules.Surroundings
 import com.kg.merapaisa.sync.rules.added
 import com.kg.merapaisa.sync.rules.disputedCount
 import com.kg.merapaisa.sync.rules.outside
+import com.kg.merapaisa.sync.rules.remove
 import com.kg.merapaisa.sync.rules.replaced
 import com.kg.merapaisa.sync.rules.settleMoves
 import com.kg.merapaisa.sync.rules.with
@@ -105,6 +106,15 @@ class Restoring(
         val side = written.sides.getValue(channelId)
         book.save(written, written.with(channelId, side.replaced(side.rows, side.cleared, around)).settleMoves(around))
         true
+    }
+
+    /** Removes a connection that waits like that, without anyone having been chosen. */
+    suspend fun remove(channelId: String) = book.transaction {
+        val phone = book.load()
+        val row = dao.channel(channelId) ?: return@transaction
+        if (!row.waitsForSomeone(phone)) return@transaction
+        val side = phone.sides.getValue(channelId)
+        book.save(phone, phone.with(channelId, side.copy(agreed = Agreed(), undone = emptyList(), outbox = side.outbox.filter { it.number > 0 })).remove(channelId, around))
     }
 
     /**

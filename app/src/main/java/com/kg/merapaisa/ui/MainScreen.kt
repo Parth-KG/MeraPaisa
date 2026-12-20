@@ -7,8 +7,12 @@ import com.kg.merapaisa.data.canShowPayQr
 import com.kg.merapaisa.data.normaliseCurrency
 import com.kg.merapaisa.data.upiPayLink
 import com.kg.merapaisa.sync.rules.tied
+import com.kg.merapaisa.ui.connect.ConnectedPeopleScreen
+import com.kg.merapaisa.ui.connect.ConnectedWords
+import com.kg.merapaisa.ui.connect.NamingScreen
 import com.kg.merapaisa.ui.connect.whyNotCurrency
 import com.kg.merapaisa.ui.dialogs.OwnUpiSheet
+import com.kg.merapaisa.ui.dialogs.WhatLeavesScreen
 import com.kg.merapaisa.ui.dialogs.ownUpiPrompt
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -112,6 +116,8 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
     val lock: AppLockViewModel = viewModel()
     val myUpiId by viewModel.myUpiId.collectAsState()
     var showOwnUpi by rememberSaveable { mutableStateOf(false) }
+    var showConnectedPeople by rememberSaveable { mutableStateOf(false) }
+    var showWhatLeaves by rememberSaveable { mutableStateOf(false) }
     // Show QR asked for before there was a UPI ID (v3.7.1): whose QR to show once it is saved.
     var qrAfterOwnUpiFor by rememberSaveable { mutableStateOf<Long?>(null) }
     // A change to your own UPI ID waiting on a confirm, on a phone with no screen lock to ask with.
@@ -132,6 +138,8 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
     val review by connecting.review.collectAsState()
     val attention by connecting.attention.collectAsState()
     val refused by connecting.refused.collectAsState()
+    val connections by connecting.connections.collectAsState()
+    val naming by connecting.naming.collectAsState()
     // Landscape on a phone. The keypad alone is taller than the screen there, so while someone is
     // picked it gets the whole screen and scrolls; it used to be cut off with its keys unreachable.
     // Large type as well: at 1.5x the keypad's Settle up fell below the bottom of the screen.
@@ -267,6 +275,9 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
     val covered = historyPerson != null || ui.showSettingsDialog || ui.openGroupId != null ||
         ui.split != null || ui.backup != null || ui.import != null || ui.update != null ||
         ui.walkthrough != null || openingLink != null || review != null
+
+    // A link opens over whatever screen it found.
+    val underLink = ui.import != null || openingLink != null || review != null
 
     Box(modifier = Modifier.fillMaxSize().background(theme.background)) {
         Column(
@@ -517,20 +528,22 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
             )
         }
         if (historyPerson != null) {
-            EntryHistoryScreen(
-                person = historyPerson,
-                viewModel = viewModel,
-                connecting = connecting,
-                onBack = { viewModel.showHistory(null) }
-            )
+            Underneath(underLink) {
+                EntryHistoryScreen(
+                    person = historyPerson,
+                    viewModel = viewModel,
+                    connecting = connecting,
+                    onBack = { viewModel.showHistory(null) }
+                )
+            }
         }
         if (ui.showSettingsDialog) {
             val appLockEnabled by SecurityStore.isAppLockEnabled(context).collectAsState(initial = false)
             // Settings stays open under Backup, Update and Import, which are opened from it, and
             // TalkBack could still reach its controls from behind them, as it once could the ledger.
-            val settingsCovered = ui.backup != null || ui.import != null || ui.update != null ||
-                ui.walkthrough != null || openingLink != null || review != null
-            Box(Modifier.fillMaxSize().then(if (settingsCovered) Modifier.clearAndSetSemantics { } else Modifier)) {
+            val settingsCovered = ui.backup != null || ui.update != null || ui.walkthrough != null || underLink ||
+                showConnectedPeople || showWhatLeaves
+            Underneath(settingsCovered) {
             SettingsScreen(
                 people = activePersons,
                 appLockEnabled = appLockEnabled,
@@ -550,12 +563,33 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
                 onMyUpiId = { showOwnUpi = true },
                 onHowItWorks = { viewModel.openWalkthrough(WalkthroughOrigin.Settings) },
                 onConnectLink = connecting::paste,
+                connected = connections.takeIf { !it.isEmpty }?.let { ConnectedWords.summary(it) },
+                onConnectedPeople = { showConnectedPeople = true },
+                onWhatLeaves = { showWhatLeaves = true },
                 onDismiss = { viewModel.showSettingsDialog(false) },
                 // Settings stays open, now in the theme just chosen, so you see it at once on a
                 // screen you know and can try another without finding your way back.
                 onApply = applyTheme
             )
             }
+            if (showWhatLeaves) Underneath(underLink) { WhatLeavesScreen(onClose = { showWhatLeaves = false }) }
+            // Under the two histories, when those are gone through from here.
+            if (showConnectedPeople && review == null) naming?.let {
+                NamingScreen(
+                    state = it,
+                    persons = persons.filter { person -> person.id !in connected },
+                    onPerson = connecting::nameAs,
+                    onNewName = connecting::nameAsNew,
+                    onConnect = connecting::connectNamed,
+                    onRemove = connecting::removeNameless,
+                    onClose = connecting::closeNaming
+                )
+            } ?: ConnectedPeopleScreen(
+                state = connections,
+                onPerson = { connecting.openFor(it) },
+                onNameless = connecting::openNaming,
+                onClose = { showConnectedPeople = false }
+            )
         }
     }
     // The walkthrough: a first run, once unlocked, or again from Settings or What's new. A share
@@ -690,26 +724,28 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
 
         if (summary != null && detail != null) {
             val loaded = detail!!
-            GroupDetailScreen(
-                group = summary.group,
-                members = loaded.members,
-                expenses = loaded.expenses,
-                balances = loaded.balances,
-                transfers = loaded.transfers,
-                simplifyDebts = loaded.simplifyDebts,
-                onBack = { viewModel.openGroup(null) },
-                onAddExpense = { viewModel.showAddExpenseDialog(true) },
-                onSettleUp = { viewModel.showSettleUp(true) },
-                onDeleteExpense = viewModel::deleteExpense,
-                onSimplifyChange = viewModel::setSimplifyDebts,
-                onEdit = { editingGroup = true },
-                onEditExpense = { editingExpenseId = it.id },
-                shares = loaded.shares,
-                onMoveToLedger = viewModel::openMoveToLedger,
-                lastMove = ui.lastMove?.takeIf { it.groupId == openGroupId },
-                onUndoMove = viewModel::undoLastMove,
-                onMoveNoticeGone = viewModel::forgetLastMove
-            )
+            Underneath(underLink) {
+                GroupDetailScreen(
+                    group = summary.group,
+                    members = loaded.members,
+                    expenses = loaded.expenses,
+                    balances = loaded.balances,
+                    transfers = loaded.transfers,
+                    simplifyDebts = loaded.simplifyDebts,
+                    onBack = { viewModel.openGroup(null) },
+                    onAddExpense = { viewModel.showAddExpenseDialog(true) },
+                    onSettleUp = { viewModel.showSettleUp(true) },
+                    onDeleteExpense = viewModel::deleteExpense,
+                    onSimplifyChange = viewModel::setSimplifyDebts,
+                    onEdit = { editingGroup = true },
+                    onEditExpense = { editingExpenseId = it.id },
+                    shares = loaded.shares,
+                    onMoveToLedger = viewModel::openMoveToLedger,
+                    lastMove = ui.lastMove?.takeIf { it.groupId == openGroupId },
+                    onUndoMove = viewModel::undoLastMove,
+                    onMoveNoticeGone = viewModel::forgetLastMove
+                )
+            }
             ui.moveToLedger?.takeIf { it.groupId == openGroupId }?.let { flow ->
                 MoveToLedgerSheet(
                     groupName = summary.group.name,
@@ -786,6 +822,7 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
     }
 
     ui.split?.let { split ->
+        Underneath(underLink) {
         when (split.step) {
             0 -> SplitAmountScreen(
                 amount = split.amount,
@@ -834,6 +871,7 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
                 }
             )
         }
+        }
     }
     }
 
@@ -863,7 +901,7 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
             } else ""
             DecisionDialog(
                 title = "Settle up with ${live.name}?",
-                body = "$what$typed",
+                body = what + (if (live.id in connected) " ${live.name} is told, and can dispute it." else "") + typed,
                 confirmLabel = "Settle up",
                 dismissLabel = "Not yet",
                 onConfirm = { viewModel.settlePerson(live); confirmSettle = null },
@@ -1084,7 +1122,8 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
             onCompare = connecting::compareAgain,
             onAgain = connecting::connectAgain,
             onRemove = { removing = true },
-            onClose = connecting::closeSheet
+            onClose = connecting::closeSheet,
+            backLabel = if (ui.showSettingsDialog) "Back to Settings" else "Back to your ledger"
         )
         if (removing) DecisionDialog(
             title = "Remove the connection with ${sheet.personName}?",
@@ -1097,7 +1136,10 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
         )
     }
     review?.let {
-        FirstConnectionScreen(it, onApprove = connecting::approve, onDecline = connecting::decline, onClose = connecting::closeReview)
+        FirstConnectionScreen(
+            it, onApprove = connecting::approve, onDecline = connecting::decline, onClose = connecting::closeReview,
+            backLabel = if (ui.showSettingsDialog) "Back to Settings" else "Back to your ledger"
+        )
     }
     refused?.let { (why, name) -> RefusedSheet(why, name, onClose = connecting::readRefusal) }
     ui.import?.let { incoming ->
@@ -1119,6 +1161,11 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
         )
     }
 }
+
+/** A whole screen that TalkBack can't reach while another is open over it. */
+@Composable
+private fun Underneath(covered: Boolean, screen: @Composable () -> Unit) =
+    Box(Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics { } else Modifier)) { screen() }
 
 /**
  * Room under the last row for the bottom-right buttons: 56dp tall with padding either side. A

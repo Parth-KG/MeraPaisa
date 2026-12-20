@@ -18,6 +18,7 @@ internal object ConnectWords {
     fun gets(name: String, entries: Int): String? = when (entries) {
         0 -> null
         1 -> "$name gets the one entry you have together, its note included."
+        2 -> "$name gets both entries you have together, notes included."
         else -> "$name gets all $entries entries you have together, notes included."
     }
 
@@ -25,6 +26,7 @@ internal object ConnectWords {
     fun theyGet(entries: Int): String? = when (entries) {
         0 -> null
         1 -> "They get the one entry you have with them, its note included."
+        2 -> "They get both entries you have with them, notes included."
         else -> "They get all $entries entries you have with them, notes included."
     }
 

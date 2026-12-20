@@ -118,6 +118,11 @@ class SyncEngine(
         withContext(Dispatchers.IO) { (device?.keys ?: keys.existing())?.let { pairing.linkOf(it, inviteId) } }
     }
 
+    /** A link made here, which still says so once it has been used and its invite is gone. */
+    suspend fun isOwn(link: PairLink): Boolean = turn.withLock {
+        withContext(Dispatchers.IO) { (device?.keys ?: keys.existing())?.signingKey == link.signingKey }
+    }
+
     /** True while this phone is connected with someone, or waits to be. */
     suspend fun isNeeded(): Boolean = live().isNotEmpty() || pairing.isWaiting()
 
