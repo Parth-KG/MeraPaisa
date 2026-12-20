@@ -1294,6 +1294,26 @@ class RulesTest : TalkingPhones() {
     }
 
     @Test
+    fun `a move that doesn't wait for anyone any more counts again, whoever makes the next connection`() {
+        for (by in listOf("parth", "rondu")) with(RulesTest()) {
+            connect("r")
+            connect("s")
+            moves()
+            talk()
+            tap("sasti") { dispute(1, "m2", true, around) }
+            talk()
+            assertEquals(listOf(0L, 0L), balances("r"))
+            // Rondu hasn't heard that it counts again. Nothing on Parth's phone says that it was a move, with its other half gone.
+            change("parth") { letGo(2, around).settleMoves(around) }
+            connectAgain("r", by = by) {
+                change("parth", "r") { copy(rows = rows.mapValues { (_, it) -> it.copy(kind = Kind.Plain, moveId = "") }) }
+            }
+            assertEquals(by, listOf(-100L, 100L), balances("r"))
+            assertTrue(members.getValue("r").none { who -> side(who, "r").shown.entries.values.any { it.open } })
+        }
+    }
+
+    @Test
     fun `withdrawing a move waits while someone in it is still being compared`() {
         connect("r")
         connect("s")

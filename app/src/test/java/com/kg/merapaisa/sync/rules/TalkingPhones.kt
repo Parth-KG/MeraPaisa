@@ -31,14 +31,14 @@ abstract class TalkingPhones {
         talk()
     }
 
-    /** Both remove it and then make a new one, with [between] in the middle and [meanwhile] before either has heard of the other. */
-    protected fun connectAgain(channel: String, meanwhile: () -> Unit = {}, between: () -> Unit = {}) {
+    /** Both remove it and [by] makes a new one, with [between] in the middle and [meanwhile] before either has heard of the other. */
+    protected fun connectAgain(channel: String, by: String = "parth", meanwhile: () -> Unit = {}, between: () -> Unit = {}) {
         members.getValue(channel).forEach { change(it) { ended(channel, Stage.Left, around) } }
         between()
         log.getValue(channel).clear()
         members.getValue(channel).forEach { who ->
             change(who, channel) {
-                Side(channel, personId, inviter, rows = rows, cleared = cleared).following(this).let { if (inviter) it.greet("Parth", "INR", around) else it }
+                Side(channel, personId, inviter = who == by, rows = rows, cleared = cleared).following(this).let { if (who == by) it.greet(by, "INR", around) else it }
             }
         }
         meanwhile()

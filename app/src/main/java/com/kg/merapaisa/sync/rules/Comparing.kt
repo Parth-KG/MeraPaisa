@@ -250,6 +250,9 @@ internal fun HistoryEntry.goneBy(gone: Set<String>): Boolean =
 /** It isn't on both phones, and nobody has yet said that it should be. */
 private val HistoryEntry.waits: Boolean get() = !fresh && standing == Standing.Counts
 
+/** Half of someone else's move, which waits for another person in it. */
+private val HistoryEntry.wasTold: Boolean get() = standing == Standing.Held && !made
+
 /** What both phones make of an entry, from what each says of it. [mineStands] is for the amount. */
 private class Word(val maker: By, val mineStands: Boolean, val dispute: Dispute, val fixed: Boolean, val held: Boolean?) {
     /** It was deleted, and counts for as long as the phone that made the move says so. */
@@ -265,6 +268,8 @@ private fun Side.agree(mine: HistoryEntry, theirs: HistoryEntry): Word {
         mine.made != theirs.made -> if (mine.made) By.Me else By.Them
         // Whoever disputes something didn't make it.
         mine.standing.disputed != theirs.standing.disputed -> if (mine.standing.disputed) By.Them else By.Me
+        // Nor did whoever was only told that it doesn't count, and their phone could never say that it does.
+        mine.wasTold != theirs.wasTold -> if (mine.wasTold) By.Them else By.Me
         // Both phones have to think the same of it, so where neither made it, or both, it is the inviter's.
         move || disputed -> if (inviter) By.Me else By.Them
         else -> By.Nobody
