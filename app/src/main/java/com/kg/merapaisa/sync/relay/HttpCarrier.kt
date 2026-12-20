@@ -19,7 +19,8 @@ class HttpCarrier(private val address: String, private val version: String) : Ca
             request.headers.forEach { (name, value) -> setRequestProperty(name, value) }
         }
         try {
-            if (request.method == "POST") {
+            // Everything but a deletion has a body, and its signature covers it.
+            if (request.method == "POST" || request.method == "PUT") {
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "application/json")
                 connection.setFixedLengthStreamingMode(request.body.size)
