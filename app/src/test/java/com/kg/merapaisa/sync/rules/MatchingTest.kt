@@ -57,6 +57,14 @@ class MatchingTest {
         assertEquals(listOf(0 to 2), byWords.same)
     }
 
+    /** Recorded since the phones last compared, so the other phone can't have typed it as well. */
+    @Test
+    fun `an entry that is new since the last comparing isn't taken for one of theirs`() {
+        assertTrue(match(listOf(entry("a", 500)), listOf(entry("b", 500, noon + hour).copy(fresh = true))).same.isEmpty())
+        assertTrue(match(listOf(entry("a", 500).copy(fresh = true)), listOf(entry("b", 500, noon + hour))).same.isEmpty())
+        assertEquals("the same entry still is", listOf(0 to 0), match(listOf(entry("a", 500)), listOf(entry("a", 500).copy(fresh = true))).same)
+    }
+
     @Test
     fun `each entry is used once`() {
         val two = listOf(entry("a", 500), entry("b", 500, noon + hour))
