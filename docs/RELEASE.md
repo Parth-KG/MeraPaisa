@@ -98,7 +98,8 @@ The release build talks to `relay.merapaisa.workers.dev`. The debug and check bu
 `relay-dev`, which has a database of its own, so trying a build never touches the relay friends use.
 Everything below runs in `relay/`.
 
-The first release that connects phones makes the relay once:
+The relay was made once, for v4.0.0 (21 Dec 2026), and friends' phones use it now. These are the steps, in
+case it ever has to be made again:
 
 1. `npx wrangler d1 create relay`, and put the id it prints into `wrangler.jsonc`, under
    `env.production`.
