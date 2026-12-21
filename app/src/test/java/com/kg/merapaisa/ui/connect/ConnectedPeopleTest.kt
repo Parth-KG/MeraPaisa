@@ -65,7 +65,7 @@ class ConnectedPeopleTest : TalkingPhones() {
 
     @Test
     fun `what leaves this phone names every way out, and what the relay sees`() {
-        val all = (listOf(WhatLeaves.FIRST) + WhatLeaves.sections.flatMap { listOf(it.first) + it.second }).joinToString(" ")
+        val all = WhatLeaves.paragraphs.joinToString(" ")
         for (named in listOf("Cloudflare", "Google account", "Frankfurter", "GitHub", "30 days", "7 days", "two phones are connected")) assertTrue(named, named in all)
         for (never in listOf("server", "sync", "cloud ", "\u2014", "!")) assertFalse(never, never in all)
     }

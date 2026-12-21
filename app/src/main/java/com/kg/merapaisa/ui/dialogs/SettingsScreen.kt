@@ -153,7 +153,7 @@ fun SettingsScreen(
                 )
             }
 
-            item { SectionHeading("People you're connected with") }
+            item { SectionHeading("Connections") }
             if (connected != null) {
                 item { ActionRow(title = "Connected people", subtitle = connected, onClick = onConnectedPeople) }
                 item { RowDivider(TextRowInset) }
@@ -161,7 +161,7 @@ fun SettingsScreen(
             item {
                 ActionRow(
                     title = "Connect with a link",
-                    subtitle = "For a link someone sent you. To connect from here, hold a person's name.",
+                    subtitle = "For a link someone sent you.",
                     onClick = onConnectLink
                 )
             }
@@ -206,7 +206,6 @@ fun SettingsScreen(
             item {
                 ActionRow(
                     title = "How Mera Paisa works",
-                    subtitle = "A short tour of the app, with arrows on its real screens.",
                     onClick = onHowItWorks
                 )
             }

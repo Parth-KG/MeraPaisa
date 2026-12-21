@@ -47,7 +47,7 @@ import com.kg.merapaisa.ui.theme.Spacing
 fun ConnectedPeopleScreen(state: ConnectedPeople, onPerson: (Long) -> Unit, onNameless: (Nameless) -> Unit, onClose: () -> Unit) {
     val theme = LocalAppTheme.current
     ScreenFrame(title = "Connected people", onBack = onClose) {
-        if (state.isEmpty) item { Paragraph("No one yet. To connect with someone, hold their name on Balances.") }
+        if (state.isEmpty) item { Paragraph("No one yet. To connect with someone, long-press their name on Balances.") }
 
         if (state.nameless.isNotEmpty()) {
             item { SectionHeading("Not in your ledger") }
@@ -55,7 +55,7 @@ fun ConnectedPeopleScreen(state: ConnectedPeople, onPerson: (Long) -> Unit, onNa
             item { Spacer(Modifier.height(Spacing.sm)) }
             itemsIndexed(state.nameless, key = { _, it -> it.channelId }) { index, them ->
                 if (index > 0) RowDivider(TextRowInset)
-                ActionRow(them.name, "Say who they are, or remove the connection.") { onNameless(them) }
+                ActionRow(them.name) { onNameless(them) }
             }
             if (state.people.isNotEmpty()) item { SectionHeading("In your ledger") }
         } else item { Spacer(Modifier.height(Spacing.sm)) }
@@ -140,7 +140,7 @@ fun NamingScreen(
         }
         item { Spacer(Modifier.height(Spacing.xl)) }
         item {
-            ActionRow("Remove connection", "For when you don't keep a record with them any more.", enabled = !state.busy) { removing = true }
+            ActionRow("Remove connection", enabled = !state.busy) { removing = true }
         }
     }
     if (removing) DecisionDialog(

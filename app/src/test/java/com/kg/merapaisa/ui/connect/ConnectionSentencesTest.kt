@@ -14,6 +14,12 @@ import java.util.Calendar
 class ConnectionSentencesTest {
 
     @Test
+    fun `Compare again has a line only when it would drop a disputed change`() {
+        assertEquals(null, ConnectWords.comparesAgain(changeDisputed = false))
+        assertEquals("Where a change is disputed, it's dropped and what counts now stays.", ConnectWords.comparesAgain(changeDisputed = true))
+    }
+
+    @Test
     fun `what comparing did is said by its numbers`() {
         fun says(it: Compared) = ConnectWords.compared("Asha", it)
         assertEquals("1 entry matches, so it counts once.", says(Compared(matched = 1)))

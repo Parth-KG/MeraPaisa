@@ -1019,6 +1019,7 @@ val GalleryWindowCases: List<Pair<String, @Composable () -> Unit>> = listOf(
     "sheet-connected-nothing-left" to { Connect(ConnectStep.Connected(compared = Compared(matched = 12))) },
     "sheet-connection" to { Connect(Fixtures.connection) },
     "sheet-connection-quiet" to { Connect(Fixtures.connection.copy(notify = false)) },
+    "sheet-connection-change-disputed" to { Connect(Fixtures.connection.copy(changeDisputed = true)) },
     "sheet-connection-notifications-off" to { Connect(Fixtures.connection, off = true) },
     "sheet-notify" to { NotifySheet("Asha", lockOn = false, onTurnOn = {}, onClose = {}) },
     "sheet-notify-locked" to { NotifySheet("Asha", lockOn = true, onTurnOn = {}, onClose = {}) },

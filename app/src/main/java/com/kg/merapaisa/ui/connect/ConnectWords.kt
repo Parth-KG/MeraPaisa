@@ -80,8 +80,9 @@ internal object ConnectWords {
         "$name is told. To connect again you'll need a new QR or link."
     ).joinToString(" ")
 
-    fun comparesAgain(changeDisputed: Boolean) = "If your balances don't agree, this goes through every entry on both phones." +
-        if (changeDisputed) " Where a change is disputed, what counts now stays." else ""
+    /** Comparing again drops a disputed change without asking, so the row says so, and only then. */
+    fun comparesAgain(changeDisputed: Boolean): String? =
+        if (changeDisputed) "Where a change is disputed, it's dropped and what counts now stays." else null
 
     /** What has come of connecting so far, on both phones. */
     fun connected(name: String, step: ConnectStep.Connected, now: Long = System.currentTimeMillis()): String = if (step.comparing)

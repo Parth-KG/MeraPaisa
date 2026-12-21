@@ -111,7 +111,7 @@ fun ConnectSheet(
                     Title("Connect with $name")
                     Words("Your link works until ${ConnectWords.time(step.expiresAt, now)}, and nobody has opened it yet. When $name does, you'll be asked here.")
                     Gap()
-                    ActionRow("Stop the link", "It won't connect anyone after that.", enabled = state.busy == null) { onStopShowing() }
+                    ActionRow("Stop the link", enabled = state.busy == null) { onStopShowing() }
                 }
                 is ConnectStep.Asked -> {
                     Title("$name's phone wants to connect")
@@ -145,8 +145,8 @@ fun ConnectSheet(
                         if (notificationsOff) ActionRow("Turn on notifications", "They're off for Mera Paisa in your phone's settings.", onClick = onPhoneSettings)
                         else SwitchRow("Notifications", ConnectWords.notifiesOf(name), checked = step.notify, enabled = true, onCheckedChange = onNotify)
                         if (!step.comparing) ActionRow("Compare again", ConnectWords.comparesAgain(step.changeDisputed), onClick = onCompare)
-                        ActionRow("Connect again", "For when $name has a new phone, or has installed Mera Paisa again.", onClick = onAgain)
-                        ActionRow("Remove connection", "You both keep your ledgers as they are.", onClick = onRemove)
+                        ActionRow("Connect again", onClick = onAgain)
+                        ActionRow("Remove connection", onClick = onRemove)
                     }
                 }
             }
