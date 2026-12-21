@@ -359,6 +359,9 @@ class PersonRepository(
      * Null, and nothing written, for someone connected.
      */
     suspend fun importPayload(personId: Long, payload: SharePayload, now: Long): ImportOutcome? {
+        // A link made by hand can carry the uid of an entry already here. Two entries with one uid can't both be
+        // matched, and a list keyed by it can't show them, so the newcomer is given its own.
+        val taken = payload.entries.map { it.uid }.filter { it.isNotEmpty() }.chunked(UID_QUERY_CHUNK).flatMap { dao.uidsTaken(it) }.toSet()
         val entries = payload.mirrored().map {
             Transaction(
                 personId = personId,
@@ -368,7 +371,7 @@ class PersonRepository(
                 // Their uid is kept, so this entry can be recognised again the next time either
                 // side shares. A version 1 link has none to keep and gets a fresh one, which is
                 // why an old link imports fine and still cannot be reconciled afterwards.
-                uid = it.uid.ifEmpty { com.kg.merapaisa.data.newEntryUid() },
+                uid = it.uid.takeIf { uid -> uid.isNotEmpty() && uid !in taken } ?: com.kg.merapaisa.data.newEntryUid(),
                 fromShare = true
             )
         }
@@ -422,3 +425,6 @@ class PersonRepository(
         dao.applyReconcile(personId, payload, write, now)
     }.also { if (it is ImportOutcome.Reconciled && !it.changedNothing) notifier.onLedgerChanged() }
 }
+
+/** Uids asked about in one query, well under the oldest SQLite limit of 999 variables. */
+private const val UID_QUERY_CHUNK = 500

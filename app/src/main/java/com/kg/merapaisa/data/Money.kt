@@ -50,6 +50,12 @@ fun roundToStep(amountMinor: Long, step: Long): Long {
     return if (amountMinor < 0) -magnitude else magnitude
 }
 
+/**
+ * Whether [code] can be a person's currency: three capital letters, as a link, a QR and a message between two
+ * phones carry it. A CSV or a backup made by hand can say anything, and is refused where it is read.
+ */
+fun isCurrencyCode(code: String): Boolean = code.length == 3 && code.all { it in 'A'..'Z' }
+
 /** Normalises a legacy symbol to its ISO code; passes codes through untouched. */
 fun normaliseCurrency(value: String): String = LEGACY_SYMBOL_TO_CODE[value] ?: value
 

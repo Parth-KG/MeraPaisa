@@ -216,7 +216,7 @@ fun decodeBackup(text: String): BackupResult {
             pfpColor = o.string("pfpColor") ?: return BackupResult.Damaged,
             sortOrder = o.long("sortOrder")?.toInt() ?: return BackupResult.Damaged,
             // `isSettled` is read no more (schema 12); a file may have it or not.
-            currency = o.string("currency") ?: return BackupResult.Damaged,
+            currency = o.string("currency")?.takeIf { isCurrencyCode(normaliseCurrency(it)) } ?: return BackupResult.Damaged,
             isSelf = o.bool("isSelf") ?: return BackupResult.Damaged,
             lastSharedAt = o.long("lastSharedAt") ?: return BackupResult.Damaged,
             uid = o.lastingUid()
@@ -234,6 +234,7 @@ fun decodeBackup(text: String): BackupResult {
     }.toMap()
 
     val mintedUids = HashSet<String>()
+    val seenUids = HashSet<String>()
     val transactions = root.objects("transactions")?.map { o ->
         Transaction(
             id = o.long("id")?.toInt() ?: return BackupResult.Damaged,
@@ -244,7 +245,10 @@ fun decodeBackup(text: String): BackupResult {
             // Absent in a backup written before v2.5. A fresh uid is the only honest answer: the
             // entry has never been shared under any name, so inventing a stable-looking one from
             // its contents would risk colliding with the other phone's idea of a different debt.
-            uid = o.string("uid") ?: newEntryUid().also { mintedUids += it },
+            // The same for one no message can carry (blank, or longer than a uid can be) and for a
+            // second entry with a uid already read: two entries with one uid can't both be matched.
+            uid = o.string("uid")?.takeIf { it.isNotBlank() && it.length <= MAX_UID_CHARS && seenUids.add(it) }
+                ?: newEntryUid().also { mintedUids += it },
             fromShare = o.bool("fromShare") ?: false,
             paidByUpi = o.bool("paidByUpi") ?: false,
             // Absent before v3.9.1, and on every entry that is not part of a move.
@@ -256,7 +260,7 @@ fun decodeBackup(text: String): BackupResult {
         Group(
             id = o.long("id") ?: return BackupResult.Damaged,
             name = o.string("name") ?: return BackupResult.Damaged,
-            currency = o.string("currency") ?: return BackupResult.Damaged,
+            currency = o.string("currency")?.takeIf { isCurrencyCode(normaliseCurrency(it)) } ?: return BackupResult.Damaged,
             createdAt = o.long("createdAt") ?: return BackupResult.Damaged,
             archived = o.bool("archived") ?: return BackupResult.Damaged,
             // Absent in a backup from v2.4 or earlier. True is what every group did before the

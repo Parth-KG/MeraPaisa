@@ -95,6 +95,7 @@ class MemoryLedger(private val around: Surroundings? = null) : PersonDao {
     private val order = compareBy<Transaction>({ it.personId }, { it.timestamp }, { it.id })
 
     override suspend fun getAllTransactionsNow() = now.entries.values.sortedWith(order)
+    override suspend fun uidsTaken(uids: List<String>) = now.entries.values.map { it.uid }.filter { it in uids }.distinct()
     override suspend fun getTransactionsForPersonNow(personId: Long) = now.entries.values.filter { it.personId == personId }.sortedWith(order)
     override suspend fun getBalanceNow(personId: Long) = now.entries.values.filter { it.personId == personId }.sumOf { it.amountMinor }
     override suspend fun insertTransaction(transaction: Transaction) = insertTransactions(listOf(transaction))

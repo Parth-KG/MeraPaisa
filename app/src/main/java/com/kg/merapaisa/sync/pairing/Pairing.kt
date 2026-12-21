@@ -7,6 +7,7 @@ import com.kg.merapaisa.data.base64UrlDecode
 import com.kg.merapaisa.data.base64UrlEncode
 import com.kg.merapaisa.data.json
 import com.kg.merapaisa.data.jsonObject
+import com.kg.merapaisa.data.isCurrencyCode
 import com.kg.merapaisa.data.normaliseCurrency
 import com.kg.merapaisa.data.parseJson
 import com.kg.merapaisa.data.writeCompactJson
@@ -121,6 +122,8 @@ class Pairing(
     /** A new QR or link for [personId]. It takes the place of the last one. [again] when they are known to be connected. */
     suspend fun invite(device: Device, personId: Long, kind: InviteKind, name: String, again: Boolean = false): Invited {
         val person = people.getPersonNow(personId) ?: return Invited.NotNow
+        // Only an older version could have let one in, from a CSV or a backup. No link can carry it.
+        if (!isCurrencyCode(normaliseCurrency(person.currency))) return Invited.NotNow
         if (!again && isConnected(personId)) return Invited.NotNow
         if (!isFree(device, personId)) return Invited.AnswerFirst
 
@@ -155,7 +158,7 @@ class Pairing(
     /** The link of one made here, to show or send once more. Null once somebody has opened it. */
     suspend fun linkOf(keys: DeviceKeys, inviteId: String): PairLink? {
         val row = dao.invite(inviteId)?.takeIf { it.mine && it.at == InviteState.Open } ?: return null
-        val person = people.getPersonNow(row.personId) ?: return null
+        val person = people.getPersonNow(row.personId)?.takeIf { isCurrencyCode(normaliseCurrency(it.currency)) } ?: return null
         val secret = keys.unwrap(row.wrappedSecret, row.inviteId) ?: return null
         return linkOf(keys, row, secret, people.ensureSelf().name.take(MAX_NAME_CHARS), normaliseCurrency(person.currency), row.expiresAt)
     }

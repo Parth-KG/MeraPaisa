@@ -76,6 +76,7 @@ fun readLedgerCsv(text: String): CsvImportResult {
 
         val currency = normaliseCurrency(row[COL_CURRENCY].trim())
         if (currency.isEmpty()) return CsvImportResult.Damaged(line, "the currency column is empty")
+        if (!isCurrencyCode(currency)) return CsvImportResult.Damaged(line, "\"$currency\" is not a currency code")
 
         val key = name to currency
         val entries = byPerson.getOrPut(key) { mutableListOf() }

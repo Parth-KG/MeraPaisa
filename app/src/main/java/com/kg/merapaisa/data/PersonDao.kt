@@ -47,6 +47,10 @@ interface PersonDao {
     @Query("SELECT * FROM transactions ORDER BY personId ASC, timestamp ASC")
     suspend fun getAllTransactionsNow(): List<Transaction>
 
+    /** Which of [uids] an entry here has already. */
+    @Query("SELECT uid FROM transactions WHERE uid IN (:uids)")
+    suspend fun uidsTaken(uids: List<String>): List<String>
+
     @Query("SELECT * FROM transactions WHERE personId = :personId ORDER BY timestamp ASC")
     suspend fun getTransactionsForPersonNow(personId: Long): List<Transaction>
 

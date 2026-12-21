@@ -194,6 +194,24 @@ class ShareImportTest {
      * units onto a USD person would claim $340 instead of ₹340: the same number, silently a
      * different amount of money. Refused rather than converted.
      */
+    /**
+     * A link made by hand can carry the uid of an entry already here. The newcomer gets one of its own, so no two
+     * entries share one: a list keyed by it could not show them, and neither could be matched again.
+     */
+    @Test
+    fun anEntryWhoseUidIsTakenHereGetsItsOwn() = runBlocking {
+        val asha = newPerson()
+        val ravi = newPerson("Ravi")
+        repo.importPayload(asha, payload(entries = listOf(SharedEntry(1_000L, 34_000L, "Dinner", uid = "dinner"))), now = 9_000L)
+        repo.importPayload(asha, payload(id = "pay2", entries = listOf(SharedEntry(2_000L, 500L, "Chai", uid = "dinner"))), now = 9_000L)
+        repo.importPayload(ravi, payload(id = "pay3", entries = listOf(SharedEntry(3_000L, 700L, "Cab", uid = "dinner"))), now = 9_000L)
+
+        val all = dao.getAllTransactionsNow()
+        assertEquals("every entry is there", listOf(-34_000L, -500L, -700L), all.sortedBy { it.timestamp }.map { it.amountMinor })
+        assertEquals("no two share a uid", all.size, all.map { it.uid }.toSet().size)
+        assertEquals("the first keeps the one it came with", "dinner", all.single { it.note == "Dinner" }.uid)
+    }
+
     @Test
     fun aCurrencyMismatchIsRefusedAndWritesNothing() = runBlocking {
         val id = newPerson(currency = "USD")

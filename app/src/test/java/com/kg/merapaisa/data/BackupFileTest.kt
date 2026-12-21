@@ -329,6 +329,34 @@ class BackupFileTest {
         assertTrue(!text.contains("isSettled"))
         assertTrue(decodeBackup(text) is BackupResult.Ok)
     }
+    @Test
+    fun `a currency that is not a three-letter code is refused, and an old symbol still reads`() {
+        fun asha(currency: String) = snapshot(persons = listOf(
+            Person(id = 1, name = "You", isSelf = true, sortOrder = -1),
+            Person(id = 2, name = "Asha", currency = currency, sortOrder = 0),
+            Person(id = 3, name = "Ravi", currency = "USD", sortOrder = 1)
+        ))
+        listOf("USDT", "Rs", "usd", "").forEach { currency ->
+            assertEquals(currency, BackupResult.Damaged, decodeBackup(encodeBackup(asha(currency), 0, "test")))
+        }
+        val goa = snapshot(groups = listOf(Group(id = 1, name = "Goa", currency = "USDT", createdAt = 500)))
+        assertEquals(BackupResult.Damaged, decodeBackup(encodeBackup(goa, 0, "test")))
+        assertEquals("₹", roundTrip(asha("₹")).snapshot.persons.single { it.id == 2L }.currency)
+    }
+
+    @Test
+    fun `an entry uid no message may carry, or one read already, is made up afresh`() {
+        val uids = listOf("fine", "", " ", "u".repeat(MAX_UID_CHARS + 1), "fine")
+        val read = roundTrip(snapshot(transactions = uids.mapIndexed { i, uid ->
+            Transaction(id = i + 1, personId = 2, amountMinor = 100L * (i + 1), timestamp = i + 1L, note = "", uid = uid)
+        }))
+        val back = read.snapshot.transactions.sortedBy { it.id }
+        assertEquals("fine", back[0].uid)
+        assertEquals("every entry is still there, with its amount", uids.indices.map { 100L * (it + 1) }, back.map { it.amountMinor })
+        assertEquals("no two share one", back.size, back.map { it.uid }.toSet().size)
+        assertTrue(back.drop(1).all { it.uid.isNotBlank() && it.uid.length <= MAX_UID_CHARS })
+        assertEquals(back.drop(1).map { it.uid }.toSet(), read.snapshot.mintedUids)
+    }
 }
 
 /**
@@ -597,4 +625,13 @@ class CsvImportTest {
         assertEquals("keepme", read.transactions.single { it.amountMinor == 100L }.uid)
     }
 
+    @Test
+    fun `a currency that is not a three-letter code is refused with its line`() {
+        listOf("USDT", "Rs", "usd").forEach { currency ->
+            val csv = csvOf(ledger(name = "Ravi", currency = "USD"), ledger(currency = currency))
+            val damaged = readLedgerCsv(csv) as CsvImportResult.Damaged
+            assertEquals("\"$currency\" is not a currency code", damaged.reason)
+        }
+        assertEquals("INR", ((readLedgerCsv(csvOf(ledger(currency = "₹"))) as CsvImportResult.Ok).people.single().currency))
+    }
 }
