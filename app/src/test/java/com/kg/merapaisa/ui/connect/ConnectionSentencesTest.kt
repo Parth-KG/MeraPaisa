@@ -98,6 +98,10 @@ class ConnectionSentencesTest {
         assertEquals("Something here is disputed", whyNotClear(Refusal.Disputed, "Asha").first)
         assertEquals("You and Asha are connected, and both phones count in INR. To change it, remove the connection first.", whyNotCurrency(Refusal.NotWhileConnected, "Asha", "INR"))
         assertTrue("disputed" in whyNotCurrency(Refusal.Disputed, "Asha", "INR"))
+        assertEquals(
+            "You're connecting with Asha, and both phones will count in INR. To change it, stop connecting first in Connect with Asha.",
+            whyNotCurrencyWhileConnecting("Asha", "INR")
+        )
     }
 
     @Test

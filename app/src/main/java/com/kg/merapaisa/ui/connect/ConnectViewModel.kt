@@ -24,6 +24,7 @@ import com.kg.merapaisa.sync.pairing.Invited
 import com.kg.merapaisa.sync.pairing.LinkRead
 import com.kg.merapaisa.sync.pairing.PairLink
 import com.kg.merapaisa.sync.pairing.at
+import com.kg.merapaisa.sync.pairing.connectingUntil
 import com.kg.merapaisa.sync.pairing.isOn
 import com.kg.merapaisa.sync.pairing.other
 import com.kg.merapaisa.sync.rules.Dispute
@@ -79,6 +80,11 @@ class ConnectViewModel(application: Application) : AndroidViewModel(application)
     /** Everyone connected, for their menus. */
     val connected = sides.map { sides -> sides.filterValues { it.connected }.keys }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    /** Everyone a connection is being made with, and until when: their currency stays as both phones said. */
+    val connectingWith = invites.map { rows ->
+        rows.orEmpty().mapNotNull { row -> row.connectingUntil()?.let { row.personId to it } }.groupBy({ it.first }, { it.second }).mapValues { it.value.max() }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     /** The person the sheet is open for, with what isn't in the database. */
     private data class Open(

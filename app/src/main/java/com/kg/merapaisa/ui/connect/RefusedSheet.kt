@@ -52,6 +52,10 @@ internal fun whyNotCurrency(why: Refusal, name: String, currency: String): Strin
     else -> "Something with $name is disputed. Settle that first, and then you can change the currency."
 }
 
+/** The same while connecting with [name], before anyone is connected: both phones said [currency] already. */
+internal fun whyNotCurrencyWhileConnecting(name: String, currency: String): String =
+    "You're connecting with $name, and both phones will count in $currency. To change it, stop connecting first in Connect with $name."
+
 @Composable
 fun RefusedSheet(why: Refusal, name: String, onClose: () -> Unit) = RefusedSheet(whyNot(why, name), onClose)
 

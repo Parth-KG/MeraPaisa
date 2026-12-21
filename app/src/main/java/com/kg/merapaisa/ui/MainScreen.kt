@@ -17,6 +17,7 @@ import com.kg.merapaisa.ui.connect.ConnectedWords
 import com.kg.merapaisa.ui.connect.NamingScreen
 import com.kg.merapaisa.ui.connect.NotifySheet
 import com.kg.merapaisa.ui.connect.whyNotCurrency
+import com.kg.merapaisa.ui.connect.whyNotCurrencyWhileConnecting
 import com.kg.merapaisa.ui.dialogs.OwnUpiSheet
 import com.kg.merapaisa.ui.dialogs.WhatLeavesScreen
 import com.kg.merapaisa.ui.dialogs.ownUpiPrompt
@@ -144,6 +145,7 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
     val refused by connecting.refused.collectAsState()
     val connections by connecting.connections.collectAsState()
     val naming by connecting.naming.collectAsState()
+    val connectingWith by connecting.connectingWith.collectAsState()
     // Landscape on a phone. The keypad alone is taller than the screen there, so while someone is
     // picked it gets the whole screen and scrolls; it used to be cut off with its keys unreachable.
     // Large type as well: at 1.5x the keypad's Settle up fell below the bottom of the screen.
@@ -541,6 +543,8 @@ fun MainScreen(viewModel: MainViewModel, connecting: ConnectViewModel) {
                     ) { viewModel.editPerson(null) }
                 },
                 currencyFixed = sharedPhone?.tied(editingPerson.id)?.let { whyNotCurrency(it, editingPerson.name, normaliseCurrency(editingPerson.currency)) }
+                    ?: connectingWith[editingPerson.id]?.takeIf { it > System.currentTimeMillis() }
+                        ?.let { whyNotCurrencyWhileConnecting(editingPerson.name, normaliseCurrency(editingPerson.currency)) }
             )
         }
         if (historyPerson != null) {

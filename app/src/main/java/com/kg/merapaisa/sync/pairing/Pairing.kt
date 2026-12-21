@@ -449,6 +449,17 @@ val ChannelRow.isOn: Boolean get() = !Stage.valueOf(stage).over
 
 val InviteRow.at: InviteState get() = InviteState.valueOf(state)
 
+/**
+ * Until when connecting with this person is under way here, or null when it isn't: a QR or link made here that can
+ * still be opened, one that has been and waits for a yes, or one opened here. Both phones said which currency they
+ * count the person in, so it stays as it is meanwhile.
+ */
+fun InviteRow.connectingUntil(): Long? = when (at) {
+    InviteState.Open -> expiresAt
+    InviteState.Asking, InviteState.Accepting, InviteState.Joining, InviteState.Waiting -> Long.MAX_VALUE
+    else -> null
+}
+
 /** Who opened it, or who made it. Empty until somebody has opened one made here. */
 val InviteRow.other: Peer? get() = if (peer.isEmpty()) null else readPeer(peer)
 

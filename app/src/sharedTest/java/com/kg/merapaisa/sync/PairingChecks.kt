@@ -11,6 +11,7 @@ import com.kg.merapaisa.sync.pairing.Invited
 import com.kg.merapaisa.sync.pairing.NotHere
 import com.kg.merapaisa.sync.pairing.PairLink
 import com.kg.merapaisa.sync.pairing.at
+import com.kg.merapaisa.sync.pairing.connectingUntil
 import com.kg.merapaisa.sync.pairing.other
 import com.kg.merapaisa.sync.relay.FakeRelay
 import com.kg.merapaisa.sync.relay.PretendNetwork
@@ -58,6 +59,9 @@ abstract class PairingChecks {
 
     private fun Handset.invites(): List<InviteRow> = home.run { dao.invites() }
     private fun Handset.looks() = home.run { engine.look() }
+
+    /** Edit person keeps this person's currency as it is, because a connection with them is being made. */
+    private fun Handset.holdsCurrency(personId: Long) = invites().any { it.personId == personId && (it.connectingUntil() ?: 0) > relay.now }
     private fun Handset.connections() = home.load().sides.values.filter { !it.ended }
 
     private fun together(a: Handset, personOfA: Long, b: Handset, personOfB: Long) {
@@ -123,6 +127,41 @@ abstract class PairingChecks {
         you.answers(yes = true)
         notConnectedInTwoCurrencies()
         assertEquals(6L, asha.balance(youThere))
+    }
+
+    @Test
+    fun theCurrencyIsHeldOnBothPhonesWhileConnecting() {
+        you.link(ashaHere, InviteKind.Qr)
+        assertTrue("a QR that can be opened", you.holdsCurrency(ashaHere))
+        relay.now += 10 * 60_000L + 1
+        assertFalse("not once it has stopped working, before anything else is heard", you.holdsCurrency(ashaHere))
+
+        val link = you.link(ashaHere)
+        assertTrue("a link that can be opened", you.holdsCurrency(ashaHere))
+        assertNull(asha.opens(link, youThere))
+        assertTrue("opened there and waiting", asha.holdsCurrency(youThere))
+        you.looks()
+        assertTrue("asked here", you.holdsCurrency(ashaHere))
+        you.answers(yes = true)
+        asha.looks()
+        together(you, ashaHere, asha, youThere)
+        assertFalse("connected, the connection holds it instead", you.holdsCurrency(ashaHere) || asha.holdsCurrency(youThere))
+    }
+
+    @Test
+    fun stoppingLetsTheCurrencyChange() {
+        val qr = you.link(ashaHere, InviteKind.Qr)
+        you.home.run { you.engine.pair { withdraw(it, qr.inviteId) } }
+        assertFalse("Stop showing it", you.holdsCurrency(ashaHere))
+
+        val link = you.link(ashaHere)
+        assertNull(asha.opens(link, youThere))
+        asha.home.run { asha.engine.pair { drop(it, link.inviteId) } }
+        assertFalse("Stop waiting", asha.holdsCurrency(youThere))
+        you.looks()
+        assertTrue(you.holdsCurrency(ashaHere))
+        you.answers(yes = false)
+        assertFalse("Don't connect", you.holdsCurrency(ashaHere))
     }
 
     private fun notConnectedInTwoCurrencies() {

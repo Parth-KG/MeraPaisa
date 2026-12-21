@@ -10,6 +10,7 @@ import com.kg.merapaisa.ui.connect.NotifySheet
 import com.kg.merapaisa.ui.connect.OnPhones
 import com.kg.merapaisa.ui.connect.whyNotClear
 import com.kg.merapaisa.ui.connect.whyNotCurrency
+import com.kg.merapaisa.ui.connect.whyNotCurrencyWhileConnecting
 import com.kg.merapaisa.ui.dialogs.TakeBackChoice
 import com.kg.merapaisa.ui.dialogs.ReverseQuestion
 import com.kg.merapaisa.ui.dialogs.MoveWords
@@ -976,6 +977,16 @@ val GalleryWindowCases: List<Pair<String, @Composable () -> Unit>> = listOf(
             onDismiss = {},
             onSave = { _, _, _, _, _, _ -> },
             currencyFixed = whyNotCurrency(Refusal.NotWhileConnected, "Asha", "INR")
+        )
+    },
+    "sheet-edit-person-connecting" to {
+        EditPersonDialog(
+            person = Fixtures.asha.person,
+            converting = false,
+            conversionError = null,
+            onDismiss = {},
+            onSave = { _, _, _, _, _, _ -> },
+            currencyFixed = whyNotCurrencyWhileConnecting("Asha", "INR")
         )
     },
     "sheet-own-upi" to {
