@@ -68,7 +68,8 @@ class WindowGalleryTest {
             "sheet-move-debt-other-currency", "sheet-move-debt-no-rate",
             "sheet-take-back-unchosen", "sheet-take-back-move", "sheet-take-back-everything",
             "dialog-take-back-move", "dialog-reverse-with-moves", "dialog-reverse-move-half-gone",
-            "dialog-delete-move", "dialog-delete-move-taken-back", "dialog-delete-take-back", "sheet-edit-move"
+            "dialog-delete-move", "dialog-delete-move-taken-back", "dialog-delete-take-back", "sheet-edit-move",
+            "dialog-withdraw-entry", "dialog-delete-disputed"
         )
     )
 

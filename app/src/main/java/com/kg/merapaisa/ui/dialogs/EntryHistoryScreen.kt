@@ -76,6 +76,7 @@ import java.util.Locale
 import com.kg.merapaisa.ui.coversLedger
 import com.kg.merapaisa.sync.rules.Refusal
 import com.kg.merapaisa.ui.connect.ConnectViewModel
+import com.kg.merapaisa.ui.connect.Goes
 import com.kg.merapaisa.ui.connect.HistoryLine
 import com.kg.merapaisa.ui.connect.HistoryNotice
 import com.kg.merapaisa.ui.connect.LineAction
@@ -514,7 +515,8 @@ internal fun entryDetail(entry: Transaction, time: String): String =
 
 /**
  * What is asked before a step that can't be undone (v4.0.0), or null where the next tap undoes it:
- * a dispute ends by accepting, and a change that is withdrawn can be made again.
+ * a dispute ends by accepting, and a change that is withdrawn can be made again. Deleting a disputed
+ * entry once the connection is over asks too, as every delete does.
  */
 internal fun asksFirst(line: HistoryLine, action: LineAction, person: PersonWithBalance): Question? {
     val figure = amountString(line.entry.amountMinor, person.currency, SignStyle.None)
@@ -523,6 +525,14 @@ internal fun asksFirst(line: HistoryLine, action: LineAction, person: PersonWith
             title = "Keep only ${person.name}'s entry?",
             body = "Yours is deleted on both phones, and ${person.name}'s $figure stays. This can't be undone.",
             confirm = "Delete mine"
+        )
+        action.goes == Goes.Everyone -> Question(
+            title = "Delete this move?",
+            body = "It goes from your ledger and from everyone in it you're still connected with. This can't be undone."
+        )
+        action.goes == Goes.Here -> Question(
+            title = if (line.entry.moveId.isEmpty()) "Delete this entry?" else "Delete this move?",
+            body = "It goes from your ledger, so the $figure ${if (line.counts) "stops counting" else "never counts"}. This can't be undone."
         )
         // A change that is withdrawn leaves the entry as it was, and so does a delete.
         action.step != Step.Withdraw || line.counts -> null

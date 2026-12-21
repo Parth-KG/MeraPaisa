@@ -1099,6 +1099,15 @@ val GalleryWindowCases: List<Pair<String, @Composable () -> Unit>> = listOf(
         val question = asksFirst(line, line.actions.last(), Fixtures.asha)!!
         DecisionDialog(question.title, question.body, question.confirm, onConfirm = {}, onDismiss = {}, dismissLabel = "Keep it", destructive = true)
     },
+    // Once the connection is over, a disputed entry is yours to settle, and deleting it asks first.
+    "dialog-delete-disputed" to {
+        val line = SharedFixtures.disputes.second.lines.single { it.entry.uid == "tickets" }
+        val delete = com.kg.merapaisa.ui.connect.LineAction(
+            com.kg.merapaisa.ui.connect.Step.Drop, "tickets", "Delete it", goes = com.kg.merapaisa.ui.connect.Goes.Here
+        )
+        val question = asksFirst(line, delete, Fixtures.asha)!!
+        DecisionDialog(question.title, question.body, question.confirm, onConfirm = {}, onDismiss = {}, dismissLabel = "Keep it", destructive = true)
+    },
     "sheet-create-group" to {
         CreateGroupDialog(
             people = Fixtures.mixedPeople,

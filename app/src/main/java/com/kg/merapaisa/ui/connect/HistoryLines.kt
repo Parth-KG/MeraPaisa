@@ -36,8 +36,19 @@ data class LineAction(
     /** This person's own entry, which goes. */
     val mine: String = "",
     /** Whose entry it is, where that isn't the person whose history this is. */
-    val about: Long? = null
+    val about: Long? = null,
+    /** Where the entry goes for good, for a step that deletes it, so the history asks first. */
+    val goes: Goes? = null
 )
+
+/** Who loses an entry that is deleted once a connection is over. */
+enum class Goes {
+    /** This ledger alone. */
+    Here,
+
+    /** A move, from this ledger and from everyone in it who is still connected. */
+    Everyone
+}
 
 /** One entry as a history shows it: the entry, and where it stands between the two people. */
 data class HistoryLine(
@@ -241,13 +252,14 @@ private class Standing(val person: PersonWithBalance, val phone: Phone, val endi
 
     /** With the connection gone there is nobody to settle it with. */
     private fun settling(entry: Shared): List<LineAction> {
-        fun action(count: Boolean, label: String) = LineAction(if (count) Step.Count else Step.Drop, entry.uid, label)
+        fun action(count: Boolean, label: String, goes: Goes? = null) = LineAction(if (count) Step.Count else Step.Drop, entry.uid, label, goes = goes)
         val now = entry.now.row
         val before = entry.before?.row
         return if (entry.dispute == Dispute.Change && now != null && now.amountMinor != before!!.amountMinor)
             listOf(action(true, "Count ${money(now.amountMinor)}"), action(false, "Count ${money(before.amountMinor)}"))
         else if (entry.dispute == Dispute.Change && now != null) listOf(action(true, "Keep the change"), action(false, "Leave it out"))
-        else listOf(action(true, "Count it"), action(false, "Delete it"))
+        // A turn of a move that still stands goes from everyone in the move, as settling it here takes it out.
+        else listOf(action(true, "Count it"), action(false, "Delete it", if (entry.hub && entry.turn.isNotEmpty() && now != null) Goes.Everyone else Goes.Here))
     }
 
     // --- Entries only this phone counts --------------------------------------------------------

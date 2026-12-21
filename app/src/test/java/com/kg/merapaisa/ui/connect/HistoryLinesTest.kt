@@ -24,6 +24,7 @@ import com.kg.merapaisa.sync.rules.fix
 import com.kg.merapaisa.sync.rules.remove
 import com.kg.merapaisa.sync.rules.sayTheSame
 import com.kg.merapaisa.sync.rules.settleHere
+import com.kg.merapaisa.sync.rules.settleMoves
 import com.kg.merapaisa.sync.rules.withdraw
 import com.kg.merapaisa.sync.store.toRow
 import com.kg.merapaisa.sync.store.toTransaction
@@ -174,6 +175,21 @@ class HistoryLinesTest : TalkingPhones() {
         assertEquals("You deleted this. Parth disputes that, so it still counts.", line("rondu").status)
         assertEquals("there is nothing to put right", listOf("Withdraw"), line("rondu").offers())
         assertNull("it leaves the entry as it was", asksFirst("rondu"))
+    }
+
+    private fun asks(line: HistoryLine, action: LineAction) =
+        com.kg.merapaisa.ui.dialogs.asksFirst(line, action, PersonWithBalance(Person(id = 1, name = "Parth"), 0))
+
+    @Test
+    fun `deleting a move once the connection is over says who it goes from`() {
+        rondusEntry()
+        val line = line("rondu").let { it.copy(entry = it.entry.copy(moveId = "m1")) }
+        val everyone = asks(line, LineAction(Step.Drop, "a", "Delete it", goes = Goes.Everyone))!!
+        assertEquals("Delete this move?", everyone.title)
+        assertEquals("It goes from your ledger and from everyone in it you're still connected with. This can't be undone.", everyone.body)
+        val here = asks(line.copy(counts = true), LineAction(Step.Drop, "a", "Delete it", goes = Goes.Here))!!
+        assertEquals("Delete this move?", here.title)
+        assertEquals("It goes from your ledger, so the ₹5 stops counting. This can't be undone.", here.body)
     }
 
     private fun asksFirst(who: String) = line(who).let { com.kg.merapaisa.ui.dialogs.asksFirst(it, it.actions.single { a -> a.step == Step.Withdraw }, PersonWithBalance(Person(id = 1, name = "Parth"), 0)) }
@@ -341,6 +357,12 @@ class HistoryLinesTest : TalkingPhones() {
         assertEquals("You dispute this, so it doesn't count. You're no longer connected, so this is yours to settle.", line("parth").status)
         assertEquals(listOf("Count it", "Delete it"), line("rondu").offers())
         assertEquals(listOf("Count ₹9", "Count ₹7"), line("rondu", "b").offers())
+        val delete = line("rondu").actions.last()
+        assertEquals(Goes.Here, delete.goes)
+        assertEquals("Delete this entry?", asks(line("rondu"), delete)!!.title)
+        assertEquals("It goes from your ledger, so the ₹5 never counts. This can't be undone.", asks(line("rondu"), delete)!!.body)
+        assertNull("the entry stays, as it was before", asks(line("rondu", "b"), line("rondu", "b").actions.last()))
+        assertNull("nothing goes", asks(line("rondu"), line("rondu").actions.first()))
         val (nine, _) = line("rondu", "b").actions
         tap("rondu") { settleHere(1, nine.id, true, around) }
         assertEquals(900L, line("rondu", "b").entry.amountMinor)
@@ -471,6 +493,15 @@ class HistoryLinesTest : TalkingPhones() {
                     // A move goes for everyone in it at once, so it waits while one of them is still being compared.
                     val waits = action.step == Step.Withdraw && line.entry.moveId.isNotEmpty() && done is Asked.No && done.why == Refusal.Comparing
                     assertTrue(say("$action can be done, and not $done".take(300)), waits || done is Asked.Ok)
+                    // What the question before a delete says goes is what goes.
+                    if (action.goes != null && done is Asked.Ok) {
+                        // As the app has it after the step, once the moves are settled.
+                        val after = done.phone.settleMoves(ThisTest)
+                        assertTrue(say("$action deletes it"), line.entry.uid !in after.rowsOf(person))
+                        val others = (phone.people - person).filter { phone.everythingOf(it) != after.everythingOf(it) }
+                        if (action.goes == Goes.Here) assertEquals(say("$action leaves everyone else as they were"), emptyList<Long>(), others)
+                        else assertTrue(say("$action reaches someone else in the move"), others.isNotEmpty())
+                    }
                 }
             }
             // The other way round: nothing that the rules allow is missing from the screen.
@@ -507,6 +538,11 @@ class HistoryLinesTest : TalkingPhones() {
     }
 
     private val Phone.people: Set<Long> get() = sides.values.map { it.personId }.toSet() + ledgers.keys + aside.values.map { it.personId }
+
+    /** All this phone holds about [person]: their ledger, the connection's record of it, what waits to go, and halves set aside. */
+    private fun Phone.everythingOf(person: Long) = listOf(
+        rowsOf(person), sideOf(person)?.shown, sideOf(person)?.agreed, sideOf(person)?.outbox, aside.values.filter { it.personId == person }
+    )
 
     private fun Phone.rowsOf(person: Long) = sideOf(person)?.rows ?: ledgers[person].orEmpty()
 
