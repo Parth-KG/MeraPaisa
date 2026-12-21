@@ -28,10 +28,11 @@ internal object WhatLeaves {
     val paragraphs = listOf(
         "No account, no sign-up, no phone number. Until you connect with someone, Mera Paisa sends nothing about your ledger anywhere.",
         "When you connect with someone, what you share with them passes through Mera Paisa's relay, run by the developer on " +
-            "Cloudflare. It is encrypted on your phone so only their phone can read it, and deleted once their phone has it, or " +
-            "after 30 days at most. A sealed copy can stay in Cloudflare's own backups for up to 7 days after that.",
+            "Cloudflare. It is encrypted on your phone so only their phone can read it, and deleted within a day once both phones " +
+            "have it, or after 30 days at most. A sealed copy can stay in Cloudflare's own backups for up to 7 days after that.",
         "The relay can see that two phones are connected, when they exchange updates, and roughly how big each one is. It never " +
-            "sees names, amounts, notes or currencies.",
+            "sees names, amounts, notes or currencies. It also sees your phone's internet address, as any website does, and uses " +
+            "it only to stop misuse. It doesn't keep it.",
         "Google's Firebase Cloud Messaging wakes the phone. Google sees that a notification was sent, never what it says.",
         "Reminders, summaries, update links, backups and exports go where you send them, when you send them. Weekly backups, if " +
             "you've turned them on, go to the folder you picked.",
