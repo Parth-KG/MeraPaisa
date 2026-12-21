@@ -37,7 +37,14 @@
     "production": {
       "name": "relay",
       "observability": { "enabled": false },
-      "d1_databases": [{ "binding": "DB", "database_name": "relay", "migrations_dir": "migrations" }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "relay",
+          "database_id": "6bf960ce-d11c-44af-b020-de3949eb0d8b",
+          "migrations_dir": "migrations"
+        }
+      ],
       "ratelimits": [
         { "name": "DEVICE_LIMIT", "namespace_id": "1201", "simple": { "limit": 120, "period": 60 } },
         { "name": "REGISTER_LIMIT", "namespace_id": "1202", "simple": { "limit": 10, "period": 60 } }
