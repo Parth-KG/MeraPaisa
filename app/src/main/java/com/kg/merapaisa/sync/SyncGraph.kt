@@ -99,7 +99,11 @@ class SyncGraph private constructor(private val context: Context) {
     /** The app has come to the front. */
     fun onStart() {
         sending
-        scope.launch { if (sync() != Ending.Nobody) stayInTouch() }
+        scope.launch {
+            sync()
+            // The turn can have ended the last connection, or forgotten keys that nobody needed: then nothing is woken.
+            if (guarded({ false }) { engine.isNeeded() }) stayInTouch()
+        }
     }
 
     /** With the app closed: this phone can be woken from here on, and looks for itself now and then. */
