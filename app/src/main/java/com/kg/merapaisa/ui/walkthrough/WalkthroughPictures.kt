@@ -20,9 +20,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.kg.merapaisa.LocalAppTheme
+import com.kg.merapaisa.data.PersonWithBalance
 import com.kg.merapaisa.data.netTotalsByCurrency
 import com.kg.merapaisa.data.sidesByCurrency
 import com.kg.merapaisa.ui.FootActions
@@ -41,15 +43,18 @@ import com.kg.merapaisa.ui.SplitShareRow
 import com.kg.merapaisa.ui.SplitStepHeading
 import com.kg.merapaisa.ui.Tab
 import com.kg.merapaisa.ui.TextRowInset
+import com.kg.merapaisa.ui.dialogs.EntryRow
 import com.kg.merapaisa.ui.format.amountString
 import com.kg.merapaisa.ui.groups.MemberBalanceRow
 import com.kg.merapaisa.ui.groups.MemberNames
 import com.kg.merapaisa.ui.groups.MoveToLedgerButton
 import com.kg.merapaisa.ui.groups.TransferRow
-import com.kg.merapaisa.data.PersonWithBalance
 import com.kg.merapaisa.ui.theme.MeraPaisaType
 import com.kg.merapaisa.ui.theme.Shapes
 import com.kg.merapaisa.ui.theme.Spacing
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /*
  * The pictures on the walkthrough's pages: the app's own components, drawn with the sample ledger
@@ -149,6 +154,28 @@ internal fun PersonPicture(targets: TourTargets) {
             }
         }
         Spacer(Modifier.height(Spacing.md))
+    }
+}
+
+/** Two of Asha's history's entries once you're connected, the way the history draws them. */
+@Composable
+internal fun ConnectingPicture(targets: TourTargets) {
+    val theme = LocalAppTheme.current
+    val clock = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
+    Column(Modifier.fillMaxWidth().background(theme.background)) {
+        Named(targets) {
+            WalkthroughSamples.connecting.forEachIndexed { i, line ->
+                if (i > 0) RowDivider(TextRowInset)
+                EntryRow(
+                    line = line,
+                    person = WalkthroughSamples.asha,
+                    time = clock.format(Date(line.entry.timestamp)),
+                    onEdit = {}, onEditField = {}, onReverse = {}, onStep = {},
+                    isMove = false,
+                    reverseLabel = "Reverse this entry and the newer ones"
+                )
+            }
+        }
     }
 }
 

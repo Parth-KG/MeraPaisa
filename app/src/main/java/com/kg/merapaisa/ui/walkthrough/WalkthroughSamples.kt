@@ -4,7 +4,9 @@ import com.kg.merapaisa.data.Group
 import com.kg.merapaisa.data.Person
 import com.kg.merapaisa.data.PersonWithBalance
 import com.kg.merapaisa.data.Transfer
+import com.kg.merapaisa.ui.connect.HistoryLine
 import com.kg.merapaisa.ui.gallery.Fixtures
+import com.kg.merapaisa.ui.gallery.SharedFixtures
 
 /**
  * The sample ledger the walkthrough's pictures are drawn with: the gallery's Asha and Bilal, and a
@@ -18,6 +20,9 @@ internal object WalkthroughSamples {
     val bilal: PersonWithBalance = Fixtures.bilal
 
     val people = listOf(asha, bilal)
+
+    /** Asha's history once you're connected: one of yours that Asha disputes, and an entry of Asha's. */
+    val connecting: List<HistoryLine> get() = SharedFixtures.connecting.second.lines
 
     /** A share being typed on the keypad. */
     const val TYPED = "250"

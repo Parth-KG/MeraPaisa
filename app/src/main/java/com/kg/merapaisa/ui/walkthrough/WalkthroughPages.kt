@@ -49,8 +49,7 @@ internal val TourPages: List<TourPage> = listOf(
         title = "Welcome to Mera Paisa",
         paragraphs = listOf(
             "A record of who owes whom, one person at a time, each in their own currency.",
-            "There's no account and no server. Your ledger is kept on this phone, and recording " +
-                "works offline.",
+            "There's no account. Your ledger is kept on this phone, and recording works offline.",
             "The next pages show where everything is, drawn with a sample ledger."
         )
     ),
@@ -104,6 +103,21 @@ internal val TourPages: List<TourPage> = listOf(
             CalloutSection(
                 Band(end = Callout(TourId.PersonMenu, "Send a reminder, Show QR so Asha can pay you, and more."))
             )
+        )
+    ),
+    TourPage(
+        title = "Connecting with someone",
+        paragraphs = listOf(
+            "If they use Mera Paisa too, connect once and you both see the same entries.",
+            "Long-press Asha's line and choose Connect with Asha. Show a QR, or send a link that works once."
+        ),
+        sections = listOf(
+            CalloutSection(Band(end = Callout(TourId.DisputedFigure, "A disputed entry counts on neither phone until you settle it."))),
+            PictureSection(
+                "A sample of Asha's history once you're connected: Movie tickets, which Asha disputes, so it " +
+                    "doesn't count, and Dinner, recorded by Asha."
+            ) { ConnectingPicture(it) },
+            CalloutSection(Band(start = Callout(TourId.RecordedBy, "What either of you records counts on both phones at once.")))
         )
     ),
     TourPage(

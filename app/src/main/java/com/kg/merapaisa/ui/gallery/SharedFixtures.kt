@@ -77,6 +77,15 @@ object SharedFixtures {
     /** Both kinds of dispute, a fix and a delete, and one of theirs with nothing wrong. */
     val disputes: Pair<List<Transaction>, SharedHistory> by lazy { history(asha, Phone(mapOf("a" to side(asha, disputed)))) }
 
+    /** For the walkthrough's page on connecting: one of yours that Asha disputes, and one of Asha's. */
+    val connecting: Pair<List<Transaction>, SharedHistory> by lazy {
+        val entries = listOf(
+            shared(row("tickets", 900_00, 2 * HOUR, "Movie tickets"), By.Me, dispute = Dispute.Entry),
+            shared(row("dinner", -450_00, 3 * HOUR, "Dinner"), By.Them)
+        )
+        history(asha, Phone(mapOf("a" to side(asha, entries))))
+    }
+
     /** What isn't a dispute: not gone yet, recorded twice, only here, and what is said above it all. */
     val others: Pair<List<Transaction>, SharedHistory> by lazy {
         val lunch = row("lunch", 180_00, HOUR, "Lunch")

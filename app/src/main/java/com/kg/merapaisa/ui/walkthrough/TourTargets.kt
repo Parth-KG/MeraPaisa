@@ -23,6 +23,7 @@ enum class TourId {
     Total, PersonFigure, EvenTab, AddPerson,
     KeypadNote, KeypadDirection, KeypadSettleUp,
     PersonHistory, PersonMenu,
+    RecordedBy, DisputedFigure,
     ShareFigure, ShareLock, SaveSplit,
     WhoPaysWhom, MoveToLedger, AddExpense
 }

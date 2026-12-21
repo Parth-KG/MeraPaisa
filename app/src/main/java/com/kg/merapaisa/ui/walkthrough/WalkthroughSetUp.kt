@@ -82,7 +82,7 @@ fun WalkthroughSetUp(
             onClick = onPickFolder
         )
         Text(
-            "Mera Paisa has no server, so a backup file is the copy you keep if this phone is lost. " +
+            "Mera Paisa keeps no copy of your ledger, so a backup file is the copy you keep if this phone is lost. " +
                 "Android's own backup may also copy your ledger to your Google account.",
             style = MeraPaisaType.label,
             color = theme.textSecondary,

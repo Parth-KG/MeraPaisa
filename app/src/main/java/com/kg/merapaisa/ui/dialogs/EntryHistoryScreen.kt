@@ -67,6 +67,8 @@ import com.kg.merapaisa.ui.format.amountString
 import com.kg.merapaisa.ui.theme.MeraPaisaType
 import com.kg.merapaisa.ui.theme.Shapes
 import com.kg.merapaisa.ui.theme.Spacing
+import com.kg.merapaisa.ui.walkthrough.TourId
+import com.kg.merapaisa.ui.walkthrough.tourTarget
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -568,7 +570,7 @@ private fun Notice(notice: HistoryNotice, onAnswer: (NoticeStep) -> Unit) {
  * you can do about it. A figure that doesn't count is struck out, and there is nothing to edit or reverse.
  */
 @Composable
-private fun EntryRow(
+internal fun EntryRow(
     line: HistoryLine,
     person: PersonWithBalance,
     time: String,
@@ -624,7 +626,7 @@ private fun EntryRow(
                 label = {
                     // The menu anchors to the words it is about.
                     Box {
-                        Column {
+                        Column(if (line.byThem) Modifier.tourTarget(TourId.RecordedBy) else Modifier) {
                             Text(
                                 title,
                                 style = MeraPaisaType.bodyStrong,
@@ -670,7 +672,7 @@ private fun EntryRow(
                     }
                 },
                 amount = {
-                    Box(Modifier.clearAndSetSemantics { }) {
+                    Box(Modifier.clearAndSetSemantics { }.then(if (line.disputed) Modifier.tourTarget(TourId.DisputedFigure) else Modifier)) {
                         AmountText(
                             amountMinor = entry.amountMinor,
                             currencyCode = person.currency,

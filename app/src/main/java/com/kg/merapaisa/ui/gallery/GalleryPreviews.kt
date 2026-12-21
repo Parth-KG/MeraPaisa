@@ -879,12 +879,14 @@ val GalleryCases: List<Pair<String, @Composable () -> Unit>> = listOf(
     "walkthrough-3-keypad-end" to { WalkthroughCase(3, end = true) },
     "walkthrough-4-person" to { WalkthroughCase(4) },
     "walkthrough-4-person-end" to { WalkthroughCase(4, end = true) },
-    "walkthrough-5-split" to { WalkthroughCase(5) },
-    "walkthrough-5-split-end" to { WalkthroughCase(5, end = true) },
-    "walkthrough-6-groups" to { WalkthroughCase(6) },
-    "walkthrough-6-groups-end" to { WalkthroughCase(6, end = true) },
-    "walkthrough-7-setup" to { WalkthroughCase(7) },
-    "walkthrough-7-setup-replay" to { WalkthroughCase(6, replay = true) }
+    "walkthrough-5-connecting" to { WalkthroughCase(5) },
+    "walkthrough-5-connecting-end" to { WalkthroughCase(5, end = true) },
+    "walkthrough-6-split" to { WalkthroughCase(6) },
+    "walkthrough-6-split-end" to { WalkthroughCase(6, end = true) },
+    "walkthrough-7-groups" to { WalkthroughCase(7) },
+    "walkthrough-7-groups-end" to { WalkthroughCase(7, end = true) },
+    "walkthrough-8-setup" to { WalkthroughCase(8) },
+    "walkthrough-8-setup-replay" to { WalkthroughCase(7, replay = true) }
 )
 
 /**
