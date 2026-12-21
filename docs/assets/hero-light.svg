@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360"
-     role="img" aria-label="Mera Paisa. Who owes whom, in everyone's own currency. No account, no server, no analytics. An expense of 2,400 rupees split four ways: Asha is locked at 800 and the remaining 1,600 redistributes as 533.34, 533.33 and 533.33.">
+     role="img" aria-label="Mera Paisa. Who owes whom, in everyone's own currency. No account, no ads, no analytics. An expense of 2,400 rupees split four ways: Asha is locked at 800 and the remaining 1,600 redistributes as 533.34, 533.33 and 533.33.">
   <title>Mera Paisa: who owes whom, in everyone’s own currency</title>
   <style>
     .wordmark{ font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size:56px; font-weight:700; letter-spacing:-1px; }
@@ -21,7 +21,7 @@
   <text x="64" y="52" class="eyebrow" fill="#3F4B63">Android, Kotlin, Jetpack Compose</text>
   <text x="64" y="146" class="wordmark" fill="#0E1A33">Mera Paisa</text>
   <text x="64" y="188" class="tag" fill="#3F4B63">Who owes whom, in everyone’s own currency.</text>
-  <text x="64" y="224" class="hook" fill="#1B2C55">No account. No server. No analytics.</text>
+  <text x="64" y="224" class="hook" fill="#1B2C55">No account. No ads. No analytics.</text>
   <text x="64" y="286" class="cur" fill="#1B2C55" opacity="0.90">₹</text>
   <text x="108" y="286" class="cur" fill="#1B2C55" opacity="0.77">$</text>
   <text x="152" y="286" class="cur" fill="#1B2C55" opacity="0.64">€</text>

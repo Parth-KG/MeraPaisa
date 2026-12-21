@@ -942,7 +942,7 @@ fun WalkthroughCase(page: Int, end: Boolean = false, replay: Boolean = false) {
 val GalleryWindowCases: List<Pair<String, @Composable () -> Unit>> = listOf(
     "sheet-whats-new" to {
         com.kg.merapaisa.ui.whatsnew.WhatsNewSheet(
-            whatsNew = com.kg.merapaisa.ui.whatsnew.whatsNewSince(lastSeen = 25)!!,
+            whatsNew = com.kg.merapaisa.ui.whatsnew.whatsNewSince(lastSeen = 27)!!,
             onClose = {},
             onShowWalkthrough = {}
         )

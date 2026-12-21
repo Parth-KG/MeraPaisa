@@ -12,7 +12,7 @@ data class ReleaseLines(
     val versionCode: Int,
     val versionName: String,
     val lines: List<String>,
-    /** Offer "Show me how it works", for the release that brought the walkthrough. */
+    /** Offer "Show me how it works", for a release that brought the walkthrough or a page of it. */
     val offersWalkthrough: Boolean = false
 )
 
@@ -46,6 +46,17 @@ val RELEASE_LINES: List<ReleaseLines> = listOf(
             "The arrow beside a move asks how much to undo: just the move, or everything after it as well.",
             "Deleting a move removes it from both histories."
         )
+    ),
+    ReleaseLines(
+        versionCode = 28,
+        versionName = "4.0.0",
+        lines = listOf(
+            "Connect with someone who uses Mera Paisa, by QR or link, and you both see the same entries.",
+            "What either of you records, changes or deletes counts on both phones at once.",
+            "If an entry is wrong, dispute it. It doesn't count until the two of you settle it.",
+            "Until you connect with someone, nothing about your ledger is sent anywhere, as before."
+        ),
+        offersWalkthrough = true
     )
 )
 

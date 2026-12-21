@@ -106,4 +106,13 @@ class WhatsNewLinesTest {
         assertFalse(from380.offersWalkthrough)
         assertTrue(whatsNewSince(24, upTo390)!!.offersWalkthrough)
     }
+
+    /** 4.0.0 brought the walkthrough's page on connecting, so it offers the walkthrough again. */
+    @Test
+    fun v400OffersTheWalkthroughForItsNewPage() {
+        val shown = whatsNewSince(27, RELEASE_LINES.filter { it.versionCode <= 28 })!!
+        assertEquals("4.0.0", shown.versionName)
+        assertEquals(4, shown.lines.size)
+        assertTrue(shown.offersWalkthrough)
+    }
 }

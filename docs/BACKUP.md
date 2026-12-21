@@ -155,8 +155,8 @@ rather than retrying forever. Choose the folder again.
 
 Separate from all of the above. Android backs up the app's database, its settings and, from
 v3.7.1, the profile photos to your Google account as a system feature, and restores them when you
-set up a new phone signed into the same account. Mera Paisa has no account and no server of its own;
-that backup is Android's, not the app's. The settings include your UPI ID and whether the app lock
+set up a new phone signed into the same account. Mera Paisa has no account of its own, and keeps no
+copy of your ledger anywhere; that backup is Android's, not the app's. The settings include your UPI ID and whether the app lock
 is on.
 
 ## Verifying it by hand

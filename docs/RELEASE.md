@@ -92,6 +92,36 @@ nothing worth telling gets an entry with no lines, and then shows nothing.
 Write them before bumping `versionCode`. After the bump, `./gradlew testDebugUnitTest` fails
 (`WhatsNewLinesTest`) until the new version has its entry, so a release can't ship with none.
 
+## The relay, for a release that connects phones
+
+The release build talks to `relay.merapaisa.workers.dev`. The debug and check builds talk to
+`relay-dev`, which has a database of its own, so trying a build never touches the relay friends use.
+Everything below runs in `relay/`.
+
+The first release that connects phones makes the relay once:
+
+1. `npx wrangler d1 create relay`, and put the id it prints into `wrangler.jsonc`, under
+   `env.production`.
+2. `npx wrangler d1 migrations apply relay --env production --remote`.
+3. `npm run deploy:production`.
+4. The key that lets it wake phones: a Google service account that may only send messages, as
+   `FCM_KEY`. Put it in from your own Terminal, `npx wrangler secret put FCM_KEY --env production <
+   key.json`, then delete the file. It never goes in a chat, in git or in this folder.
+
+A later release does only what changed: new migrations with step 2, new code with step 3, and
+`npm test` first either way. After changing what a request does, `npm run measure` puts a
+measuring build on `relay-dev` and prints the CPU time of about 2,000 requests. The free plan stops
+a request at 10 ms, so the largest has to stay at 8 ms or less.
+
+The app finds Firebase through `local-files/google-services.json`, the project's settings file,
+which stays out of git. A release build stops if it is missing or doesn't name `com.kg.merapaisa`.
+
+## A pre-release
+
+The app's updater offers only GitHub's latest release and skips pre-releases. A version published as
+a pre-release reaches only whoever installs it by hand, and everyone else is offered the release
+after it.
+
 ## Building
 
 ```sh
