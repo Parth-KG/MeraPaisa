@@ -237,8 +237,10 @@ internal fun Side.match(pairs: Op.Pairs, seq: Long, out: Out, around: Surroundin
         wantsCompare = false
     )
     val matched = next.opened().let { it.copy(rows = rows - goes.toSet() + it.shown.rows) }
-    // Half of a move that came back during this, or that counts only because of someone else in it.
-    val late = matched.alone.keys.filter { it !in matched.marks && !matched.isClosed(it) }
+    // Half of a move that came back during this, or that counts only because of someone else in it. What a file
+    // brought meanwhile is left for the comparing it asked for, which comes next and puts it to the other phone.
+    val comparesNext = outbox.any { it.op is Op.Compare }
+    val late = matched.alone.filter { (uid, row) -> uid !in matched.marks && !matched.isClosed(uid) && (row.moveId.isNotEmpty() || !comparesNext) }.keys
     val marked = matched.marks.filterKeys { it in matched.rows } + late.associateWith { Mark.Kept }
     val did = Compared(
         matched = if (known.isEmpty()) paired.count { (i, j) -> shared[(if (inviter) own.entries[i] else theirs[j]).uid]?.counting != null } else 0,

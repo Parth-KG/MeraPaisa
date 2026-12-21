@@ -348,6 +348,28 @@ abstract class RestoringChecks {
     }
 
     @Test
+    fun whatAMergeBringsWhileThePhonesCompareGoesToTheOtherPhoneToo() {
+        connected()
+        you.records(ronduHere, 200, "Lunch")
+        everyoneCatchesUp(you, rondu)
+        rondu.records(youThere, -600, "Cab")
+        everyoneCatchesUp(you, rondu)
+        val file = rondu.saves()
+        rondu.deletes(youThere, "Cab")
+        everyoneCatchesUp(rondu, you)
+        bothAgree(200)
+        // You ask to compare again, and Rondu's phone has sent what it has before his Merge brings Cab back.
+        assertEquals(Outcome.Done, you.home.run { you.home.gate.compare(ronduHere) })
+        you.turn()
+        rondu.turn()
+        assertTrue(rondu.side(youThere).comparing)
+        rondu.restores(file, RestoreMode.Merge)
+        assertEquals(listOf("Cab", "Lunch"), rondu.notes(youThere))
+        everyoneCatchesUp(you, rondu)
+        bothAgree(800)
+    }
+
+    @Test
     fun whatArrivedWhileThePreviewWasOnScreenIsLeftAsItIs() {
         connected()
         you.records(ronduHere, 500, "Lunch")
