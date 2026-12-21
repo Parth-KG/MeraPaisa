@@ -15,6 +15,25 @@ class LinkedMovesTest {
     private val kamal = 4L
     private val names = mapOf(rondu to "Rondu", sasti to "Sasti", kamal to "Kamal")
 
+    @Test
+    fun `a reversal comes after the newest entry it reverses, so a second tap reverses nothing`() {
+        val l = Ledger()
+        val first = l.entry(rondu, 500)
+        // From a phone whose clock is ahead, or from a file.
+        l.add(listOf(Transaction(personId = rondu, amountMinor = 300, timestamp = l.clock + 60_000, note = "Ahead")))
+        val ahead = l.rows.last()
+        l.reverse(first)
+        assertEquals(0L, l.balance(rondu))
+        assertTrue("after what it reverses", l.rows.last().timestamp > ahead.timestamp)
+        assertTrue("a second tap", l.reverse(first).writesNothing)
+
+        // Reversing from the entry dated ahead itself, twice.
+        l.reverse(ahead)
+        assertEquals("back to where it stood before that entry", 500L, l.balance(rondu))
+        assertTrue("a second tap", l.reverse(ahead).writesNothing)
+        assertEquals(500L, l.balance(rondu))
+    }
+
     /** Writes plans the way `PersonDao` does, with a clock that only goes forward. */
     private inner class Ledger {
         var rows = listOf<Transaction>()

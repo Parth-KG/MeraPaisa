@@ -95,7 +95,9 @@ data class ReversePlan(
     val ordinaryMinor: Long,
     val moves: List<MoveUndoing>,
     /** Halves left alone by their other half and reversed here: they stop being part of a move. */
-    val unlinkIds: List<Int>
+    val unlinkIds: List<Int>,
+    /** When the newest entry it reverses was made. 0 when it reverses none. */
+    val latest: Long = 0
 ) {
     /** The change to this person's own balance. */
     val hereMinor: Long get() = ordinaryMinor + moves.sumOf { it.hereMinor }
@@ -126,7 +128,8 @@ fun planReverse(personId: Long, since: Long, own: List<Transaction>, linked: Lis
     return ReversePlan(
         ordinaryMinor = -range.sumOf { it.amountMinor } - moves.sumOf { it.hereMinor },
         moves = moves,
-        unlinkIds = loneHalves(own, touched, whole)
+        unlinkIds = loneHalves(own, touched, whole),
+        latest = range.maxOfOrNull { it.timestamp } ?: 0
     )
 }
 
@@ -175,10 +178,11 @@ fun movedOnSince(
 
 /**
  * The entries a reversal writes, all at one instant so it stays one event on every person it touches.
- * Never earlier than what it undoes, or a phone whose clock went back would file it before the move.
+ * Never earlier than what it undoes, or a phone whose clock went back would file it before the move, and
+ * an entry dated ahead (another phone's clock, a file) would stay after it, to be reversed a second time.
  */
 fun ReversePlan.entriesAt(personId: Long, now: Long, nameOf: (Long) -> String): List<Transaction> {
-    val at = moves.instantAfter(now)
+    val at = maxOf(moves.instantAfter(now), latest + 1)
     val ordinary = if (ordinaryMinor == 0L) emptyList() else {
         listOf(Transaction(personId = personId, amountMinor = ordinaryMinor, timestamp = at, note = "Reversed"))
     }
