@@ -12,6 +12,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.*
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kg.merapaisa.sync.SyncGraph
 import com.kg.merapaisa.ui.AppLockViewModel
@@ -19,6 +20,8 @@ import com.kg.merapaisa.ui.LockedScreen
 import com.kg.merapaisa.ui.MainScreen
 import com.kg.merapaisa.ui.MainViewModel
 import com.kg.merapaisa.ui.connect.ConnectViewModel
+import com.kg.merapaisa.ui.hasScreenLock
+import com.kg.merapaisa.ui.openScreenLockSettings
 import com.kg.merapaisa.ui.promptToUnlock
 import com.kg.merapaisa.ui.theme.MeraPaisaTheme
 
@@ -121,9 +124,17 @@ class MainActivity : FragmentActivity() {
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
             }
 
-            // Ask as soon as we are locked, so the prompt appears without the user tapping.
-            LaunchedEffect(showLock) {
-                if (showLock) promptToUnlock(this@MainActivity) { lock.onUnlocked() }
+            // Read again on every return, so someone back from setting one in the phone's settings is asked at once.
+            var screenLock by remember { mutableStateOf(hasScreenLock(context)) }
+            LifecycleResumeEffect(Unit) {
+                screenLock = hasScreenLock(context)
+                onPauseOrDispose {}
+            }
+
+            // Ask as soon as we are locked, so the prompt appears without the user tapping. Not while the phone has
+            // no screen lock: the prompt would fail at once, and the locked screen says what to do instead.
+            LaunchedEffect(showLock, screenLock) {
+                if (showLock && screenLock) promptToUnlock(this@MainActivity) { lock.onUnlocked() }
             }
 
             MeraPaisaTheme(theme = currentTheme) {
@@ -131,7 +142,9 @@ class MainActivity : FragmentActivity() {
                     when {
                         !known || themeName == null -> Unit
                         showLock -> LockedScreen(
-                            onUnlock = { promptToUnlock(this@MainActivity) { lock.onUnlocked() } }
+                            onUnlock = { promptToUnlock(this@MainActivity) { lock.onUnlocked() } },
+                            noScreenLock = !screenLock,
+                            onSetScreenLock = { openScreenLockSettings(context) }
                         )
                         else -> {
                             val viewModel: MainViewModel = viewModel()

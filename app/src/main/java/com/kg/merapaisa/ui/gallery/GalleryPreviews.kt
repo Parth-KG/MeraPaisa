@@ -765,6 +765,9 @@ fun UpdateInstallerFailedCase() = Update(UpdateFlowState.Failed("", downloaded =
 @Composable
 fun LockedCase() = LockedScreen(onUnlock = {})
 
+@Composable
+fun LockedNoScreenLockCase() = LockedScreen(onUnlock = {}, noScreenLock = true)
+
 /**
  * The gallery's running order. The harness renders each of these in every theme, so this list is
  * the single place that decides what gets reviewed.
@@ -870,6 +873,7 @@ val GalleryCases: List<Pair<String, @Composable () -> Unit>> = listOf(
     "update-downloading" to { UpdateDownloadingCase() },
     "update-installer-failed" to { UpdateInstallerFailedCase() },
     "locked" to { LockedCase() },
+    "locked-no-screen-lock" to { LockedNoScreenLockCase() },
     "walkthrough-0-theme" to { WalkthroughCase(0) },
     "walkthrough-0-theme-end" to { WalkthroughCase(0, end = true) },
     "walkthrough-1-welcome" to { WalkthroughCase(1) },

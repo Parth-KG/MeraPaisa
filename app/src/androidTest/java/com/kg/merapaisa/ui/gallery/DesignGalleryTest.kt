@@ -74,7 +74,7 @@ class DesignGalleryTest {
             "import-confirm", "import-held-back", "split-amount", "settings-upi", "groups-archived", "groups-all-archived", "group-detail-moved", "group-detail-payments",
             "group-detail-even-pairs", "backup-review-merge",
             "people-disputed", "history-disputed", "history-shared", "history-connection-cut", "connect-joining-new",
-            "connected-people-nameless", "connected-naming-new", "what-leaves"
+            "connected-people-nameless", "connected-naming-new", "what-leaves", "locked", "locked-no-screen-lock"
         ) + GalleryCases.map { it.first }.filter { it.startsWith("walkthrough-") }
     )
 

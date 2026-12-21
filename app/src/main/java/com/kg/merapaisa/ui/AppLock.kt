@@ -1,7 +1,11 @@
 package com.kg.merapaisa.ui
 
+import android.app.KeyguardManager
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
@@ -25,6 +29,22 @@ private const val ALLOWED_AUTHENTICATORS = BIOMETRIC_WEAK or DEVICE_CREDENTIAL
 fun canAuthenticate(context: Context): Boolean =
     BiometricManager.from(context).canAuthenticate(ALLOWED_AUTHENTICATORS) ==
         BiometricManager.BIOMETRIC_SUCCESS
+
+/**
+ * False once the phone has no screen lock (PIN, pattern or password), which can happen after the app
+ * lock was turned on. Its prompt then fails at once, and nothing else could open the ledger.
+ */
+fun hasScreenLock(context: Context): Boolean =
+    context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure ?: true
+
+/** The phone's own settings for its screen lock, or its settings at all where a phone has no such page. */
+fun openScreenLockSettings(context: Context) {
+    try {
+        context.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+    } catch (_: ActivityNotFoundException) {
+        context.startActivity(Intent(Settings.ACTION_SETTINGS))
+    }
+}
 
 /**
  * Shows the system authentication sheet to open a locked ledger. [onUnlocked] runs only on

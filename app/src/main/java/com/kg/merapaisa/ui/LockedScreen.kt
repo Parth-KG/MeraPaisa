@@ -33,8 +33,12 @@ import com.kg.merapaisa.ui.theme.Spacing
  * to be uninteresting. Left aligned with the app's gutter, so unlocking lands on a layout that
  * already matches the ledger underneath.
  */
+/**
+ * With [noScreenLock], the phone has no screen lock any more, so its prompt can't open: the screen says so, and
+ * takes you to the phone's settings to set one. Coming back with one set, the prompt opens.
+ */
 @Composable
-fun LockedScreen(onUnlock: () -> Unit) {
+fun LockedScreen(onUnlock: () -> Unit, noScreenLock: Boolean = false, onSetScreenLock: () -> Unit = {}) {
     val theme = LocalAppTheme.current
 
     Column(
@@ -48,13 +52,18 @@ fun LockedScreen(onUnlock: () -> Unit) {
     ) {
         Text("Mera Paisa is locked", style = MeraPaisaType.screenTitle, color = theme.textPrimary)
         Text(
-            "Your ledger is hidden until you unlock it.",
+            if (noScreenLock) {
+                "The app lock uses your phone's screen lock, and your phone has none now. Set a PIN, pattern or " +
+                    "password in your phone's settings, then come back here to unlock Mera Paisa."
+            } else {
+                "Your ledger is hidden until you unlock it."
+            },
             style = MeraPaisaType.body,
             color = theme.textSecondary,
             modifier = Modifier.padding(top = Spacing.xs, bottom = Spacing.xl)
         )
         Button(
-            onClick = onUnlock,
+            onClick = if (noScreenLock) onSetScreenLock else onUnlock,
             shape = Shapes.small,
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             colors = ButtonDefaults.buttonColors(
@@ -65,7 +74,7 @@ fun LockedScreen(onUnlock: () -> Unit) {
             // The system prompt's own title, so the tap and the prompt it opens say the same thing.
             // Not a list of methods: the lock also accepts a pattern or a password, and which
             // biometrics exist depends on the phone.
-            ButtonLabel("Unlock Mera Paisa")
+            ButtonLabel(if (noScreenLock) "Set a screen lock" else "Unlock Mera Paisa")
         }
     }
 }
