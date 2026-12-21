@@ -86,7 +86,7 @@ private fun Side.history(out: Out, around: Surroundings): OwnHistory {
             entry.localUid to HistoryEntry(entry.uid, row.amountMinor, row.timestamp, entry.version.words, entry.kind, made = entry.maker == By.Me, standing = Standing.Gone)
         }
     // A CSV or an old backup can hold one that no message may carry. It stays on this phone.
-    val all = (counting + disputed + held + gone).filter { (_, it) -> isSendable(it.amountMinor, it.timestamp, it.note) }
+    val all = (counting + disputed + held + gone).filter { (_, it) -> isSendable(it.amountMinor, it.timestamp, it.note, it.uid) }
         .sortedWith(compareBy({ it.second.timestamp }, { it.first }))
     val told = all.map { it.second.uid }.toSet()
     return OwnHistory(all.map { it.second }, all.map { it.first }, gone = (fresh - told).sorted(), cleared = cleared.sorted())

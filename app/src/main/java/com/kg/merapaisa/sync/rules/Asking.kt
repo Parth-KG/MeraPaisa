@@ -52,7 +52,7 @@ private fun Phone.unlinked(written: List<Written>, around: Surroundings): Phone 
     else phone.changing(phone.sideOf(w.personId)!!) { changeHere(entry.uid) { it.copy(moveId = "") } }
 }
 
-private fun Row.sendable(words: String = note): Boolean = isSendable(amountMinor, timestamp, words)
+private fun Row.sendable(words: String = note): Boolean = isSendable(amountMinor, timestamp, words, uid)
 
 private fun Row.put(uid: String = this.uid, words: String = note) = Line.Put(uid, amountMinor, timestamp, words, kind)
 

@@ -76,7 +76,8 @@ class SyncStore(private val db: AppDatabase) : Book {
         val sides = channels.associate { row ->
             val id = row.channelId
             val shared = entries[id].orEmpty().associate { it.uid to it.toShared() }
-            val waiting = outbox[id].orEmpty().map { it.toOutgoing() }
+            // One its own reader refuses could never be sent, and would stop every turn and every write for good.
+            val waiting = outbox[id].orEmpty().mapNotNull { it.toOutgoing() }
             id to Side(
                 channelId = id,
                 personId = row.personId ?: NOBODY,
@@ -214,10 +215,10 @@ internal fun Shared.toRow(channelId: String) = SharedEntryRow(
     turn = turn, closing = closing?.let(::writeRow).orEmpty(), closes = writeAmounts(closes), payment = payment
 )
 
-private fun OutboxRow.toOutgoing() = Outgoing(
-    envelopeId = envelopeId, op = readOp(body), own = readOwnRows(own), taken = taken, urgent = urgent, number = number,
+private fun OutboxRow.toOutgoing() = readOpOrNull(body)?.let { op -> Outgoing(
+    envelopeId = envelopeId, op = op, own = readOwnRows(own), taken = taken, urgent = urgent, number = number,
     tally = readTallies(tally).firstOrNull()
-)
+) }
 
 private fun rowJson(row: Row) = jsonObject(
     "uid" to row.uid.json(), "amount" to row.amountMinor.json(), "time" to row.timestamp.json(), "note" to row.note.json(),
@@ -279,7 +280,9 @@ private fun longs(value: JsonValue): List<Long> = (value as JsonArray).items.map
 /** A message is kept as it is sent, only without its number, which it is given at the last moment. */
 internal fun writeOp(op: Op): String = String(encodeMessage(Message(1, null, op)), Charsets.UTF_8)
 
-internal fun readOp(body: String): Op = (decodeMessage(body.toByteArray(Charsets.UTF_8)) as Reading.Ok).message.op
+internal fun readOp(body: String): Op = readOpOrNull(body)!!
+
+internal fun readOpOrNull(body: String): Op? = (decodeMessage(body.toByteArray(Charsets.UTF_8)) as? Reading.Ok)?.message?.op
 
 internal fun writeTallies(tallies: List<Tally>): String =
     if (tallies.isEmpty()) "" else writeCompactJson(jsonArray(tallies.map { jsonArray(listOf(it.seq.json(), it.count.json(), it.sumMinor.json())) }))

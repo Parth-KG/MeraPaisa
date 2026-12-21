@@ -41,6 +41,19 @@ class MessageTest {
         .message.also { assertEquals(3L, it.number); assertEquals(Tally(9, 4, -120_00), it.tally) }.op
 
     @Test
+    fun `a settle with no new entry in it is damaged`() {
+        val settle = """{"v":1,"n":1,"t":"change","id":"x","what":"settle","seen":1,"lines":[LINE],"covers":[]}"""
+        assertEquals(Reading.Damaged, read(settle.replace("LINE", """{"remove":"u"}""")))
+        assertTrue(read(settle.replace("LINE", """{"remove":"u"},{"put":"v","amount":1,"time":1,"note":""}""")) is Reading.Ok)
+    }
+
+    @Test
+    fun `only an entry whose uid a message can carry is sendable`() {
+        assertTrue(isSendable(1, 1, "", "u"))
+        listOf("", " ", "u".repeat(65)).forEach { assertFalse(it, isSendable(1, 1, "", it)) }
+    }
+
+    @Test
     fun `every message reads back as it was written`() {
         everyOp.forEach { assertEquals(it, roundTrip(it)) }
         assertEquals("one of each", 6, everyOp.map { it::class }.toSet().size)
@@ -117,18 +130,18 @@ class MessageTest {
             repeat(1 + random.nextInt(3)) { bytes[random.nextInt(bytes.size)] = random.nextInt(256).toByte() }
             val op = (decodeMessage(if (random.nextInt(4) == 0) bytes.copyOf(random.nextInt(bytes.size)) else bytes) as? Reading.Ok)?.message?.op
             if (op is Op.Change) op.lines.forEach { line ->
-                if (line is Line.Put) assertTrue(isSendable(line.amountMinor, line.timestamp, line.note))
-                if (line is Line.Edit) assertTrue(isSendable(line.amountMinor, line.timestamp ?: 0, line.note.orEmpty()))
+                if (line is Line.Put) assertTrue(isSendable(line.amountMinor, line.timestamp, line.note, line.uid))
+                if (line is Line.Edit) assertTrue(isSendable(line.amountMinor, line.timestamp ?: 0, line.note.orEmpty(), line.uid))
             }
         }
     }
 
     @Test
     fun `what can't be sent is told before it is sent`() {
-        assertTrue(isSendable(99_999_999_999L, 1, "a".repeat(500)))
-        assertFalse(isSendable(100_000_000_000L, 1, ""))
-        assertFalse(isSendable(1, 1, "a".repeat(501)))
-        assertFalse(isSendable(1, -1, ""))
+        assertTrue(isSendable(99_999_999_999L, 1, "a".repeat(500), "u"))
+        assertFalse(isSendable(100_000_000_000L, 1, "", "u"))
+        assertFalse(isSendable(1, 1, "a".repeat(501), "u"))
+        assertFalse(isSendable(1, -1, "", "u"))
     }
 
     /** A message has no room for what only this phone should know. `MoveLinkStaysHomeTest` is the same for links. */

@@ -3,7 +3,10 @@ package com.kg.merapaisa.sync.rules
 import com.kg.merapaisa.sync.wire.Kind
 import com.kg.merapaisa.sync.wire.Line
 import com.kg.merapaisa.sync.wire.Message
+import com.kg.merapaisa.sync.wire.decodeMessage
+import com.kg.merapaisa.sync.wire.encodeMessage
 import com.kg.merapaisa.sync.wire.Op
+import com.kg.merapaisa.sync.wire.Reading
 import com.kg.merapaisa.sync.wire.What
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -446,6 +449,13 @@ class RulesTest : TalkingPhones() {
         assertEquals(listOf(800L, -300L), balances("r"))
         assertEquals(Refusal.TooLong, refused("parth") { addForBoth(1, "long", around) })
         assertEquals(Refusal.TooLong, refused("parth") { record(listOf(1L to row("b", 100, "x".repeat(501))), around) })
+    }
+
+    @Test
+    fun `an entry whose uid no message may carry stays here, and every message can be read back`() {
+        connect("r", mine = listOf(row("", 500), row("u".repeat(65), 200), row("a", 300)))
+        assertEquals(listOf(1_000L, -300L), balances("r"))
+        assertTrue(log.getValue("r").all { (_, _, message) -> decodeMessage(encodeMessage(message)) is Reading.Ok })
     }
 
     @Test

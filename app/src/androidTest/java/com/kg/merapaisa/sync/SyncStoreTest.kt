@@ -18,9 +18,13 @@ import com.kg.merapaisa.sync.rules.Stage
 import com.kg.merapaisa.sync.rules.Version
 import com.kg.merapaisa.sync.store.Book
 import com.kg.merapaisa.sync.store.ChannelRow
+import com.kg.merapaisa.sync.store.OutboxRow
 import com.kg.merapaisa.sync.store.SyncStore
 import com.kg.merapaisa.sync.store.toRow
+import com.kg.merapaisa.sync.store.writeOp
+import com.kg.merapaisa.sync.wire.HistoryEntry
 import com.kg.merapaisa.sync.wire.Kind
+import com.kg.merapaisa.sync.wire.Op
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -138,6 +142,25 @@ class SyncStoreTest {
     private fun inTheCopy(): Phone {
         val db = open(copy)
         return try { databaseHome(db, ThisPhone).load() } finally { db.close() }
+    }
+
+    /** A message its own reader refuses could never be sent. Kept, it stopped every turn and every write, for good. */
+    @Test
+    fun aMessageThatCantBeReadBackHoldsNothingUp() {
+        val db = emptyDatabase()
+        try {
+            val home = databaseHome(db, ThisPhone)
+            home.run { home.people.insertPerson(Person(id = 1, name = "Rondu")) }
+            home.connect(Side("r", 1, inviter = true))
+            val unreadable = writeOp(Op.History(1, 1, 1, listOf(HistoryEntry("", 500, 1_700_000_000_000L, "Lunch")), emptyList(), emptyList()))
+            home.run { db.syncDao().insertOutbox(listOf(OutboxRow(channelId = "r", envelopeId = "e1", body = unreadable, urgent = false, createdAt = 1_700_000_000_000L))) }
+
+            assertTrue(home.load().sides.getValue("r").outbox.none { it.envelopeId == "e1" })
+            // A write goes through the same reading, and goes on.
+            home.run { home.ledger.recordEntries(listOf(Transaction(personId = 1, amountMinor = 100, note = "Chai"))) }
+        } finally {
+            db.close()
+        }
     }
 
     @Test

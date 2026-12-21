@@ -204,8 +204,8 @@ private fun Line.mirrored(): Line = when (this) {
 }
 
 /** Whether an entry is within what a message may carry. An old backup or a CSV can hold one that isn't. */
-fun isSendable(amountMinor: Long, timestamp: Long, note: String): Boolean =
-    amountMinor in -MAX_ENTRY_MINOR..MAX_ENTRY_MINOR && timestamp in 0..MAX_TIME && note.length <= MAX_NOTE_CHARS
+fun isSendable(amountMinor: Long, timestamp: Long, note: String, uid: String): Boolean =
+    amountMinor in -MAX_ENTRY_MINOR..MAX_ENTRY_MINOR && timestamp in 0..MAX_TIME && note.length <= MAX_NOTE_CHARS && uid.isUid()
 
 sealed interface Reading {
     data class Ok(val message: Message) : Reading
@@ -357,7 +357,7 @@ private fun JsonObject.toOp(): Op = when (need { string("t") }) {
         seen = place("seen"),
         lines = items("lines", MAX_LINES).map { it.toLine() }.also { check(it.isNotEmpty()) },
         covers = uids("covers", MAX_COVERS)
-    )
+    ).also { change -> check(change.what != What.Settle || change.lines.any { it is Line.Put }) }
     "leave" -> Op.Leave
     else -> throw Unreadable(newer = true)
 }
