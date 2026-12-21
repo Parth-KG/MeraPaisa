@@ -102,6 +102,40 @@ abstract class PairingChecks {
     }
 
     @Test
+    fun aCurrencyChangedBeforeTheYesEndsIt() {
+        you.records(ashaHere, 500, "Chai")
+        val link = you.link(ashaHere)
+        assertNull(asha.opens(link, youThere))
+        you.looks()
+        assertTrue(you.home.run { you.home.ledger.convertCurrency(ashaHere, "USD", 0.012, "INR") })
+        you.answers(yes = true)
+        notConnectedInTwoCurrencies()
+        assertEquals("what was converted stays", 6L, you.balance(ashaHere))
+    }
+
+    @Test
+    fun aCurrencyChangedWhileWaitingForTheYesEndsIt() {
+        val link = you.link(ashaHere)
+        assertNull(asha.opens(link, youThere))
+        asha.records(youThere, 500, "Chai")
+        assertTrue(asha.home.run { asha.home.ledger.convertCurrency(youThere, "USD", 0.012, "INR") })
+        you.looks()
+        you.answers(yes = true)
+        notConnectedInTwoCurrencies()
+        assertEquals(6L, asha.balance(youThere))
+    }
+
+    private fun notConnectedInTwoCurrencies() {
+        asha.looks()
+        everyoneCatchesUp(you, asha)
+        you.looks()
+        asha.looks()
+        everyoneCatchesUp(you, asha)
+        assertEquals("nobody stays connected", 0, you.connections().size + asha.connections().size)
+        assertTrue("it is over on both", (you.invites() + asha.invites()).all { it.at.over })
+    }
+
+    @Test
     fun aQrIsTheSameLinkForTenMinutes() {
         val link = you.link(ashaHere, InviteKind.Qr)
         assertEquals(relay.now + 10 * 60_000L, link.expiresAt)

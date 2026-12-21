@@ -242,7 +242,7 @@ class Pairing(
         val row = InviteRow(
             inviteId = link.inviteId, mine = false, personId = personId, kind = InviteKind.Link.code, state = InviteState.Joining.name,
             channelId = newRandomId(), wrappedSecret = device.keys.wrap(secret, link.inviteId),
-            peer = writePeer(Peer(link.name, link.signingKey), base64UrlEncode(sealed)),
+            peer = writePeer(Peer(link.name, link.signingKey), base64UrlEncode(sealed), link.currency),
             createdAt = now, expiresAt = link.expiresAt
         )
         if (!insert(row)) return NotHere.PersonGone
@@ -339,7 +339,7 @@ class Pairing(
         dao.updateInvite(
             row.copy(
                 state = InviteState.Asking.name, channelId = seen.channel!!, wrappedSecret = device.keys.wrap(key!!, row.inviteId),
-                peer = writePeer(Peer(name, from))
+                peer = writePeer(Peer(name, from), currency = said?.string("currency").orEmpty())
             )
         )
     }
@@ -389,6 +389,8 @@ class Pairing(
         val person = if (dao.invite(row.inviteId) == null) null else people.getPersonNow(row.personId)
         val secret = device.keys.unwrap(row.wrappedSecret, row.inviteId)
         if (person == null || secret == null) return@transaction false
+        // Another currency since the link was opened, and the other phone would count every amount in the one before.
+        if (readCurrency(row.peer)?.let { it != normaliseCurrency(person.currency) } == true) return@transaction false
         dao.deleteInvite(row.inviteId)
 
         // What is still disputed from an earlier connection with them goes on in this one.
@@ -448,9 +450,12 @@ val InviteRow.at: InviteState get() = InviteState.valueOf(state)
 val InviteRow.other: Peer? get() = if (peer.isEmpty()) null else readPeer(peer)
 
 /** [sealed] is what a joiner sends the relay, kept so that a second try sends the very same. */
-private fun writePeer(peer: Peer, sealed: String = ""): String =
-    writeCompactJson(jsonObject("name" to peer.name.json(), "key" to peer.signingKey.json(), "sealed" to sealed.json()))
+/** [currency] is the one both phones said they count this person in when the link was opened. */
+private fun writePeer(peer: Peer, sealed: String = "", currency: String = ""): String =
+    writeCompactJson(jsonObject("name" to peer.name.json(), "key" to peer.signingKey.json(), "sealed" to sealed.json(), "currency" to currency.json()))
 
 private fun readPeer(text: String): Peer = (parseJson(text) as JsonObject).let { Peer(it.string("name")!!, it.string("key")!!) }
 
 private fun readSealed(text: String): String = (parseJson(text) as JsonObject).string("sealed")!!
+
+private fun readCurrency(text: String): String? = (parseJson(text) as JsonObject).string("currency")?.takeIf { it.isNotEmpty() }
